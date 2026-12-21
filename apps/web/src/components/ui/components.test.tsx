@@ -174,6 +174,36 @@ test("Escape returns focus from a comment thread without a tooltip, then Tab sho
   expect((await screen.findByRole("tooltip")).textContent).toBe("Open comment");
 });
 
+test("releasing Tab after Escape closes a Dialog keeps the opener's tooltip closed", async () => {
+  mount(<ControlledModalExample kind="dialog" />);
+  const opener = screen.getByRole("button", { name: "Open modal" });
+  act(() => opener.focus());
+  fireEvent.click(opener);
+  const dialog = screen.getByRole("alertdialog");
+  fireEvent.keyDown(dialog, { key: "Tab" });
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  fireEvent.keyUp(opener, { key: "Tab" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+test.each([false, true])("a pointer press during Tab keeps the tooltip closed (from a frame %s)", (fromFrame) => {
+  mount(
+    <>
+      <iframe title="Document" />
+      <IconButton icon={Check} label="Next" />
+    </>,
+  );
+  const button = screen.getByRole("button", { name: "Next" });
+  fireEvent.keyDown(document, { key: "Tab" });
+  if (fromFrame) act(() => screen.getByTitle("Document").focus());
+  fireEvent.pointerDown(button);
+  act(() => button.focus());
+  fireEvent.pointerUp(button);
+  fireEvent.keyUp(button, { key: "Tab" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
 test.each(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "Tab"])(
   "%s permits keyboard focus until the end of the key press",
   (key) => {
@@ -1029,7 +1059,7 @@ function ControlledModalExample({
   const remove = removeOpener && <Button onClick={() => setShowOpener(false)}>Remove opener</Button>;
   return (
     <>
-      {showOpener && <Button onClick={() => setOpen(true)}>Open modal</Button>}
+      {showOpener && <IconButton label="Open modal" icon={Check} onClick={() => setOpen(true)} />}
       {kind === "sheet" ? (
         <Sheet open={open} onOpenChange={setOpen} title="Inbox">
           Reviews

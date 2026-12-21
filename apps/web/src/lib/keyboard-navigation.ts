@@ -15,6 +15,12 @@ const navigationKeys = new Set([
 ]);
 let navigation: number | undefined;
 let pendingTab: { target: EventTarget; open: () => void } | undefined;
+let focusOrigin: "frame" | "pointer" | undefined;
+let focusFromFrame = false;
+
+function isAppFrame(target: EventTarget | null) {
+  return target instanceof HTMLIFrameElement && target.ownerDocument === document;
+}
 
 function clearNavigation() {
   window.clearTimeout(navigation);
@@ -42,19 +48,41 @@ document.addEventListener(
 );
 document.addEventListener(
   "focusout",
-  () => {
+  (event) => {
     pendingTab = undefined;
+    // A pointer press on the destination precedes the frame's focusout.
+    if (focusOrigin !== "pointer") focusOrigin = isAppFrame(event.target) ? "frame" : undefined;
   },
   true,
 );
-document.addEventListener("pointerdown", clearNavigation, true);
-window.addEventListener("blur", clearNavigation);
+document.addEventListener(
+  "focusin",
+  (event) => {
+    // Consume the origin on the first focus, even if it has no tooltip.
+    focusFromFrame =
+      focusOrigin !== "pointer" && (event.relatedTarget ? isAppFrame(event.relatedTarget) : focusOrigin === "frame");
+    focusOrigin = undefined;
+  },
+  true,
+);
+document.addEventListener(
+  "pointerdown",
+  () => {
+    clearNavigation();
+    focusOrigin = "pointer";
+  },
+  true,
+);
+window.addEventListener("blur", () => {
+  clearNavigation();
+  // Focus can pass straight into the child document without an event on its iframe.
+  if (isAppFrame(document.activeElement)) focusOrigin = "frame";
+});
 
 export function onKeyboardFocus(event: FocusEvent, open: () => void) {
   if (!(event.target instanceof Element) || isReadingFocusMove(event.target)) return;
   if (navigation !== undefined) open();
   // Tab out of a sandboxed frame has no keydown here and can hide relatedTarget.
   // Only its keyup on the same control confirms that this was keyboard navigation.
-  else if (event.relatedTarget === null || event.relatedTarget instanceof HTMLIFrameElement)
-    pendingTab = { target: event.target, open };
+  else if (focusFromFrame) pendingTab = { target: event.target, open };
 }
