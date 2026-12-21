@@ -73,8 +73,10 @@ comments help more than many.
 For each comment:
 
 - Put it on the exact spot: the block, topic passage, doc passage or diff lines it is about.
-- Quote the shortest passage that appears exactly once in its block, doc or topic part. Write the
-  quote as the guide's quote rules say, without the Markdown marks they name.
+- On a block, doc or topic passage, quote the shortest passage that appears exactly once in it.
+  Write the quote as the guide's quote rules say, without the Markdown marks they name.
+- On diff or source lines, quote nothing: give the exact text of the whole lines and the lines
+  around them, as the read describes.
 - Give the point first, then why it matters, then what you would do. Name the file or contract in
   your project that grounds it.
 - Say what you checked and what you only suspect.

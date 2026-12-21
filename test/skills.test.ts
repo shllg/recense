@@ -558,7 +558,8 @@ test("recense-opinion keeps a contributor inside its boundary", () => {
     "post all comments of a round in one batch.",
     "Set `revision` to the revision you read, even when a newer one exists",
     "Add one `summary` on the whole item",
-    "Quote the shortest passage that appears exactly once in its block, doc or topic part. Write the quote as the guide's quote rules say, without the Markdown marks they name.",
+    "On a block, doc or topic passage, quote the shortest passage that appears exactly once in it. Write the quote as the guide's quote rules say, without the Markdown marks they name.",
+    "On diff or source lines, quote nothing: give the exact text of the whole lines and the lines around them, as the read describes.",
     "(references/example.md)",
     "```sh recense opinion '<link>' --code <code> ```",
   ])
@@ -793,7 +794,10 @@ test.each(docSkills)("%s has no command markers", (path) => {
 });
 
 test("all plugin skills link to the shared writing reference", () => {
+  const writing = read(writingReference);
+  const opening = writing.split(/\r?\n\r?\n/)[1]?.replace(/\s+/g, " ");
   for (const name of names) {
+    expect(opening).toContain(name);
     const path = `plugin/skills/${name}/SKILL.md`;
     const reference = name === "recense-review" ? "references/writing.md" : "../recense-review/references/writing.md";
     expect(read(path)).toContain(`[the writing reference](${reference})`);
@@ -810,7 +814,8 @@ test("all plugin skills link to the shared writing reference", () => {
   expect(read(publishSkill).replace(/\s+/g, " ")).toContain(
     "Before you write it, read [the writing reference](../recense-review/references/writing.md) and follow it.",
   );
-  expect(hasSkillCommands(read(writingReference))).toBe(false);
+  expect(opening).toContain("a second-opinion comment");
+  expect(hasSkillCommands(writing)).toBe(false);
 });
 
 test("moved writing rules appear once, in the shared writing reference", () => {

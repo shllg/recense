@@ -1,8 +1,9 @@
 # Writing for the reader
 
-recense-review, recense-feedback and recense-publish share these rules. Follow them for a review
-writeup, a feedback reply and every document you write to publish. Each section says where it
-applies. A document the user wrote is published as it is.
+recense-review, recense-feedback, recense-publish and recense-opinion share these rules. Follow
+them for a review writeup, a feedback reply, a second-opinion comment and every document you
+write to publish. Each section says where it applies. A document the user wrote is published as
+it is.
 
 ## Sentences
 
