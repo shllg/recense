@@ -167,6 +167,9 @@ test("a keyboard pick focuses Comment once and cannot steal focus back from Canc
   expect(state().picked).toBe(3);
   const comment = screen.getByRole("button", { name: "Comment" });
   expect(document.activeElement).toBe(comment);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.keyUp(comment, { key: "Enter" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
   const cancel = screen.getByRole("button", { name: "Cancel" });
   act(() => cancel.focus());
   update([thread]);

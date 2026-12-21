@@ -30,7 +30,7 @@ import {
   listDrafts,
   saveDraft,
 } from "./lib/drafts.ts";
-import { openHandoffNotice } from "./lib/handoff-notices.ts";
+import { getHandoffNotice, openHandoffNotice } from "./lib/handoff-notices.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import * as questionsLoader from "./lib/load-questions.ts";
 import { rememberPairingSecret, takePairingSecret } from "./lib/pairing-secret.ts";
@@ -5107,6 +5107,36 @@ test("returning through the tablet inbox sheet focuses the review without replay
   }
 });
 
+test.each(["on return", "later"])(
+  "the first fetch after returning with a cached review distinguishes a pick-up %s",
+  async (when) => {
+    review = { ...item, agentWaiting: true };
+    await client.fetchQuery(reviewQuery(id));
+    openHandoffNotice(id, { waited: true, pickedUpAt: null, newestRevision: 1 });
+    const refreshed = { ...review, title: "Refetched review" };
+    const pickedUp = { ...refreshed, agentWaiting: false, pendingSend: false, pickedUpAt: "2026-03-05T12:00:00.000Z" };
+    const refetch = Promise.withResolvers<void>();
+    const fallback = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (path, init) => {
+      if (path === `/api/v1/reviews/${id}`) await refetch.promise;
+      return fallback?.(path, init) as Promise<Response>;
+    });
+    mount(`/r/${id}`);
+    await screen.findByText("Overview");
+    const toast = document.querySelector("[data-recense-toast]");
+    expect(toast?.textContent).toBe("");
+    review = when === "on return" ? pickedUp : refreshed;
+    await act(async () => refetch.resolve());
+    await screen.findByRole("heading", { name: refreshed.title, level: 1 });
+    if (when === "later") {
+      review = pickedUp;
+      await act(async () => client.invalidateQueries({ queryKey: ["review", id] }));
+    }
+    await waitFor(() => expect(getHandoffNotice(id)?.pickedUp).toBe(true));
+    expect(toast?.textContent).toBe(when === "on return" ? "" : "The agent picked up your feedback.");
+  },
+);
+
 test("a confirmed live event refetches the review and the Sent notice shows the pick-up", async () => {
   let pickedUpAt: string | null = null;
   const fallback = fetchMock.getMockImplementation();
@@ -5237,6 +5267,12 @@ test("phone Ask fills the page, saves all four answer types and sends directly f
     payload: { revision: 1, kind: "go" },
   });
   expect(localStorage.getItem(instructionKey(id))).toBe("Only from Send feedback");
+  fireEvent.click(askButton("How to resume"));
+  const dialog = screen.getByRole("alertdialog", { name: "How to resume" });
+  expect(within(dialog).getByText(`/recense:recense-feedback ${id}`)).toBeTruthy();
+  review = { ...review, pickedUpAt: "2026-03-05T12:00:00.000Z", pendingSend: false };
+  await act(async () => client.invalidateQueries({ queryKey: ["review", id] }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 });
 
 test.each([
@@ -7495,7 +7531,7 @@ test("split mode shows Questions beside the diff at tab=diff", async () => {
   expect(screen.getByTestId("reading-pane").contains(await askCard(1))).toBe(true);
 });
 
-test("an empty phone deck can show and send the remaining comment", async () => {
+test.each(["Send", "Open comments"])("an empty phone deck sends its last comment with focus on %s", async (control) => {
   const { threads } = openAsk(390, "", (fixture) => {
     onlyStart(fixture);
     for (const q of fixture.set.questions) q.open = false;
@@ -7506,9 +7542,16 @@ test("an empty phone deck can show and send the remaining comment", async () => 
   fireEvent.click(askButton("Show"));
   await screen.findByText("Check again");
   fireEvent.click(screen.getByRole("link", { name: "Questions" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Send 1 comment" }));
+  const send = await screen.findByRole("button", { name: "Send 1 comment" });
+  const other = askButton("Open comments");
+  act(() => (control === "Send" ? send : other).focus());
+  fireEvent.click(send);
   await sentToast();
   expect(threads[1]?.comments[0]?.sent).toBe(true);
+  await waitFor(() => expect(send.isConnected).toBe(false));
+  expect(document.activeElement).toBe(
+    control === "Send" ? screen.getByRole("heading", { name: "No open questions." }) : other,
+  );
 });
 
 test("a locked card claims shortcuts through the write and read", async () => {

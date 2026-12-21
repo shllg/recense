@@ -33,7 +33,7 @@ import { ReviewDiffPane } from "../components/review/ReviewDiffPane.tsx";
 import { ReviewPageHeader } from "../components/review/ReviewPageHeader.tsx";
 import { ReviewReadingPane } from "../components/review/ReviewReadingPane.tsx";
 import { ReviewSendBar } from "../components/review/ReviewSendBar.tsx";
-import { SentNotice } from "../components/send/HandOver.tsx";
+import { ReviewArrival, SentNotice } from "../components/send/HandOver.tsx";
 import { threadCounts } from "../components/status/ThreadStateBadge.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -544,15 +544,17 @@ export function ReviewPage() {
     content = <BinNotice key={reviewId} reviewId={reviewId} />;
   else if (query.data)
     content = (
-      <CommentOfferProvider key={reviewId}>
-        <LoadedReview
-          setFullscreen={setFullscreen}
-          routeId={reviewId}
-          review={query.data}
-          published={published}
-          titleRef={titleRef}
-        />
-      </CommentOfferProvider>
+      <ReviewArrival value={query.isFetchedAfterMount ? "fetched" : "cached"}>
+        <CommentOfferProvider key={reviewId}>
+          <LoadedReview
+            setFullscreen={setFullscreen}
+            routeId={reviewId}
+            review={query.data}
+            published={published}
+            titleRef={titleRef}
+          />
+        </CommentOfferProvider>
+      </ReviewArrival>
     );
   else
     content = (

@@ -21,7 +21,7 @@ import { useViewedCollapse } from "../../lib/viewed-collapse.ts";
 import { useViewedShortcut } from "../../lib/viewed-shortcut.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { useMoreMenuItems } from "../layout/more-menu.ts";
-import { AnchoredComposer } from "../threads/Composer.tsx";
+import { Composer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { DiffToolbar, fileJumpMenu } from "./DiffToolbar.tsx";
 import { DiffChrome } from "./diff-chrome.ts";
@@ -334,8 +334,8 @@ export function DiffPane({
     const anchor = element && root.current?.contains(element) ? element : id ? document.getElementById(id) : undefined;
     if (!anchor || !root.current?.contains(anchor) || anchor.closest("[hidden], [data-slot-pending]")) return false;
     cancelHold.current?.();
-    const lines = target?.kind === "lines" && anchor.hasAttribute("data-anchored") ? target : undefined;
-    cancelHold.current = lines ? holdDiffTarget(anchor, lines) : holdDiffTarget(anchor);
+    const lines = target?.kind === "lines" && !thread && anchor.matches(".em-composer") ? target : undefined;
+    cancelHold.current = holdDiffTarget(anchor, lines);
     lastReachedFile.current = file?.id ?? null;
     viewedShortcut.refresh();
     return true;
@@ -457,7 +457,7 @@ export function DiffPane({
             <h3 className="font-semibold">Topic comments</h3>
             {activeTopic && (
               <div hidden={focus?.kind === "topic" && focus.slug !== activeTopic.slug}>
-                <AnchoredComposer
+                <Composer
                   surface="diff"
                   reviewId={reviewId}
                   revision={revision.seq}
@@ -485,7 +485,7 @@ export function DiffPane({
         )}
         {!phoneFocus && active && isDiffTarget(active) && !hasSection(active) && (
           <section hidden={!!focus} data-diff-section className="space-y-2">
-            <AnchoredComposer
+            <Composer
               surface="diff"
               reviewId={reviewId}
               revision={revision.seq}

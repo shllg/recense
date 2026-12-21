@@ -442,6 +442,18 @@ test("with no agent waiting, the notice shows the fallback at once and asks the 
   expect(reviewRefetches()).toBe(2);
 });
 
+test("the visible Sent toast and bar follow the same change in agent availability", async () => {
+  const { update } = mount({ agent: idle });
+  await send();
+  expect(resumeAction()).toBeTruthy();
+  update({ agent: waiting });
+  expect(screen.queryByRole("button", { name: "How to resume" })).toBeNull();
+  expect(within(sentNotice()).getByText("Waiting for the agent to pick this up.")).toBeTruthy();
+  update({ agent: idle });
+  expect(resumeAction()).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "How to resume" })).toHaveLength(2);
+});
+
 test("after 15 seconds without a pick-up the notice refetches once, then shows the fallback", async () => {
   mount({ agent: waiting });
   await send();
@@ -886,6 +898,62 @@ test("on the phone, Sent appears during the sheet exit and leaves focus with the
 });
 
 const lostText = "recense cannot reach its server.";
+
+test.each(["ok", "fail"] as const)(
+  "the bar, menu and phone keep resume after the %s deadline toast expires",
+  async (mode) => {
+    mountProbe();
+    const { update } = mount({ agent: waiting, lifecycle });
+    await send();
+    probe.mode = mode;
+    await settle(HANDOFF_WAIT_MS);
+    const warning = mode === "fail" ? lostText : deadlineText;
+    expect(within(sentNotice()).getByText(warning)).toBeTruthy();
+    expect(resumeAction()).toBeTruthy();
+    await settle(8000);
+    expect(sentNotice().textContent).toBe("");
+    const dialog = within(openResume());
+    expect(dialog.getByText(warning)).toBeTruthy();
+    expect(dialog.getByText(command)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await settle();
+    const menu = await openActions();
+    expect(within(menu).getByRole("menuitem", { name: "How to resume" }).getAttribute("aria-disabled")).not.toBe(
+      "true",
+    );
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await settle();
+    update({ agent: waiting, lifecycle, phone: true });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Send feedback" }));
+    expect(sheet.getByText(warning)).toBeTruthy();
+    expect(sheet.getByText(command)).toBeTruthy();
+  },
+);
+
+test.each([false, true])("the toast opens one live resume dialog that closes on pick-up (phone %s)", async (phone) => {
+  mountProbe();
+  const { update } = mount({ agent: waiting, phone });
+  await send(phone);
+  probe.mode = "hang";
+  await settle(HANDOFF_WAIT_MS);
+  if (!phone) {
+    const bar = within(screen.getByRole("region", { name: "Send feedback" }));
+    fireEvent.click(bar.getByRole("button", { name: "How to resume" }));
+  }
+  fireEvent.click(resumeAction());
+  const dialog = screen.getByRole("alertdialog", { name: "How to resume" });
+  expect(within(dialog).getByText(deadlineText)).toBeTruthy();
+  await settle(HANDOFF_REFETCH_MS);
+  expect(within(dialog).queryByText(deadlineText)).toBeNull();
+  expect(within(dialog).getByText(lostText)).toBeTruthy();
+  expect(within(dialog).getByText(command)).toBeTruthy();
+  update({ agent: { ...waiting, pickedUpAt: pickedAt }, phone });
+  await settle();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.queryByText(command)).toBeNull();
+  expect(screen.queryByRole("button", { name: "How to resume" })).toBeNull();
+});
 
 test("returning while the server is unreachable keeps the warning through one retry until the review fetch succeeds", async () => {
   mountProbe();

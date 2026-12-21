@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, type RefObject, use, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { reconnectReviewEvents } from "../../lib/event-stream.ts";
 import {
   getHandoffNotice,
@@ -90,107 +90,44 @@ export function ResumeDialog({
         </Button>
       }
     >
-      {(reason || !agent.agentWaiting) && (
-        <div className="mt-3">
-          <ResumeCommand reviewId={reviewId} />
-        </div>
-      )}
+      <div className="mt-3">
+        <ResumeCommand reviewId={reviewId} />
+      </div>
     </Dialog>
   );
 }
 
-export function HandOverNote({
-  reviewId,
-  agent,
-  lifecycle,
-}: {
-  reviewId: string;
-  agent: SendAgent;
-  lifecycle?: { state: string; snoozed: boolean };
-}) {
+export function HandOverNote({ text, commandFor }: { text: string; commandFor?: string }) {
   return (
     <div>
-      <p className="m-0 text-fg-3 [font:var(--type-meta)]">{handOverText(agent, lifecycle)}</p>
-      {!agent.agentWaiting && <ResumeCommand reviewId={reviewId} compact />}
+      <p className="m-0 text-fg-3 [font:var(--type-meta)]">{text}</p>
+      {commandFor && <ResumeCommand reviewId={commandFor} compact />}
     </div>
   );
 }
 
-function handoffMessage(stage: HandoffStage, waited: boolean, resume: () => void): ToastMessage {
-  const action = { label: "How to resume", onSelect: resume };
+const lostText = "recense cannot reach its server.";
+const deadlineText = "No agent has picked this up yet.";
+const idleText = "No agent is waiting. recense keeps this until one picks it up.";
+const resumeText = { lost: lostText, deadline: deadlineText, sent: idleText, pickedUp: undefined };
+
+function handoffMessage(stage: HandoffStage, resume?: () => void): ToastMessage {
+  const action = resume && { label: "How to resume", onSelect: resume };
   switch (stage) {
     case "pickedUp":
       return { title: "The agent picked up your feedback.", tone: "success" };
     case "lost":
       return {
-        title: "recense cannot reach its server.",
+        title: lostText,
         description: "A pick-up may not show here. If no agent has it yet, hand it over with How to resume.",
         tone: "danger",
         action,
       };
     case "deadline":
-      return { title: "No agent has picked this up yet.", description: "recense keeps it until one does.", action };
+      return { title: deadlineText, description: "recense keeps it until one does.", action };
     case "sent":
-      return waited
-        ? { title: "Sent", description: "Waiting for the agent to pick this up." }
-        : { title: "Sent", description: "No agent is waiting. recense keeps this until one picks it up.", action };
+      return { title: "Sent", description: resume ? idleText : "Waiting for the agent to pick this up.", action };
   }
-}
-
-export function SentNotice({
-  reviewId,
-  agent,
-  returnFocus,
-}: {
-  reviewId: string;
-  agent: SendAgent;
-  returnFocus: RefObject<HTMLElement | null>;
-}) {
-  const entry = useHandoffNotice(reviewId);
-  const [existingId] = useState(entry?.id);
-  const { show } = useToast();
-  const notice = useRef<{ stage: HandoffStage; toast: ReturnType<typeof show> }>(undefined);
-  const [resume, setResume] = useState<string>();
-  const announce = useCallback(
-    (stage: HandoffStage, waited: boolean, mode: "show" | "replace") => {
-      const message = handoffMessage(stage, waited, () =>
-        setResume(stage === "sent" ? message.description : message.title),
-      );
-      if (mode === "show") notice.current = { stage, toast: show(message) };
-      else if (notice.current) {
-        notice.current.stage = stage;
-        notice.current.toast.replace(message);
-      }
-    },
-    [show],
-  );
-  useLayoutEffect(() => () => notice.current?.toast.close(), []);
-  useEffect(() => {
-    if (notice.current?.stage === "lost" && !entry?.lost) notice.current.toast.close();
-  }, [entry]);
-  if (!entry) return null;
-  return (
-    <>
-      <HandoffTracker
-        key={entry.id}
-        reviewId={reviewId}
-        agent={agent}
-        entry={entry}
-        existingId={existingId}
-        announce={announce}
-      />
-      {resume && (
-        <ResumeDialog
-          reviewId={reviewId}
-          agent={agent}
-          reason={resume}
-          open
-          onOpenChange={(open) => !open && setResume(undefined)}
-          returnFocus={returnFocus}
-        />
-      )}
-    </>
-  );
 }
 
 /**
@@ -200,35 +137,123 @@ export function SentNotice({
  * confirmed, even when the agent's publish already cleared `pickedUpAt`). No clocks are compared.
  * Once shown, a pick-up stays shown.
  */
-function HandoffTracker({
-  reviewId,
-  entry,
-  agent,
-  existingId,
-  announce,
-}: {
-  reviewId: string;
-  entry: HandoffNotice;
-  agent: SendAgent;
-  existingId?: number;
-  announce: (stage: HandoffStage, waited: boolean, mode: "show" | "replace") => void;
-}) {
-  const client = useQueryClient();
-  const { id, baseline, sentAt, lost } = entry;
-  const pickedNow =
-    (agent.pickedUpAt !== null && agent.pickedUpAt !== baseline.pickedUpAt) ||
-    (agent.newestRevision > baseline.newestRevision && !agent.pendingSend);
+function useHandoffStage(entry: HandoffNotice | undefined, agent: SendAgent): HandoffStage | undefined {
+  const baseline = entry?.baseline;
+  const pickedUp =
+    entry?.pickedUp ||
+    (baseline &&
+      ((agent.pickedUpAt !== null && agent.pickedUpAt !== baseline.pickedUpAt) ||
+        (agent.newestRevision > baseline.newestRevision && !agent.pendingSend)));
+  const id = entry?.id;
+  const deadline = entry && baseline?.waited ? entry.sentAt + HANDOFF_WAIT_MS : undefined;
+  const [elapsed, setElapsed] = useState(() =>
+    deadline !== undefined && performance.now() >= deadline ? id : undefined,
+  );
   useEffect(() => {
-    if (pickedNow) markHandoffNotice(reviewId, id, { pickedUp: true });
-  }, [pickedNow, reviewId, id]);
-  const pickedUp = entry.pickedUp || pickedNow;
-  const deadline = sentAt + HANDOFF_WAIT_MS;
-  const [fallback, setFallback] = useState(() => !baseline.waited || performance.now() >= deadline);
-  useEffect(() => {
-    if (pickedUp || fallback) return;
-    const timer = window.setTimeout(() => setFallback(true), Math.max(0, deadline - performance.now()));
+    if (pickedUp || deadline === undefined || elapsed === id) return;
+    const timer = window.setTimeout(() => setElapsed(id), Math.max(0, deadline - performance.now()));
     return () => window.clearTimeout(timer);
-  }, [pickedUp, fallback, deadline]);
+  }, [pickedUp, elapsed, id, deadline]);
+  if (!entry) return;
+  return pickedUp ? "pickedUp" : entry.lost ? "lost" : elapsed === id ? "deadline" : "sent";
+}
+
+// A cached review can render before its mount refetch reports a pick-up.
+export const ReviewArrival = createContext<"cached" | "fetched">("fetched");
+
+interface HandOverProps {
+  reviewId: string;
+  agent: SendAgent;
+  returnFocus: RefObject<HTMLElement | null>;
+}
+
+export function SentNotice(props: HandOverProps) {
+  return useHandOver(props).notice;
+}
+
+export function useHandOver({
+  reviewId,
+  agent,
+  returnFocus,
+  barFocus,
+  lifecycle,
+  approved = false,
+}: HandOverProps & {
+  barFocus?: RefObject<HTMLElement | null>;
+  lifecycle?: { state: string; snoozed: boolean };
+  approved?: boolean;
+}) {
+  const entry = useHandoffNotice(reviewId);
+  const stage = useHandoffStage(entry, agent);
+  const showNote = showsHandOver({ approved, retired: lifecycle?.state === "settled", releasedAt: agent.releasedAt });
+  const canResume = showNote && (!agent.agentWaiting || stage === "deadline" || stage === "lost");
+  const reason = stage && canResume ? resumeText[stage] : undefined;
+
+  const [resume, setResume] = useState<{ from: "bar" | "toast"; origin?: MenuOrigin; pending?: number }>();
+  const pending = stage === "pickedUp" ? undefined : entry?.id;
+  const openResume = (origin?: MenuOrigin) => setResume({ from: "bar", origin, pending });
+  const fromToast = useCallback(() => setResume({ from: "toast", pending }), [pending]);
+  // The menu can finish closing after a layout change. A pick-up also retires
+  // an open warning, even if a new hand-over would still be available.
+  if (resume && (!canResume || (resume.from === "bar" && !barFocus) || resume.pending !== pending))
+    setResume(undefined);
+
+  useHandoffToast(reviewId, entry?.id, stage, canResume && pending !== undefined ? fromToast : undefined);
+  const notice = (
+    <>
+      {entry && stage && <HandoffTracker key={entry.id} reviewId={reviewId} entry={entry} stage={stage} />}
+      <ResumeDialog
+        reviewId={reviewId}
+        agent={agent}
+        lifecycle={lifecycle}
+        reason={reason}
+        open={!!resume}
+        origin={resume?.origin}
+        onOpenChange={(open) => !open && setResume(undefined)}
+        returnFocus={resume?.from === "bar" ? barFocus : returnFocus}
+      />
+    </>
+  );
+  return { showNote, canResume, openResume, text: reason ?? handOverText(agent, lifecycle), notice };
+}
+
+function useHandoffToast(reviewId: string, id?: number, stage?: HandoffStage, resume?: () => void) {
+  const { show } = useToast();
+  const notice = useRef<{ stage: HandoffStage; resume?: () => void; toast: ReturnType<typeof show> }>(undefined);
+  const arrival = use(ReviewArrival);
+  const arriving = useRef(id);
+  useLayoutEffect(() => () => notice.current?.toast.close(), []);
+  useEffect(() => {
+    if (id === undefined || !stage) return;
+    // Consume every stage through the mount refetch for a pre-existing Send.
+    // A new Send on this visit always gets its own announcement.
+    const mode = takeHandoffStage(reviewId, id, stage);
+    const onArrival = arriving.current === id;
+    if (arrival === "fetched") arriving.current = undefined;
+    if (onArrival) return;
+    const current = notice.current;
+    if (!mode) {
+      if (current?.stage === "lost" && stage !== "lost") current.toast.close();
+      // Waiting status can change the action while Sent is still visible.
+      if (current?.stage !== stage || current.resume === resume) return;
+    }
+    const message = handoffMessage(stage, resume);
+    if (mode === "show") notice.current = { stage, resume, toast: show(message) };
+    else if (current) {
+      current.toast.replace(message);
+      notice.current = { stage, resume, toast: current.toast };
+    }
+  }, [reviewId, id, stage, arrival, resume, show]);
+}
+
+function HandoffTracker({ reviewId, entry, stage }: { reviewId: string; entry: HandoffNotice; stage: HandoffStage }) {
+  const client = useQueryClient();
+  const { id, baseline, lost } = entry;
+  const pickedUp = stage === "pickedUp";
+  const fallback = !baseline.waited || stage === "deadline" || lost;
+  useEffect(() => {
+    if (pickedUp) markHandoffNotice(reviewId, id, { pickedUp: true });
+  }, [pickedUp, reviewId, id]);
   // A later successful review fetch (from any source) shows the server is reachable again.
   useEffect(() => {
     if (!lost) return;
@@ -317,12 +342,5 @@ function HandoffTracker({
     };
   }, [pickedUp, fallback, client, reviewId, id]);
 
-  const stage = pickedUp ? "pickedUp" : lost ? "lost" : fallback && baseline.waited ? "deadline" : "sent";
-  // A Send already in the store on arrival may have advanced while this review was off screen.
-  const [onArrival] = useState(existingId === id ? stage : null);
-  useEffect(() => {
-    const mode = takeHandoffStage(reviewId, id, stage);
-    if (mode && stage !== onArrival) announce(stage, baseline.waited, mode);
-  }, [reviewId, id, stage, onArrival, announce, baseline.waited]);
   return null;
 }

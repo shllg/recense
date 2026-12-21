@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Check, ChevronRight, Search } from "lucide-react";
 import { createRef, type ReactNode, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { tabTo } from "../../test/tab-to.ts";
@@ -1218,9 +1219,15 @@ function ToastModalExample({
   onInteractOutside?: (event: Event) => void;
 }) {
   const [open, setOpen] = useState(true);
+  const content = (
+    <>
+      <ToastExample />
+      <ActionToast onSelect={() => {}} />
+    </>
+  );
   return kind === "sheet" ? (
     <Sheet open={open} onOpenChange={setOpen} onInteractOutside={onInteractOutside} title="Inbox">
-      <ToastExample />
+      {content}
     </Sheet>
   ) : (
     <Dialog
@@ -1231,12 +1238,18 @@ function ToastModalExample({
       description="It will need a new code."
       actions={<Button>Cancel</Button>}
     >
-      <ToastExample />
+      {content}
     </Dialog>
   );
 }
 
-test.each(["sheet", "dialog"] as const)("Toast Dismiss pointer sequence leaves the modal %s open", async (kind) => {
+test.each(
+  (["sheet", "dialog"] as const).flatMap((kind) =>
+    ["mouse", "pen", "touch"].flatMap((pointerType) =>
+      ["Dismiss", "Reopen"].map((name) => ({ kind, pointerType, name })),
+    ),
+  ),
+)("Toast $name with $pointerType leaves the modal $kind open", async ({ kind, pointerType, name }) => {
   const onInteractOutside = vi.fn();
   mount(
     <ToastProvider>
@@ -1247,15 +1260,23 @@ test.each(["sheet", "dialog"] as const)("Toast Dismiss pointer sequence leaves t
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  fireEvent.click(screen.getByRole("button", { name: "Notify" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show action" }));
   const region = screen.getByRole("status");
-  expect(region.textContent).toContain("Link copied");
+  expect(region.textContent).toContain("Resolved");
   expect(document.body.style.pointerEvents).toBe("none");
   expect(region.firstElementChild?.classList.contains("pointer-events-auto")).toBe(true);
-  const dismiss = screen.getByRole("button", { name: "Dismiss" });
-  fireEvent.pointerDown(dismiss, { button: 0, pointerType: "mouse" });
-  fireEvent.pointerUp(dismiss, { button: 0, pointerType: "mouse" });
-  fireEvent.click(dismiss);
+  const button = screen.getByRole("button", { name });
+  fireEvent.pointerDown(button, { button: 0, pointerType });
+  fireEvent.pointerUp(button, { button: 0, pointerType });
+  // A browser can commit Dismiss between React's body listener and Radix's
+  // document listener. Testing Library otherwise batches it until after click.
+  const beforeDocument = vi.fn(() => {
+    flushSync(() => {});
+    return button.isConnected;
+  });
+  document.body.addEventListener("click", beforeDocument, { once: true });
+  fireEvent.click(button);
+  expect(beforeDocument).toHaveReturnedWith(false);
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
@@ -1265,8 +1286,8 @@ test.each(["sheet", "dialog"] as const)("Toast Dismiss pointer sequence leaves t
   const overlay = document.querySelector(".bg-overlay");
   expect(overlay).toBeTruthy();
   if (overlay) {
-    fireEvent.pointerDown(overlay, { button: 0, pointerType: "mouse" });
-    fireEvent.pointerUp(overlay, { button: 0, pointerType: "mouse" });
+    fireEvent.pointerDown(overlay, { button: 0, pointerType });
+    fireEvent.pointerUp(overlay, { button: 0, pointerType });
     fireEvent.click(overlay);
   }
   await waitFor(() => expect(screen.queryByRole(kind === "sheet" ? "dialog" : "alertdialog")).toBeNull());

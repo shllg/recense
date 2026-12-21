@@ -131,12 +131,12 @@ function composerLanding(composer: HTMLElement, pane: HTMLElement, lines: LinesT
     const inView = (rect: DOMRect) => rect.top >= visible && rect.bottom <= bottom;
     if (!aligned && inView(input) && (!first || inView(first))) return pane.scrollTop;
     // Once we move, hold the same landing through late highlighting and layout changes.
-    const fits =
-      first &&
-      first.top <= input.top &&
-      Math.max(input.bottom, composer.getBoundingClientRect().bottom) - first.top <= bottom - visible - 8;
+    const height = first ? Math.max(input.bottom, composer.getBoundingClientRect().bottom) - first.top : 0;
+    const spare = bottom - visible - height;
+    const fits = first && first.top <= input.top && spare >= 0;
     if (fits) aligned = true;
-    const destination = pane.scrollTop + (fits ? first.top : input.top) - visible - 8;
+    const gap = fits ? Math.min(8, spare) : 8;
+    const destination = pane.scrollTop + (fits ? first.top : input.top) - visible - gap;
     return Math.max(0, Math.min(destination, pane.scrollHeight - pane.clientHeight));
   };
 }

@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { isKeyboardNavigation } from "../../lib/keyboard-navigation.ts";
+import { onKeyboardFocus } from "../../lib/keyboard-navigation.ts";
 import { hasOpenRadixLayerOutside, recordTooltipEscape } from "../../lib/tooltip-escape.ts";
 import { Kbd } from "./Kbd.tsx";
 import "./Tooltip.css";
@@ -45,7 +45,7 @@ function Trigger({
   const triggerProps = {
     ...props,
     onFocus: (event: FocusEvent<HTMLElement>) => {
-      if (active && isKeyboardNavigation()) onFocus?.(event);
+      if (active && onFocus) onKeyboardFocus(event.nativeEvent, () => onFocus(event));
     },
     onPointerMove: active ? onPointerMove : undefined,
   };

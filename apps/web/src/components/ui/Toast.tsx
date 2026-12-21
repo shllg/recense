@@ -4,6 +4,7 @@ import { createPortal, flushSync } from "react-dom";
 import { Button } from "./Button.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { recordToastPress } from "./overlay.ts";
 import { cn } from "./utils.ts";
 
 export interface ToastMessage {
@@ -111,6 +112,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {createPortal(
         <div
           data-recense-toast
+          onPointerDownCapture={(event) => recordToastPress(event.nativeEvent)}
           role="status"
           aria-live="polite"
           aria-atomic="true"

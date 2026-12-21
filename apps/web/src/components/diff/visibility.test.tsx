@@ -231,6 +231,7 @@ test.each(["deletions", "additions"] as const)(
     );
     const input = screen.getByRole("textbox", { name: "Comment" });
     const annotation = input.closest(".em-diff-annotation");
+    expect(input.closest("form")?.hasAttribute("data-anchored")).toBe(true);
     expect(annotation?.closest("[slot]")?.getAttribute("slot")).toBe(`annotation-${side}-2`);
     expect(annotation?.querySelectorAll("[data-thread-card]")).toHaveLength(2);
     expect(annotation?.textContent).toContain(hostileComment);
@@ -273,6 +274,7 @@ test.each([
   { style: "unified", side: "deletions", position: "visible" },
   { style: "split", side: "additions", position: "visible" },
   { style: "unified", side: "additions", position: "long" },
+  { style: "unified", side: "additions", position: "tight" },
 ] as const)(
   "a $position $style range keeps the first $side line and field in view",
   async ({ style, side, position }) => {
@@ -283,19 +285,22 @@ test.each([
         new Response(path.endsWith("/old") ? "first\nold A\nold B\nlast\n" : "first\nnew A\nnew B\nlast\n"),
     );
     const bounds = HTMLElement.prototype.getBoundingClientRect;
+    // Three 40 px headers leave 180 px for a 176 px range and composer.
+    const height = position === "tight" ? 300 : 500;
     let shift = 0;
     let pane: HTMLElement;
     const lineType = side === "deletions" ? "change-deletion" : "change-addition";
     const first = `[data-line="2"][data-line-type="${lineType}"]`;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains("em-diff-pane")) return new DOMRect(0, 100, 1200, 500);
+      if (this.classList.contains("em-diff-pane")) return new DOMRect(0, 100, 1200, height);
       if (this.matches("[data-diff-toolbar], [data-topic-header], [data-file-header]"))
         return new DOMRect(0, 0, 1200, 40);
       if (pane && this.matches(`${first}, .em-composer, .em-composer__input`)) {
         const row = 1200 + shift - pane.scrollTop;
         if (this.matches(first)) return new DOMRect(0, row, 500, 20);
         // The temporary fallback is above the file body, outside the visible pane.
-        const field = this.closest("[slot]") ? row + (position === "long" ? 600 : 60) : row - 500;
+        const offset = position === "long" ? 600 : position === "tight" ? 84 : 60;
+        const field = this.closest("[slot]") ? row + offset : row - 500;
         return this.matches("textarea") ? new DOMRect(0, field, 500, 40) : new DOMRect(0, field - 8, 500, 100);
       }
       return bounds.call(this);
@@ -303,8 +308,8 @@ test.each([
     await mount(revision([file()], []));
     pane = document.querySelector(".em-diff-pane") as HTMLElement;
     pane.dataset.diffScroll = "";
-    Object.defineProperties(pane, { clientHeight: { value: 500 }, scrollHeight: { value: 3200 } });
-    pane.scrollTop = position === "covered" ? 1000 : 900;
+    Object.defineProperties(pane, { clientHeight: { value: height }, scrollHeight: { value: 3200 } });
+    pane.scrollTop = position === "covered" || position === "tight" ? 1000 : 900;
     const scroll = vi.spyOn(pane, "scrollTo").mockImplementation((options?: ScrollToOptions | number) => {
       if (typeof options === "object") pane.scrollTop = options.top ?? 0;
     });
@@ -318,12 +323,15 @@ test.each([
     expect(input.closest("[slot]")?.getAttribute("slot")).toBe(`annotation-${side}-3`);
     if (position === "visible") expect(scroll).not.toHaveBeenCalled();
     else if (position === "long") expect(input.getBoundingClientRect().top).toBe(228);
-    else {
+    else if (position === "tight") {
+      expect(row()?.getBoundingClientRect().top).toBe(224);
+      expect(input.closest("form")?.getBoundingClientRect().bottom).toBe(400);
+    } else {
       expect(row()?.getBoundingClientRect().top).toBe(228);
       shift = 70;
       await waitFor(() => expect(row()?.getBoundingClientRect().top).toBe(228));
     }
-    expect(input.getBoundingClientRect().bottom).toBeLessThanOrEqual(600);
+    expect(input.getBoundingClientRect().bottom).toBeLessThanOrEqual(100 + height);
   },
 );
 
@@ -401,6 +409,7 @@ test("a selection in an identical file keeps a focused fallback above the diff b
   await waitFor(() => expect(renderer.props).toBeDefined());
   act(() => renderer.props?.options?.onLineSelectionEnd?.({ side: "additions", start: 1, end: 2 }));
   const fallback = await screen.findByRole("region", { name: "Line comment" });
+  expect(within(fallback).getByText("new.txt · lines 1–2").closest("header")).toBeTruthy();
   expect(fallback.parentElement?.nextElementSibling?.className).toBe("em-diff-body");
   expect(fallback.closest("[data-slot-pending]")).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(within(fallback).getByRole("textbox", { name: "Comment" })));

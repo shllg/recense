@@ -1,6 +1,7 @@
 import { Link, MessageSquarePlus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { focusEndsCommentOffer, useCommentOffers } from "../../lib/comment-offer.tsx";
+import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
@@ -31,7 +32,7 @@ export function CommentBar() {
     setLingering(!hasOffer);
   }
   useLayoutEffect(() => {
-    if (offer?.kind === "pick" && offer.focus) commentButton.current?.focus({ preventScroll: true });
+    if (offer?.kind === "pick" && offer.focus) focusReadingTarget(commentButton.current);
   }, [offer]);
   useLayoutEffect(() => {
     const section = bar.current;

@@ -1,5 +1,5 @@
 import type { LinesTarget, TopicMeta } from "@recense/contract";
-import { AnchoredComposer } from "../threads/Composer.tsx";
+import { Composer } from "../threads/Composer.tsx";
 
 export function LineComposer({
   target,
@@ -14,7 +14,7 @@ export function LineComposer({
 }) {
   return (
     <section className="space-y-2 p-3" aria-label="Line comment">
-      <AnchoredComposer surface="diff" {...props} target={target} />
+      <Composer surface="diff" {...props} target={target} />
     </section>
   );
 }

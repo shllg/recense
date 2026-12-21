@@ -2237,6 +2237,33 @@ test("the desktop thread waits for its first rect and anchors a missing box at t
   expect(document.activeElement).toBe(view.frame.closest(".em-html-doc"));
 });
 
+test.each([false, true])(
+  "Tab out of the doc opens the Next tooltip, a thread message does not (hidden related target %s)",
+  async (hidden) => {
+    threadLayout(false);
+    const view = mount();
+    view.update([thread, laterThread]);
+    view.message({ type: "recense:ready" });
+    act(() => view.frame.focus());
+    view.message(clickThread(id));
+    view.message({ type: "recense:thread-rect", threadId: id, rect: null });
+    const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+    expect(document.activeElement).toBe(dialog);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    const next = within(dialog).getByRole("button", { name: "Next" });
+    act(() => view.frame.focus());
+    // The keydown stays inside the frame. The parent sees the focus change and keyup.
+    if (hidden) act(() => view.frame.blur());
+    act(() => next.focus());
+    fireEvent.keyUp(next, { key: "Tab" });
+    expect((await screen.findByRole("tooltip")).textContent).toContain("Next comment");
+    act(() => view.frame.focus());
+    view.message(clickThread(id));
+    expect(document.activeElement).toBe(dialog);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  },
+);
+
 test("clicking the same highlight again refocuses the popover and preserves scroll until stepping to another thread", () => {
   threadLayout(false);
   const view = mount();

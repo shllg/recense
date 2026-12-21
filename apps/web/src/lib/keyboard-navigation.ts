@@ -1,3 +1,5 @@
+import { isReadingFocusMove } from "./reading-focus.ts";
+
 // A focus ring can outlast the key that moved focus. Only pass focus to tooltips
 // during the navigation itself, including the browser's default Tab action.
 const navigationKeys = new Set([
@@ -12,10 +14,12 @@ const navigationKeys = new Set([
   "PageDown",
 ]);
 let navigation: number | undefined;
+let pendingTab: { target: EventTarget; open: () => void } | undefined;
 
 function clearNavigation() {
   window.clearTimeout(navigation);
   navigation = undefined;
+  pendingTab = undefined;
 }
 
 document.addEventListener(
@@ -26,10 +30,31 @@ document.addEventListener(
   },
   true,
 );
-document.addEventListener("keyup", clearNavigation, true);
+document.addEventListener(
+  "keyup",
+  (event) => {
+    const pending = pendingTab;
+    clearNavigation();
+    if (event.key === "Tab" && pending && pending.target === event.target && pending.target === document.activeElement)
+      pending.open();
+  },
+  true,
+);
+document.addEventListener(
+  "focusout",
+  () => {
+    pendingTab = undefined;
+  },
+  true,
+);
 document.addEventListener("pointerdown", clearNavigation, true);
 window.addEventListener("blur", clearNavigation);
 
-export function isKeyboardNavigation() {
-  return navigation !== undefined;
+export function onKeyboardFocus(event: FocusEvent, open: () => void) {
+  if (!(event.target instanceof Element) || isReadingFocusMove(event.target)) return;
+  if (navigation !== undefined) open();
+  // Tab out of a sandboxed frame has no keydown here and can hide relatedTarget.
+  // Only its keyup on the same control confirms that this was keyboard navigation.
+  else if (event.relatedTarget === null || event.relatedTarget instanceof HTMLIFrameElement)
+    pendingTab = { target: event.target, open };
 }

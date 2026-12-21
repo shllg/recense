@@ -15,13 +15,12 @@ import { inputClass, inputSizes } from "../ui/field.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import type { MenuItem } from "../ui/Menu.tsx";
-import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { Sheet } from "../ui/Sheet.tsx";
 import { Textarea } from "../ui/Textarea.tsx";
 import { useToast } from "../ui/Toast.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
 import { cn, focusRing } from "../ui/utils.ts";
-import { agentStatusText, HandOverNote, ResumeDialog, type SendAgent, SentNotice, showsHandOver } from "./HandOver.tsx";
+import { agentStatusText, HandOverNote, type SendAgent, useHandOver } from "./HandOver.tsx";
 import { ModePicker } from "./ModePicker.tsx";
 import { ReviewActions, type ReviewLifecycle } from "./ReviewActions.tsx";
 
@@ -99,7 +98,6 @@ export function SendBar({
   } = send;
   const shortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵";
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [resume, setResume] = useState<{ origin?: MenuOrigin } | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -162,13 +160,6 @@ export function SendBar({
   const sendCountId = useId();
   const revisionStatus = useId();
   const olderReasonId = useId();
-  const showNote = showsHandOver({ approved, retired, releasedAt: agent?.releasedAt ?? null });
-  const canResume = !phone && showNote && !!agent && !agent.agentWaiting;
-  // A menu item runs its handler after the menu closes, and the bar can stop offering
-  // "How to resume" while the dialog is open.
-  useEffect(() => {
-    if (resume && !canResume) setResume(null);
-  }, [resume, canResume]);
   const approveDisabled = disabled || unsentCount > 0 || approved;
   const instructionsDisabled = readOnly || sending;
   const focusOnOpen = useRef(false);
@@ -313,6 +304,16 @@ export function SendBar({
       </Button>
     </Tooltip>
   );
+  const barVisible = showBar && !offer;
+  const handOver = useHandOver({
+    reviewId,
+    agent: agent ?? { agentWaiting: false, pendingSend: true, pickedUpAt: null, releasedAt: null, newestRevision },
+    approved,
+    lifecycle,
+    returnFocus: barVisible ? statusRef : (actionsTrigger ?? sendTrigger),
+    barFocus: phone ? undefined : (actionsTrigger ?? statusRef),
+  });
+  const { showNote, canResume, openResume } = handOver;
   const actions = !readOnly && lifecycle && (
     <ReviewActions
       reviewId={reviewId}
@@ -323,9 +324,7 @@ export function SendBar({
       revokeItem={revokeItem}
       onOpenChange={onActionsOpenChange}
       triggerRef={actionsTrigger}
-      howToResume={
-        !phone && agent ? { disabled: !canResume || sending, onSelect: (origin) => setResume({ origin }) } : undefined
-      }
+      howToResume={!phone && agent ? { disabled: !canResume || sending, onSelect: openResume } : undefined}
     />
   );
   const status = (
@@ -369,7 +368,7 @@ export function SendBar({
             {canResume && (
               <>
                 {" · "}
-                <button type="button" disabled={sending} className={linkButtonClass} onClick={() => setResume({})}>
+                <button type="button" disabled={sending} className={linkButtonClass} onClick={() => openResume()}>
                   How to resume
                 </button>
               </>
@@ -381,7 +380,6 @@ export function SendBar({
   );
   const opensInstructions = !!slot && (!showBar || !!sendReason);
   const showInstructionsTooltip = opensInstructions && !disabled && !retryFeedback;
-  const barVisible = showBar && !offer;
   // The field carries the key while visible. A comment offer can hide an open bar.
   const sendHint = showInstructionsTooltip && !barVisible && !instructionsDisabled ? hint("review.instructions") : {};
   const sendDescription = [unavailable, sendReason, olderReason].filter(Boolean).join(" ") || undefined;
@@ -534,7 +532,9 @@ export function SendBar({
                   value={instruction}
                   onChange={(event) => changeInstruction(event.target.value)}
                 />
-                {showNote && agent && <HandOverNote reviewId={reviewId} agent={agent} lifecycle={lifecycle} />}
+                {showNote && agent && (
+                  <HandOverNote text={handOver.text} commandFor={canResume ? reviewId : undefined} />
+                )}
               </form>
             </Sheet>
           </div>
@@ -640,24 +640,8 @@ export function SendBar({
   return (
     <>
       {slot && createPortal(desktopActions, slot)}
-      <SentNotice
-        key={reviewId}
-        reviewId={reviewId}
-        agent={agent ?? { agentWaiting: false, pendingSend: true, pickedUpAt: null, releasedAt: null, newestRevision }}
-        returnFocus={barVisible ? statusRef : (actionsTrigger ?? sendTrigger)}
-      />
+      {handOver.notice}
       {bar}
-      {!phone && agent && (
-        <ResumeDialog
-          reviewId={reviewId}
-          agent={agent}
-          lifecycle={lifecycle}
-          open={!!resume}
-          origin={resume?.origin}
-          onOpenChange={(open) => !open && setResume(null)}
-          returnFocus={actionsTrigger ?? statusRef}
-        />
-      )}
       <Dialog
         open={confirmApprove}
         returnFocus={approvedHere ? (showBar ? statusRef : sendTrigger) : approveTrigger}
