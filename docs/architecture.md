@@ -13,7 +13,7 @@ workspace scaffold implements the version command and a minimal browser shell.
 | `apps/web` | The React and Vite browser app. |
 | `packages/contract` | Shared schemas for the API, review manifest, file roles and capabilities, and the pure rules both apps apply to them, such as item search and view matching. |
 | `packages/core` | Pure logic for safe Markdown blocks, block ids, comment placement and topics. |
-| `plugin` | The Claude Code plugin. `plugin/skills` holds the skills for creating reviews and handling reviewer feedback. |
+| `plugin` | The Claude Code plugin. `plugin/skills` holds the skills for creating reviews, handling reviewer feedback, publishing docs and giving second opinions. |
 | `docs` | The versioned API contract and architecture; `docs/skills` holds skills an agent reads from a link, never shipped or installed. |
 | `sync` | Surfaces shared with hunk-review-skill and synthetic fixtures. |
 | `bin` | Tools for working on this repository, outside the published package: `bin/wt`, the worktree and pull-request lifecycle tool; `bin/findings`, the local findings registry; and `bin/box`, which runs a gate's tests, build and harness on an optional remote box. `bin/wt` and `bin/findings` are Node scripts with no dependencies; their code and tests live in `bin/lib/wt`. |
