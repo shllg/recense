@@ -1,4 +1,11 @@
-import { answerLine, MAX_TAKE_WAIT_SECONDS, PDF_PAGE_FEATURE, TakeAccept, WaitResult } from "@recense/contract";
+import {
+  answerLine,
+  CONTRIBUTOR_CONTEXT_FEATURE,
+  MAX_TAKE_WAIT_SECONDS,
+  PDF_PAGE_FEATURE,
+  type TakeAccept,
+  WaitResult,
+} from "@recense/contract";
 import type { Io } from "../../main.ts";
 import { stateFolderWritable } from "../../state/files.ts";
 import { confirmDirect, takeDirect } from "../direct/index.ts";
@@ -99,11 +106,14 @@ export async function takeFeedback(
         current = { ...current, features };
         waitSeconds = Math.min(waitSeconds, Math.max(0, (deadline - performance.now()) / 1000));
       }
+      const accepts: TakeAccept[] = ["closed"];
+      if (current.features?.includes(PDF_PAGE_FEATURE)) accepts.push("pdf-page");
+      if (current.features?.includes(CONTRIBUTOR_CONTEXT_FEATURE)) accepts.push("contributor");
       const answer = await apiRequest(stateDir, current, `/reviews/${reviewId}/take`, {
         method: "POST",
         body: {
           waitSeconds,
-          accepts: current.features?.includes(PDF_PAGE_FEATURE) ? TakeAccept.options : ["closed"],
+          accepts,
           ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
         },
         timeoutMs: Math.ceil((waitSeconds + 10) * 1000),

@@ -21,6 +21,7 @@ import { ApiError } from "../http/errors.ts";
 import {
   envelopeBytes,
   jsonBytes,
+  loadContributorContext,
   loadHistory,
   pendingCommentSizes,
   placementOrMissing,
@@ -232,9 +233,7 @@ async function claimSends(
     for (const [id, threadId, body, order, target, status, location, reason, stored, sendRevision] of sentComments) {
       let context = contexts.get(threadId);
       if (!context) {
-        const placement = placementOrMissing(
-          status === null ? null : { status, location: location === null ? null : JSON.parse(location), reason },
-        );
+        const placement = placementOrMissing(status, location, reason);
         if (placement.status === "unplaced" && placement.reason === "not-placed") missingPlacement = true;
         context = { target: JSON.parse(target), placement };
         contexts.set(threadId, context);
@@ -258,25 +257,24 @@ async function claimSends(
     const mode = latest.send.mode ?? DEFAULT_MODE;
     if (missingPlacement) console.error("recense: missing placement during handoff");
     await authorize?.(q);
-    return loadHistory(
-      ownerId,
-      q,
+    const result: Extract<WaitResult, { kind: "go" }> = {
+      kind: "go",
       reviewId,
-      {
-        kind: "go",
-        reviewId,
-        deliveryId,
-        revision: newest.seq,
-        sentOn: latest.seq,
-        mode,
-        modeLabel: MODE_LABELS[mode],
-        instructions: go.flatMap(({ send }) => (send.instruction === null ? [] : [send.instruction])),
-        approvalSetAside,
-        comments: output,
-      },
-      commentOrders,
-      byteLimit - clientLineBytes,
-    );
+      deliveryId,
+      revision: newest.seq,
+      sentOn: latest.seq,
+      mode,
+      modeLabel: MODE_LABELS[mode],
+      instructions: go.flatMap(({ send }) => (send.instruction === null ? [] : [send.instruction])),
+      approvalSetAside,
+      comments: output,
+    };
+    const withContributors = accepts.includes("contributor");
+    const budget = byteLimit - clientLineBytes;
+    const bytes = await loadHistory(ownerId, q, result, commentOrders, budget, withContributors);
+    if (withContributors)
+      await loadContributorContext(ownerId, q, result, newest.id, latest.send.createdAt, budget - bytes);
+    return result;
   });
 }
 

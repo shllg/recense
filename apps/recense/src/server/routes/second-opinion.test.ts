@@ -8,12 +8,14 @@ import {
   GrantList,
   ItemQueryResult,
   ItemRead,
+  LEASE_SECONDS,
   LIMITS,
   LinkRead,
   PublishResponse,
   type ReviewEvent,
   RevisionView,
   SECOND_OPINION_FEATURE,
+  WaitResult,
 } from "@recense/contract";
 import { and, count, eq, inArray } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
@@ -28,7 +30,7 @@ import {
   threads,
   tokens,
 } from "../../db/schema.ts";
-import { publishReview } from "../mailbox/lifecycle-support.ts";
+import { publishReview, takeAs } from "../mailbox/lifecycle-support.ts";
 import { error } from "../mailbox/test-support.ts";
 import { contributionSlots, publishSlots } from "../publish/lifecycle.ts";
 import { executeWork } from "../publish/work.ts";
@@ -691,6 +693,156 @@ test("only reviewer feedback counts as a draft or goes to take, even in a contri
   expect(JSON.stringify(delivery)).not.toContain(label);
 });
 
+async function takeGo(reviewId: string, accepts = ["closed", "contributor"]) {
+  const response = await takeAs(f, reviewId, accepts);
+  expect(response.status).toBe(200);
+  const raw = await response.json();
+  const result = WaitResult.parse(raw);
+  expect(result).toEqual(raw);
+  if (result.kind !== "go") throw new Error("not go");
+  return result;
+}
+
+test.each([true, false])(
+  "a Go separates replied, resolved and untouched second opinions (opt-in %s)",
+  async (optIn) => {
+    const { reviewId } = await garden();
+    const { code } = await issue(reviewId);
+    const { posted, contributor } = await contribute(
+      { code, revision: 1, label, comments: notes([file, topic, lines]) },
+      reviewId,
+    );
+    const first = required(posted[0]);
+    const second = required(posted[1]);
+    const third = required(posted[2]);
+    const owner = await f.comment(first.threadId, "Please check this.");
+    expect((await f.request(`/threads/${second.threadId}/resolve`)).status).toBe(204);
+    expect((await f.request(`/reviews/${reviewId}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
+    await garden("root\nseed\nwet\nleaf\n");
+    const result = await takeGo(reviewId, optIn ? ["closed", "contributor"] : ["closed"]);
+    expect(result).toMatchObject({
+      revision: 2,
+      sentOn: 1,
+      comments: [{ id: owner.commentId, threadId: first.threadId, body: "Please check this." }],
+    });
+    expect(result.comments).toHaveLength(1);
+    expect(result).not.toHaveProperty("contributorContextTrimmed");
+    expect(JSON.stringify(result)).not.toContain("Garden note 1.");
+    if (!optIn) {
+      expect(result.comments[0]?.history).toEqual([]);
+      expect(result).not.toHaveProperty("contributorContext");
+      expect(JSON.stringify(result)).not.toContain("Garden note");
+      return;
+    }
+    expect(result.comments[0]?.history).toEqual([{ author: "contributor", body: "Garden note 0.", contributor }]);
+    expect(result.contributorContext).toEqual([
+      {
+        id: third.commentId,
+        threadId: third.threadId,
+        target: lines,
+        placement: { status: "placed", location: { kind: "lines", path: file.path, side: "new", start: 3, end: 3 } },
+        body: "Garden note 2.",
+        contributor,
+      },
+    ]);
+  },
+);
+
+test("an instruction-only delivery uses the newest Go cutoff and skips resolved threads and unsent replies", async () => {
+  const { code } = await issue();
+  const note = async (summary: string) => required((await contribute({ ...batch(code), summary })).posted[0]);
+  const dismissed = await note("Dismissed");
+  const draft = await note("Draft reply");
+  expect((await f.request(`/threads/${dismissed.threadId}/resolve`)).status).toBe(204);
+  await f.send({ kind: "go", revision: 1, instruction: "First" });
+  f.advance(1);
+  await note("At the second Send");
+  await f.send({ kind: "go", revision: 1, instruction: "Second" });
+  f.advance(1);
+  await note("After the second Send");
+  await f.comment(draft.threadId, "Not sent yet");
+
+  const result = await takeGo(f.reviewId);
+  expect(result.instructions).toEqual(["First", "Second"]);
+  expect(result.comments).toEqual([]);
+  expect(result.contributorContext?.map((entry) => entry.body)).toEqual(["At the second Send"]);
+  expect((await f.request(`/deliveries/${result.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
+  expect((await f.request(`/threads/${dismissed.threadId}/reopen`)).status).toBe(204);
+  await f.send();
+  const next = await takeGo(f.reviewId);
+  expect(next.comments[0]?.history).toMatchObject([{ author: "contributor", body: "Draft reply" }]);
+  expect(next.contributorContext?.map((entry) => entry.body)).toEqual([
+    "Dismissed",
+    "At the second Send",
+    "After the second Send",
+  ]);
+});
+
+test("context stays within the review and uses the missing-placement fallback on a newer revision", async () => {
+  const { reviewId } = await garden();
+  await contribute(batch((await issue(reviewId)).code), reviewId);
+  await f.send({ kind: "go", revision: 1, instruction: "Explain" });
+  const empty = await takeGo(f.reviewId);
+  expect(empty).not.toHaveProperty("contributorContext");
+  expect(empty).not.toHaveProperty("contributorContextTrimmed");
+
+  await contribute(batch((await issue()).code));
+  await f.send({ kind: "go", revision: 1, instruction: "Check" });
+  await f.revision(2);
+  const result = await takeGo(f.reviewId);
+  expect(result.contributorContext).toMatchObject([
+    { body: summary, placement: { status: "unplaced", reason: "not-placed" } },
+  ]);
+});
+
+test("context uses only the bytes left after shared history, including commas and the trim flag", async () => {
+  const { code } = await issue();
+  const input = { ...batch(code), label: 'Garden "水"' };
+  const history = '枝"\n'.repeat(5000);
+  const { posted, contributor } = await contribute({ ...input, summary: history });
+  const { threadId } = required(posted[0]);
+  await f.comment(threadId, "First reply");
+  await f.comment(threadId, "Second reply");
+  const bodies = ['"水"\n'.repeat(500), "Second note", "枝".repeat(10000), "Short last note"];
+  for (const summary of bodies) await contribute({ ...input, summary });
+  await f.send();
+  const full = await takeGo(f.reviewId);
+  expect(full).not.toHaveProperty("contributorContextTrimmed");
+  expect(full.comments.map((comment) => comment.body)).toEqual(["First reply", "Second reply"]);
+  for (const comment of full.comments)
+    expect(comment.history).toEqual([{ author: "contributor", body: history, contributor }]);
+  const { contributorContext, ...base } = full;
+  const context = required(contributorContext);
+  expect(context.map((entry) => entry.body)).toEqual(bodies);
+
+  // Reclaim the same Send at exact byte boundaries. Only the delivery id changes.
+  const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+  const none = { ...base, contributorContextTrimmed: true };
+  const one = { ...none, contributorContext: context.slice(0, 1) };
+  const two = { ...none, contributorContext: context.slice(0, 2) };
+  for (const [maxBytes, expected] of [
+    [bytes(none) - 1, base],
+    [bytes(none), none],
+    [bytes(two) - 1, one],
+    [bytes(two), two],
+    [bytes(full), full],
+  ] as const) {
+    f.advance(LEASE_SECONDS * 1000 + 1);
+    const response = await f.request(
+      `/reviews/${f.reviewId}/take`,
+      "POST",
+      { maxBytes, accepts: ["contributor"] },
+      "agent",
+    );
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(maxBytes);
+    const result = WaitResult.parse(JSON.parse(text));
+    if (result.kind !== "go") throw new Error("not go");
+    expect(result).toEqual({ ...expected, deliveryId: result.deliveryId });
+  }
+});
+
 test("an Ask stays unanswered and a pub accepts a second opinion on its document", async () => {
   const writeup = { overview: "", tldr: "", decisions: null, topics: {} };
   const set = { version: 1, questions: [{ id: "sow", type: "yes-no", prompt: "Sow now?" }] };
@@ -874,6 +1026,12 @@ test("the full batch must fit contributor and cross-grant item limits before pla
   expect(acquire).not.toHaveBeenCalled();
   await contribute(batch(other.code), reviewId);
   expect((await counts(reviewId)).comments).toBe(LIMITS.itemContributorComments);
+  // A full item spans more than one batch of context bodies.
+  const send = { kind: "go", revision: 1, instruction: "Explain" };
+  expect((await f.request(`/reviews/${reviewId}/sends`, "POST", send)).status).toBe(201);
+  const result = await takeGo(reviewId);
+  expect(result.contributorContext).toHaveLength(LIMITS.itemContributorComments);
+  expect(result).not.toHaveProperty("contributorContextTrimmed");
 });
 
 test.each(["contribution", "publish"])("the batch deadline covers the %s slot wait", async (slot) => {

@@ -1,10 +1,10 @@
 import {
   ANSWER_LINE_CHARS,
   type HandoffComment,
+  type HandoffContributorComment,
   LIMITS,
   MODE_LABELS,
   type Placement,
-  type PlacementLocation,
   type Target,
   type UnplacedReason,
   type WaitResult,
@@ -109,6 +109,10 @@ export function commentReserve(target: Target, body: string) {
 }
 
 const trimmedFieldBytes = Buffer.byteLength(',"historyTrimmed":true');
+const placementJson = sql`json(case when p.status = 'placed' and p.location is not null
+  then json_object('status', 'placed', 'location', json(p.location))
+  else json_object('status', 'unplaced', 'reason', coalesce(p.reason, 'not-placed')) end)`;
+const contributorJson = sql`json_object('name', co.name, 'label', co.label)`;
 
 // Size only the required payload; history is loaded after the whole-Send claim.
 // CROSS JOIN keeps selected Sends ahead of the indexed comment membership lookup.
@@ -118,9 +122,7 @@ export function pendingCommentSizes(ownerId: string, reviewId: string, revisionI
   const lineBytes = sql`min(${maxLineBytes}, ${storedAnswerBytes} + ${lineOverhead})`;
   return sql`select c.rowid as insertion_order, c.thread_id, c.send_id, length(cast(json_object(
     'id', c.id, 'threadId', c.thread_id, 'target', json(t.target), 'body', c.body,
-    'placement', json(case when p.status = 'placed' and p.location is not null
-      then json_object('status', 'placed', 'location', json(p.location))
-      else json_object('status', 'unplaced', 'reason', coalesce(p.reason, 'not-placed')) end),
+    'placement', ${placementJson},
     'history', json('[]')) as blob)) + 1 + ${trimmedFieldBytes}
       + case when c.answer is null then 0 else ${storedAnswerBytes} + ${lineBytes}
         + ${questionMetadataReserve} + length(t.question_id) end as bytes
@@ -140,22 +142,28 @@ export function sendSizes() {
 }
 
 export function placementOrMissing(
-  row: { status: "placed" | "unplaced"; location: PlacementLocation | null; reason: UnplacedReason | null } | null,
+  status: Placement["status"] | null,
+  location: string | null,
+  reason: UnplacedReason | null,
 ): Placement {
-  if (row?.status === "placed" && row.location) return { status: "placed", location: row.location };
-  if (row?.status === "unplaced" && row.reason) return { status: "unplaced", reason: row.reason };
+  if (status === "placed" && location) return { status, location: JSON.parse(location) };
+  if (status === "unplaced" && reason) return { status, reason };
   return { status: "unplaced", reason: "not-placed" };
 }
 
+/** Fill the comments' history and return the serialized size of the Go so far. */
 export async function loadHistory(
   ownerId: string,
   q: Queries,
-  reviewId: string,
   result: Go,
   commentOrders: Map<string, number>,
-  maxBytes: number = LIMITS.handoffBytes,
-): Promise<Go> {
-  if (!result.comments.length) return result;
+  maxBytes: number,
+  withContributors: boolean,
+): Promise<number> {
+  const { reviewId } = result;
+  const contributorJoin = sql`left join contributors co on co.owner_id = ${ownerId}
+    and co.review_id = ${reviewId} and co.id = comments.contributor_id`;
+  const contributorEligible = withContributors ? sql`or author = 'contributor'` : sql.empty();
   type Carrier = { comment: HandoffComment; count: number };
   const carriers = new Map<number, Carrier>();
   const byThread = new Map<string, number[]>();
@@ -191,15 +199,19 @@ export async function loadHistory(
         }
         const limit = LIMITS.historyPerComment + 1 - window.length;
         const rows = await q.values<[number, number]>(sql`
-          select rowid, length(cast(case when outcome is null
+          select comments.rowid, length(cast(case when outcome is null
             then json_object('author', author, 'body', body)
             else json_object('author', author, 'body', body, 'outcome', outcome) end as blob))
             + case when answer is null then 0 else
               length(cast(json_object('answer', json_remove(answer, '$.fingerprint')) as blob)) - 1 end
+            + case when author = 'contributor' then
+              length(cast(json_object('contributor', ${contributorJson}) as blob)) - 1 else 0 end
           from comments indexed by comments_owner_review_thread_idx
-          where owner_id = ${ownerId} and review_id = ${reviewId} and thread_id = ${threadId}
-            and rowid < ${cursor} and (author = 'agent' or (author = 'user' and send_id is not null))
-          order by rowid desc limit ${limit}
+          ${contributorJoin}
+          where comments.owner_id = ${ownerId} and comments.review_id = ${reviewId} and thread_id = ${threadId}
+            and comments.rowid < ${cursor}
+            and (author = 'agent' or (author = 'user' and send_id is not null) ${contributorEligible})
+          order by comments.rowid desc limit ${limit}
         `);
         exhausted = rows.length < limit;
         cursor = rows.at(-1)?.[0] ?? cursor;
@@ -245,23 +257,27 @@ export async function loadHistory(
   for (let offset = 0; offset < kept.length; offset += LIMITS.historyPerComment) {
     const batch = kept.slice(offset, offset + LIMITS.historyPerComment);
     const bodies = await q.values<
-      [number, HistoryEntry["author"], string, HistoryEntry["outcome"] | null, string | null]
+      [number, HistoryEntry["author"], string, HistoryEntry["outcome"] | null, string | null, string | null]
     >(sql`
-      select comments.rowid, author, body, outcome, json_remove(answer, '$.fingerprint') from comments not indexed
-      where owner_id = ${ownerId} and review_id = ${reviewId}
-        and rowid in (${sql.join(
+      select comments.rowid, author, body, outcome, json_remove(answer, '$.fingerprint'),
+        case when author = 'contributor' then ${contributorJson} end
+      from comments not indexed
+      ${contributorJoin}
+      where comments.owner_id = ${ownerId} and comments.review_id = ${reviewId}
+        and comments.rowid in (${sql.join(
           batch.map(({ order }) => sql`${order}`),
           sql`, `,
         )})
     `);
     const loaded = new Map(
-      bodies.map(([order, author, body, outcome, stored]) => [
+      bodies.map(([order, author, body, outcome, stored, contributor]) => [
         order,
         {
           author,
           body,
           ...(stored && { answer: JSON.parse(stored) }),
           ...(outcome ? { outcome } : {}),
+          ...(contributor && { contributor: JSON.parse(contributor) }),
         },
       ]),
     );
@@ -271,5 +287,82 @@ export async function loadHistory(
       for (const carrier of entry.carriers) carrier.comment.history.push(body);
     }
   }
-  return result;
+  return bytes;
+}
+
+const contextArrayBytes = Buffer.byteLength(',"contributorContext":[]');
+const contextTrimmedBytes = Buffer.byteLength(',"contributorContextTrimmed":true');
+
+export async function loadContributorContext(
+  ownerId: string,
+  q: Queries,
+  result: Go,
+  revisionId: string,
+  sentAt: number,
+  available: number,
+) {
+  // Even the trim flag must fit without displacing feedback or retained history.
+  if (available < contextTrimmedBytes) return;
+  const { reviewId } = result;
+  const joins = sql`
+    join contributors co on co.owner_id = ${ownerId} and co.review_id = ${reviewId} and co.id = c.contributor_id
+    join threads t on t.owner_id = ${ownerId} and t.review_id = ${reviewId} and t.id = c.thread_id
+    left join placements p on p.owner_id = ${ownerId} and p.review_id = ${reviewId}
+      and p.thread_id = c.thread_id and p.revision_id = ${revisionId}`;
+  // Contributor comments never have a Send. Its index gives these rows in insertion order.
+  const sizes = await q.values<[number, number]>(sql`
+    select c.rowid, length(cast(json_object(
+      'id', c.id, 'threadId', c.thread_id, 'target', json(t.target), 'placement', ${placementJson},
+      'body', c.body, 'contributor', ${contributorJson}) as blob))
+    from comments c indexed by comments_owner_review_send_idx
+    ${joins}
+    where c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.send_id is null
+      and c.author = 'contributor' and c.created_at <= ${sentAt} and t.state <> 'resolved'
+      and not exists (
+        select 1 from comments u where u.owner_id = ${ownerId} and u.review_id = ${reviewId}
+          and u.thread_id = c.thread_id and u.author = 'user')
+    order by c.rowid limit ${LIMITS.itemContributorComments + 1}
+  `);
+  if (!sizes.length) return;
+  const kept: number[] = [];
+  let remaining = available - contextArrayBytes;
+  for (const [order, bytes] of sizes) {
+    const cost = bytes + (kept.length ? 1 : 0);
+    // The last candidate needs no trim flag. Every entry costs more than the flag.
+    const flag = kept.length + 1 < sizes.length ? contextTrimmedBytes : 0;
+    if (kept.length === LIMITS.itemContributorComments || cost + flag > remaining) break;
+    kept.push(order);
+    remaining -= cost;
+  }
+  if (kept.length < sizes.length) result.contributorContextTrimmed = true;
+  if (!kept.length) return;
+  const context: HandoffContributorComment[] = [];
+  for (let offset = 0; offset < kept.length; offset += LIMITS.historyPerComment) {
+    const batch = kept.slice(offset, offset + LIMITS.historyPerComment);
+    const rows = await q.values<
+      [string, string, string, Placement["status"] | null, string | null, UnplacedReason | null, string, string, string]
+    >(sql`
+      select c.id, c.thread_id, t.target, p.status, p.location, p.reason, c.body, co.name, co.label
+      from comments c not indexed
+      ${joins}
+      where c.owner_id = ${ownerId} and c.review_id = ${reviewId}
+        and c.rowid in (${sql.join(
+          batch.map((order) => sql`${order}`),
+          sql`, `,
+        )})
+      order by c.rowid
+    `);
+    if (rows.length !== batch.length) throw new Error("Contributor comment disappeared within transaction");
+    for (const [id, threadId, target, status, location, reason, body, name, label] of rows) {
+      context.push({
+        id,
+        threadId,
+        target: JSON.parse(target),
+        placement: placementOrMissing(status, location, reason),
+        body,
+        contributor: { name, label },
+      });
+    }
+  }
+  result.contributorContext = context;
 }

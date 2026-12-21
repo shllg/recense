@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { LEASE_SECONDS, PDF_PAGE_FEATURE, type WaitResult } from "@recense/contract";
+import { CONTRIBUTOR_CONTEXT_FEATURE, LEASE_SECONDS, PDF_PAGE_FEATURE, type WaitResult } from "@recense/contract";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { run } from "../../main.ts";
 import { createToken } from "../../server/auth/tokens.ts";
@@ -11,6 +11,23 @@ import { takeFeedback } from "./wait.ts";
 
 const reviewId = randomUUID();
 const approve: WaitResult = { kind: "approve", reviewId, deliveryId: randomUUID(), revision: 1 };
+
+test.each([
+  { features: [PDF_PAGE_FEATURE, CONTRIBUTOR_CONTEXT_FEATURE], accepts: ["closed", "pdf-page", "contributor"] },
+  { features: [PDF_PAGE_FEATURE], accepts: ["closed", "pdf-page"] },
+  { features: [CONTRIBUTOR_CONTEXT_FEATURE], accepts: ["closed", "contributor"] },
+  { features: [], accepts: ["closed"] },
+])("wait negotiates each take feature independently with $features", async ({ features, accepts }) => {
+  const f = await commandFixture(features);
+  const takes: unknown[] = [];
+  f.setResponse(async (url, init) => {
+    if (String(url).endsWith("/confirm")) return new Response(null, { status: 204 });
+    takes.push(JSON.parse(String(init?.body)));
+    return Response.json(approve);
+  });
+  expect(await run(["wait", reviewId], f.io)).toBe(0);
+  expect(takes).toEqual([{ waitSeconds: 25, accepts }]);
+});
 
 test("immediate pending answers wait out each round instead of spinning", async () => {
   const f = await commandFixture();
