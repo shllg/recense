@@ -85,13 +85,20 @@ export function ResumeDialog({
       onOpenChange={onOpenChange}
       returnFocus={returnFocus}
       actions={
-        <Button data-autofocus onClick={() => onOpenChange(false)}>
+        <Button
+          data-autofocus
+          className="[@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:min-w-10"
+          onClick={() => onOpenChange(false)}
+        >
           Close
         </Button>
       }
     >
       <div className="mt-3">
-        <ResumeCommand reviewId={reviewId} />
+        <ResumeCommand
+          reviewId={reviewId}
+          buttonClassName="[@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:min-w-10"
+        />
       </div>
     </Dialog>
   );
