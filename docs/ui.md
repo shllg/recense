@@ -7,8 +7,10 @@ check worse, is a defect; anything beyond the principles and the rules is taste.
 1600×1000 and phone 390×844, in Light and Dark (`localStorage["recense.theme"]` = `light` or
 `dark`, then reload). Values live in `apps/web/src/styles/`; where a rule and the code differ, the
 code wins and the rule gets fixed. The principles are targets: where the code still falls short of
-one, an issue moves the code and its rule toward it. `.claude/rules/content-isolation.md` comes
-first.
+one, an issue moves the code and its rule toward it. A rule marked **Planned (#N)** describes what
+issue #N builds. Until that issue lands, the rule's **Today** note describes the code, and the gap
+is no defect; new code does not copy what the note describes. The issue removes the mark and the
+note. `.claude/rules/content-isolation.md` comes first.
 
 ## 1. North star and UX principles
 
@@ -66,6 +68,31 @@ differs from a principle, that rule describes today's code and stays until an is
    - Check: every theme passes the readability pairs; tap targets stay 40 px or more at every
      density.
 
+Three rules carry principles 1, 6, 7 and 8 into commenting. Each lists the gaps that remain as
+known exceptions, not to copy.
+
+- **Writing a comment never makes the page talk.**
+  - Rule: while the reviewer writes, only the composer changes. Nothing outside it reports on the
+    draft, and no action greys out because of it.
+  - Check: type in a new composer; nothing outside the composer changes.
+  - Known exceptions, not to copy: the Send bar's "1 unsaved comment" notice shows while the
+    reviewer types (section 3), and Send and Approve grey out while a draft exists (section 2,
+    rule 9). The notice is still needed for a kept draft out of view (#484).
+- **A saved comment stays where it was written.**
+  - Rule: saving turns the composer into the comment's card in the same place. The reading
+    position stays.
+  - Check: save a comment; its card shows under its anchor and the passage does not move.
+  - Known exceptions, not to copy: the writeup and Markdown docs and pubs fold a saved comment
+    into a numbered chip, and HTML and PDF docs and pubs keep a modal sheet open.
+- **A fix the reviewer asked for reads as done.** **Planned (#553).**
+  - Rule: a thread the agent fixed reads as addressed, never as lost or as a warning
+    (section 2, rule 9).
+  - Check: answer a thread Fixed, publish a revision without its text; the thread reads "Addressed
+    in rev N" and shows no warning.
+  - Today: the thread lists under **Unplaced** with a warning.
+  - Known exception, not to copy: an addressed thread shows the old text only, because recense
+    does not record which block replaced a changed one.
+
 ## 2. Core rules
 
 1. **Content first.** Writeup, docs and diff fill the page. Chrome is `--fg-2` and `--fg-3` text
@@ -81,6 +108,8 @@ differs from a principle, that rule describes today's code and stays until an is
    Green also marks Approved. Warnings are orange (`--warning-*`). Informational callouts use `--info-*`.
 3. **Colour never works alone.** Every state also shows a word, an icon or a dot shape.
 4. **One card for written words.** Composer, comment, agent reply and agent note share `.em-card`.
+   **Planned (#552).** A new comment's composer under its anchor uses the bare variant of the card
+   (section 5, Cards). Today: a new comment's composer uses the full card.
 5. **The frame stays put; panes scroll.** On the inbox, review, Settings and Devices pages
    `document.scrollingElement.scrollHeight <= innerHeight`; the top bar never moves.
 6. **The page never moves under the reader.** No live update switches the revision, takes focus
@@ -143,13 +172,27 @@ differs from a principle, that rule describes today's code and stays until an is
      to removed questions. Question threads have the same **Resolve** and **Reopen**
      actions as other threads. The card and summary also show each earlier unsent
      answer with **Delete**.
-   - After a Send, a **Sent** dialog covers the review pane only. The review behind it is dimmed
-     and inert. The app header and inbox sidebar stay usable. Returning to that review in the same
-     tab shows the dialog again until the reader closes it or it closes itself after a pick-up.
+   - **Planned (#552).** A Send confirms with a toast, and focus stays where it was. The header's
+     agent status keeps the state after the toast goes, also when the reader returns to the
+     review. When no agent picks up in time, or recense cannot reach its server, the toast says so
+     and offers **How to resume**, which opens the resume command the Send bar offers.
+     Today: after a Send, a **Sent** dialog covers the review pane only. The review behind it is
+     dimmed and inert. The app header and inbox sidebar stay usable. Returning to that review in
+     the same tab shows the dialog again until the reader closes it or it closes itself after a
+     pick-up. On the phone, an Ask's notes wait for it to close (section 8).
    - A thread shows at its exact place, under **Unplaced**, or, on text the writeup no longer
      shows, under **Comments on hidden text** with the note "The writeup no longer shows the text
      this comment is on."; never at a guessed place.
+   - **Planned (#553).** A thread whose latest agent answer is Fixed, and whose text is gone in a
+     revision published after that answer, reads "Addressed in rev N" ("revision N" for screen
+     readers) with no warning. In Comments it lists under its own group, **Addressed**.
+     **Unplaced** keeps the threads lost without such an answer. Today: such a thread lists under
+     **Unplaced** with a warning.
    - Only the reviewer resolves or reopens a thread; an agent reply shows an outcome badge.
+   - **Planned (#553).** **Resolve** moves to the next open thread, in the order the next-thread
+     key uses. After the last open thread, the thread view closes. A toast offers **Reopen**. The
+     `r` key resolves the open thread (section 7). Today: **Resolve** does not move on and shows
+     no toast, and no key resolves a thread.
    - A file's role is the one the agent set; the UI never infers it from the file type.
    - An empty tab (Writeup, Files, Docs, Diff) is hidden. Comments always shows.
 
@@ -185,6 +228,8 @@ differs from a principle, that rule describes today's code and stays until an is
   `--border-1` line that turns 3 px `--border-strong` on hover, focus and drag; double-click or Enter
   resets. On an Ask with diff files, Split shows Questions beside the diff when opened
   from the Diff tab.
+- **Planned (#552).** In the diff, a line composer keeps its commented line in view, below the
+  sticky headers. Today: nothing keeps the line in view, so it can slide under the sticky headers.
 - Full-page views (inbox at `/`, Items at `/items`, Settings and its pages Integrations and the
   theme sample, Devices) use one centred column, `max-width: 760px`, 20 px side padding, 32 px top
   and 80 px bottom.
@@ -316,6 +361,12 @@ included, needs the owner's approval.
   revision in a dismissible note, which also explains a fallback or a missing spot.
   The composer has an `--accent` edge. A card with focus inside has a `--border-focus` edge and a 3 px `--accent-tint-2` ring.
   A card fills its column and never widens it; Split stays 50/50.
+- **Planned (#552).** A new comment's composer under its anchor is the bare variant of the card
+  (`.em-composer--inline`): no head, no state pill and no repeated quote, because the anchor sits
+  right above it. Its field grows with the text. A composer in a sheet, in the Comments tab, or
+  for a reply or an edit keeps today's card. Today: a new comment's composer has the full card; a
+  reply or an edit inside a thread card is already bare unless it opens in a phone sheet. The
+  field does not grow.
 - The inbox field combines a view button with a chevron, Search items, Clear search while typing,
   and Open items. One small field border and focus ring surround the group. The view name
   ellipsizes within 40 % of the field. Its menu lists the views as radio choices, then Open items.
@@ -342,6 +393,9 @@ included, needs the owner's approval.
 - Banner: info, warning, danger or neutral; at least 40 px; one action at most, plus dismiss;
   role `status`, `alert` for danger. Toast (`useToast`): one at a time, bottom centre above the
   Send and tab bars, 3.2 s, polite; only for the result of a one-shot action ("Link copied").
+  **Planned (#552, #553).** A toast offers at most one action, such as **Reopen** after a Resolve
+  or **How to resume** after a Send. The same action stays reachable after the toast goes. Today:
+  a toast has no action.
 - Overlays: Dialog (`alertdialog`, `min(440px, 92%)`) for a decision; Sheet (right 400 px, left
   340 px, bottom up to 85 % of the visual viewport, or full) for a panel; Menu for actions or
   choices. Dialogs and sheets dim the page with `--bg-overlay`. A Dialog picked from a menu opens in
@@ -513,6 +567,9 @@ to the page and closes the sheet on a phone.
   Inside one of these layers, Escape closes the Tooltip first.
   When none of these is open, Escape also reaches the app layer beneath the Tooltip.
   On close focus returns to the opener or a named fallback, never to `<body>`.
+- **Planned (#552).** A Tooltip opens on hover and on keyboard focus. It never opens when the app
+  moves focus itself, such as back to the opener after a close. Today: focus the app moves itself
+  opens it too.
 - ⌘↵ or Ctrl+↵ saves a comment, and sends from the instructions field.
 - A command shortcut needs a default in `SHORTCUT_DEFAULTS` (`packages/contract/src/settings.ts`),
   a label in `shortcutLabels` (`lib/shortcuts.ts`) and a handler through `useShortcut`.
@@ -522,6 +579,7 @@ to the page and closes the sheet on a phone.
   Defaults include j/k next and previous review, 1–5 tabs, n/p file,
   v viewed, `.`/`,` thread, c comment on the pick or selection, s instructions, Shift+A approve, z snooze,
   Shift+P pin, Alt+1 to Alt+0 inbox rows, Ctrl or ⌘+Shift+P the palette.
+  **Planned (#553).** r resolves the open thread. Today: no key resolves a thread.
 - The palette ("Search reviews and commands") lists commands and a "Reviews and pubs" group;
   done items rank below the rest.
 - Shortcuts never fire in a text field, a select or contenteditable, with Alt (except Alt+digit,
