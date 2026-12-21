@@ -411,8 +411,10 @@ Symlinks, submodules and unrecognized sides cause the CLI to omit the image for 
 ### Writeup and Markdown doc media
 
 In a Markdown doc, `![alt](guide.pdf)` or `<img src="guide.pdf">` naming a PDF resource
-outside an author link becomes a preview card. The heading shows the title if available or
-the file name otherwise. The full resource path appears below the heading when they differ.
+outside an author link or heading becomes a preview card. In a heading (`h1` to `h6`), the server
+strips the image's `src` and makes no card. It skips a heading that contains only the image.
+The card's heading shows the title if available or the file name otherwise. The full resource path
+appears below the heading when they differ.
 In a card-only block the path anchors comments. The card adds the page count and first-page
 picture when available. The whole card opens the viewer at page 1. Plain links stay links.
 Writeups and comments have no PDF cards.
@@ -2059,6 +2061,8 @@ For PDF previews the bridge scans HTML `embed[src]`, `object[data]` and `iframe[
 `srcdoc`, including open declarative shadow roots. A document `<base href>` disables previews.
 Only a relative reference resolving through the same resolver to a known PDF path gets a card.
 The bridge shows at most 200 PDF cards per doc and leaves later embeds as they are.
+The scan also stops after visiting 100,000 nodes, including text and comment nodes, so embeds
+beyond that limit get no card.
 The bridge hides the source in place and puts a fixed-size button in a closed shadow root before
 it. Activation sends `recense:navigate` with that path and an empty fragment to open page 1.
 
@@ -4454,8 +4458,10 @@ Publish streams git image sides over `assetBytes` into their hashes within the r
   sequence, not the revision row's UUID.
 - Blob hashes are lowercase 64-character hex SHA-256 digests, addressed per owner.
 - Block ids are `<section>-<hash8>`. `hash8` is the first eight lowercase hex characters of SHA-256
-  over block text normalized to NFC, whitespace runs collapsed to one space, and trimmed. Repeats
-  within a section append `-2`, `-3`, and so on. The fixed section keys are the entries of
+  over block text normalized to NFC, whitespace runs collapsed to one space, and trimmed.
+  For a card-only block (`pdfCard: true`), the server hashes an encoded form of the exact resource
+  path so paths that differ only in whitespace or Unicode form keep distinct ids.
+  Repeats within a section append `-2`, `-3`, and so on. The fixed section keys are the entries of
   `WRITEUP_SECTION_KEYS` in `packages/contract/src/writeup-sections.ts`. In contract order they are
   `overview`, `tldr`, `whyItMatters`, `newInRevision`, `needsYou`, `review` (stored by older revisions only),
   `checked`, `notChecked`, `outOfScope`, `whereToLook`, `context`, `deviations`, `decisions`, `glossary`.

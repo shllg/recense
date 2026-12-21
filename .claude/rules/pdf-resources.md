@@ -89,8 +89,8 @@ change here needs `recense-security-reviewer`.
   `noopener,noreferrer` in a new tab; anything else does nothing. The frame never navigates.
 - Messages are defined once, in `packages/contract/src/frame-pdf.ts`; the parent accepts one only
   from its frame's `contentWindow`, after that frame's ready.
-- Only a Markdown doc's resolved PDF image outside a link gets a server-made card linking to
-  page 1. Draw one `recense:pdf-thumb` at a time in a fresh hidden frame with viewer options.
+- Only a Markdown doc's resolved PDF image outside a link or heading gets a server card for page 1.
+  Draw one `recense:pdf-thumb` at a time in a fresh hidden frame with viewer options.
   Device settings cap images at 16,777,216 or 134,217,728 pixels. Off draws nothing.
   Use 32–256 CSS px, up to 2×, 1024 px per side, 1 MiB PNG, 1–100000 pages and a 20 s timeout.
   Check the pending request and PNG signature. Keep the full path and fixed box.
