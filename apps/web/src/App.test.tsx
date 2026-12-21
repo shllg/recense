@@ -5107,8 +5107,8 @@ test("returning through the tablet inbox sheet focuses the review without replay
   }
 });
 
-test.each(["on return", "later"])(
-  "the first fetch after returning with a cached review distinguishes a pick-up %s",
+test.each(["on return", "on retry", "later"])(
+  "the first successful fetch after returning with a cached review distinguishes a pick-up %s",
   async (when) => {
     review = { ...item, agentWaiting: true };
     await client.fetchQuery(reviewQuery(id));
@@ -5117,23 +5117,32 @@ test.each(["on return", "later"])(
     const pickedUp = { ...refreshed, agentWaiting: false, pendingSend: false, pickedUpAt: "2026-03-05T12:00:00.000Z" };
     const refetch = Promise.withResolvers<void>();
     const fallback = fetchMock.getMockImplementation();
+    let fail = when === "on retry";
     fetchMock.mockImplementation(async (path, init) => {
-      if (path === `/api/v1/reviews/${id}`) await refetch.promise;
+      if (path === `/api/v1/reviews/${id}`) {
+        await refetch.promise;
+        if (fail) throw new TypeError("Failed to fetch");
+      }
       return fallback?.(path, init) as Promise<Response>;
     });
     mount(`/r/${id}`);
     await screen.findByText("Overview");
     const toast = document.querySelector("[data-recense-toast]");
     expect(toast?.textContent).toBe("");
-    review = when === "on return" ? pickedUp : refreshed;
+    review = when === "later" ? refreshed : pickedUp;
     await act(async () => refetch.resolve());
+    if (fail) {
+      await waitFor(() => expect(client.getQueryState(["review", id])?.status).toBe("error"));
+      fail = false;
+      await act(async () => client.invalidateQueries({ queryKey: ["review", id] }));
+    }
     await screen.findByRole("heading", { name: refreshed.title, level: 1 });
     if (when === "later") {
       review = pickedUp;
       await act(async () => client.invalidateQueries({ queryKey: ["review", id] }));
     }
     await waitFor(() => expect(getHandoffNotice(id)?.pickedUp).toBe(true));
-    expect(toast?.textContent).toBe(when === "on return" ? "" : "The agent picked up your feedback.");
+    expect(toast?.textContent).toBe(when === "later" ? "The agent picked up your feedback." : "");
   },
 );
 
@@ -5224,6 +5233,18 @@ function openAsk(
 }
 const askCard = (n: number) => screen.findByRole("region", { name: `Question ${n} of 5` });
 const askButton = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
+
+test("the full-screen phone Ask omits How to resume from Sent after approval", async () => {
+  width = 390;
+  review = { ...item, kind: "ask", state: "approved", unsentCount: 0 };
+  openingRevision({ questionSet: askFixture().set, writeup: { sections: [] } });
+  mount(`/r/${id}`);
+  await askCard(1);
+  expect(screen.getByRole("link", { name: "Close questions" })).toBeTruthy();
+  act(() => openHandoffNotice(id, { waited: false, pickedUpAt: null, newestRevision: 1 }));
+  await sentToast();
+  expect(screen.queryByRole("button", { name: "How to resume" })).toBeNull();
+});
 
 test("phone Ask fills the page, saves all four answer types and sends directly from its summary", async () => {
   saveDraft(instructionKey(id), "Only from Send feedback");

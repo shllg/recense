@@ -7,7 +7,7 @@ import { reconnectReviewEvents } from "../../lib/event-stream.ts";
 import { getHandoffNotice, openHandoffNotice } from "../../lib/handoff-notices.ts";
 import { shortDate } from "../../lib/time.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
-import { HANDOFF_REFETCH_MS, HANDOFF_WAIT_MS, type SendAgent } from "./HandOver.tsx";
+import { HANDOFF_REFETCH_MS, HANDOFF_WAIT_MS, ReviewArrival, type SendAgent } from "./HandOver.tsx";
 import type { ReviewLifecycle } from "./ReviewActions.tsx";
 import { SendBar } from "./SendBar.tsx";
 
@@ -442,13 +442,22 @@ test("with no agent waiting, the notice shows the fallback at once and asks the 
   expect(reviewRefetches()).toBe(2);
 });
 
-test("the visible Sent toast and bar follow the same change in agent availability", async () => {
+test("Sent on an approved review reports no waiting agent without offering How to resume", async () => {
+  mount({ agent: idle, approved: true });
+  await send();
+  const toast = within(sentNotice());
+  expect(toast.getByText("Sent")).toBeTruthy();
+  expect(toast.getByText(idleText)).toBeTruthy();
+  expect(toast.queryByRole("button", { name: "How to resume" })).toBeNull();
+});
+
+test("Sent keeps the wait status at Send time while its resume action follows the bar", async () => {
   const { update } = mount({ agent: idle });
   await send();
   expect(resumeAction()).toBeTruthy();
   update({ agent: waiting });
   expect(screen.queryByRole("button", { name: "How to resume" })).toBeNull();
-  expect(within(sentNotice()).getByText("Waiting for the agent to pick this up.")).toBeTruthy();
+  expect(within(sentNotice()).getByText(idleText)).toBeTruthy();
   update({ agent: idle });
   expect(resumeAction()).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "How to resume" })).toHaveLength(2);
@@ -722,6 +731,31 @@ test("returning before the fallback deadline waits only the time left since Send
   expect(reconnectReviewEvents).toHaveBeenCalledOnce();
 });
 
+test.each(["before", "after"])(
+  "returning %s the deadline with a stalled refetch announces only warnings reached during this visit",
+  async (when) => {
+    openHandoffNotice(reviewId, { waited: true, pickedUpAt: null, newestRevision: 3 });
+    if (when === "after") await settle(HANDOFF_WAIT_MS);
+    probe.mode = "hang";
+    mountProbe();
+    const view = render(<ReviewArrival dataUpdatedAt={0}>{tree({ agent: waiting })}</ReviewArrival>);
+    await settle();
+    expect(sentNotice().textContent).toBe("");
+    if (when === "before") {
+      await settle(HANDOFF_WAIT_MS);
+      expect(within(sentNotice()).getByText(deadlineText)).toBeTruthy();
+    }
+    await settle(HANDOFF_REFETCH_MS);
+    expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
+    expect(resumeAction()).toBeTruthy();
+    view.rerender(
+      <ReviewArrival dataUpdatedAt={Date.now()}>{tree({ agent: { ...waiting, pickedUpAt: pickedAt } })}</ReviewArrival>,
+    );
+    expect(getHandoffNotice(reviewId)?.pickedUp).toBe(true);
+    expect(sentNotice().textContent).toBe("");
+  },
+);
+
 test("returning after the fallback asked stays quiet without reconnecting or invalidating queries", async () => {
   mountProbe();
   const first = mount({ agent: waiting });
@@ -898,6 +932,20 @@ test("on the phone, Sent appears during the sheet exit and leaves focus with the
 });
 
 const lostText = "recense cannot reach its server.";
+
+test("an approved review keeps the deadline and lost warnings without a resume action", async () => {
+  probe.mode = "hang";
+  mountProbe();
+  mount({ agent: waiting, approved: true });
+  await send();
+  const toast = within(sentNotice());
+  await settle(HANDOFF_WAIT_MS);
+  expect(toast.getByText(deadlineText)).toBeTruthy();
+  expect(toast.queryByRole("button", { name: "How to resume" })).toBeNull();
+  await settle(HANDOFF_REFETCH_MS);
+  expect(toast.getByText(lostText)).toBeTruthy();
+  expect(toast.queryByRole("button", { name: "How to resume" })).toBeNull();
+});
 
 test.each(["ok", "fail"] as const)(
   "the bar, menu and phone keep resume after the %s deadline toast expires",
@@ -1078,10 +1126,11 @@ test("a Send fetch failure during reconnect lets the next visit retry a cancelle
 
   fetchReview.mockRejectedValueOnce(error);
   mount({ agent: waiting });
+  expect(sentNotice().textContent).toBe("");
   await settle();
   expect(reconnectReviewEvents).toHaveBeenCalledTimes(2);
   expect(getHandoffNotice(reviewId)?.lost).toBe(true);
-  expect(sentNotice().textContent).toBe("");
+  expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
 });
 
 test.each(["new data", "HTTP 500"])(

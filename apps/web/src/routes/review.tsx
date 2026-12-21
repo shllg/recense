@@ -333,7 +333,12 @@ function LoadedReview({
         {fullScreen ? (
           <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             {questions}
-            <SentNotice reviewId={review.id} agent={review} returnFocus={closeQuestions} />
+            <SentNotice
+              reviewId={review.id}
+              agent={review}
+              approved={review.state === "approved"}
+              returnFocus={closeQuestions}
+            />
           </main>
         ) : (
           <Panes
@@ -544,17 +549,15 @@ export function ReviewPage() {
     content = <BinNotice key={reviewId} reviewId={reviewId} />;
   else if (query.data)
     content = (
-      <ReviewArrival value={query.isFetchedAfterMount ? "fetched" : "cached"}>
-        <CommentOfferProvider key={reviewId}>
-          <LoadedReview
-            setFullscreen={setFullscreen}
-            routeId={reviewId}
-            review={query.data}
-            published={published}
-            titleRef={titleRef}
-          />
-        </CommentOfferProvider>
-      </ReviewArrival>
+      <CommentOfferProvider>
+        <LoadedReview
+          setFullscreen={setFullscreen}
+          routeId={reviewId}
+          review={query.data}
+          published={published}
+          titleRef={titleRef}
+        />
+      </CommentOfferProvider>
     );
   else
     content = (
@@ -573,7 +576,11 @@ export function ReviewPage() {
     );
   return (
     <AppFrame review={{ linksReady, id: reviewId, questionsFullscreen }}>
-      <PaneFrame inbox={<ReviewInbox collapsed={collapsed} onCollapsedChange={setCollapsed} />}>{content}</PaneFrame>
+      <PaneFrame inbox={<ReviewInbox collapsed={collapsed} onCollapsedChange={setCollapsed} />}>
+        <ReviewArrival key={reviewId} dataUpdatedAt={query.dataUpdatedAt}>
+          {content}
+        </ReviewArrival>
+      </PaneFrame>
     </AppFrame>
   );
 }

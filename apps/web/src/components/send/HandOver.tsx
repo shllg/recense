@@ -1,5 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, type RefObject, use, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  type RefObject,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { reconnectReviewEvents } from "../../lib/event-stream.ts";
 import {
   getHandoffNotice,
@@ -118,7 +128,7 @@ const deadlineText = "No agent has picked this up yet.";
 const idleText = "No agent is waiting. recense keeps this until one picks it up.";
 const resumeText = { lost: lostText, deadline: deadlineText, sent: idleText, pickedUp: undefined };
 
-function handoffMessage(stage: HandoffStage, resume?: () => void): ToastMessage {
+function handoffMessage(stage: HandoffStage, waited: boolean, resume?: () => void): ToastMessage {
   const action = resume && { label: "How to resume", onSelect: resume };
   switch (stage) {
     case "pickedUp":
@@ -133,7 +143,7 @@ function handoffMessage(stage: HandoffStage, resume?: () => void): ToastMessage 
     case "deadline":
       return { title: deadlineText, description: "recense keeps it until one does.", action };
     case "sent":
-      return { title: "Sent", description: resume ? idleText : "Waiting for the agent to pick this up.", action };
+      return { title: "Sent", description: waited ? "Waiting for the agent to pick this up." : idleText, action };
   }
 }
 
@@ -165,13 +175,20 @@ function useHandoffStage(entry: HandoffNotice | undefined, agent: SendAgent): Ha
   return pickedUp ? "pickedUp" : entry.lost ? "lost" : elapsed === id ? "deadline" : "sent";
 }
 
-// A cached review can render before its mount refetch reports a pick-up.
-export const ReviewArrival = createContext<"cached" | "fetched">("fetched");
+// Start the visit even when the review has no cached data. A failed refetch
+// leaves dataUpdatedAt unchanged, so the first successful one still counts.
+const FetchedSinceArrival = createContext(true);
+
+export function ReviewArrival({ dataUpdatedAt, children }: { dataUpdatedAt: number; children: ReactNode }) {
+  const [mountedAt] = useState(Date.now);
+  return <FetchedSinceArrival value={dataUpdatedAt > mountedAt}>{children}</FetchedSinceArrival>;
+}
 
 interface HandOverProps {
   reviewId: string;
   agent: SendAgent;
   returnFocus: RefObject<HTMLElement | null>;
+  approved?: boolean;
 }
 
 export function SentNotice(props: HandOverProps) {
@@ -188,7 +205,6 @@ export function useHandOver({
 }: HandOverProps & {
   barFocus?: RefObject<HTMLElement | null>;
   lifecycle?: { state: string; snoozed: boolean };
-  approved?: boolean;
 }) {
   const entry = useHandoffNotice(reviewId);
   const stage = useHandoffStage(entry, agent);
@@ -205,7 +221,7 @@ export function useHandOver({
   if (resume && (!canResume || (resume.from === "bar" && !barFocus) || resume.pending !== pending))
     setResume(undefined);
 
-  useHandoffToast(reviewId, entry?.id, stage, canResume && pending !== undefined ? fromToast : undefined);
+  useHandoffToast(reviewId, entry, stage, canResume && pending !== undefined ? fromToast : undefined);
   const notice = (
     <>
       {entry && stage && <HandoffTracker key={entry.id} reviewId={reviewId} entry={entry} stage={stage} />}
@@ -224,33 +240,39 @@ export function useHandOver({
   return { showNote, canResume, openResume, text: reason ?? handOverText(agent, lifecycle), notice };
 }
 
-function useHandoffToast(reviewId: string, id?: number, stage?: HandoffStage, resume?: () => void) {
+function useHandoffToast(reviewId: string, entry?: HandoffNotice, stage?: HandoffStage, resume?: () => void) {
+  const id = entry?.id;
+  const waited = entry?.baseline.waited ?? false;
   const { show } = useToast();
   const notice = useRef<{ stage: HandoffStage; resume?: () => void; toast: ReturnType<typeof show> }>(undefined);
-  const arrival = use(ReviewArrival);
-  const arriving = useRef(id);
+  const fetched = use(FetchedSinceArrival);
+  const arriving = useRef(id === undefined ? undefined : { id, stage });
   useLayoutEffect(() => () => notice.current?.toast.close(), []);
   useEffect(() => {
     if (id === undefined || !stage) return;
-    // Consume every stage through the mount refetch for a pre-existing Send.
-    // A new Send on this visit always gets its own announcement.
     const mode = takeHandoffStage(reviewId, id, stage);
-    const onArrival = arriving.current === id;
-    if (arrival === "fetched") arriving.current = undefined;
-    if (onArrival) return;
     const current = notice.current;
+    // Silence the stage already reached and a pick-up revealed by the first
+    // successful fetch. A deadline or connection loss can still happen here.
+    const silent = arriving.current?.id === id && (stage === arriving.current.stage || stage === "pickedUp");
+    if (fetched) arriving.current = undefined;
+    if (silent) {
+      current?.toast.close();
+      return;
+    }
     if (!mode) {
       if (current?.stage === "lost" && stage !== "lost") current.toast.close();
       // Waiting status can change the action while Sent is still visible.
       if (current?.stage !== stage || current.resume === resume) return;
     }
-    const message = handoffMessage(stage, resume);
-    if (mode === "show") notice.current = { stage, resume, toast: show(message) };
+    const message = handoffMessage(stage, waited, resume);
+    // A deadline reached while away left no toast for a new connection warning to replace.
+    if (mode === "show" || (!current && stage === "lost")) notice.current = { stage, resume, toast: show(message) };
     else if (current) {
       current.toast.replace(message);
       notice.current = { stage, resume, toast: current.toast };
     }
-  }, [reviewId, id, stage, arrival, resume, show]);
+  }, [reviewId, id, waited, stage, fetched, resume, show]);
 }
 
 function HandoffTracker({ reviewId, entry, stage }: { reviewId: string; entry: HandoffNotice; stage: HandoffStage }) {
