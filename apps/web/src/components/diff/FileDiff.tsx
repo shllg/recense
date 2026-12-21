@@ -29,7 +29,7 @@ import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import type { FileLocation } from "../../lib/resolve-file.ts";
 import { useStickyHeight } from "../../lib/sticky-stack.ts";
 import type { ViewedShortcut } from "../../lib/viewed-shortcut.ts";
-import { Composer } from "../threads/Composer.tsx";
+import { AnchoredComposer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { Button } from "../ui/Button.tsx";
 import { AgentNoteCard } from "./AgentNoteCard.tsx";
@@ -423,7 +423,7 @@ export function FileDiff({
               </div>
             ))}
         {active?.kind === "file" && context.fileForTarget(active)?.id === file.id && (
-          <Composer
+          <AnchoredComposer
             surface="diff"
             reviewId={context.reviewId}
             revision={context.revision}
@@ -666,7 +666,7 @@ function FileBody({
               <ThreadCard surface="diff" key={thread.id} {...context} thread={thread} />
             ))}
             {selected && key === selectedKey && (
-              <Composer
+              <AnchoredComposer
                 surface="diff"
                 reviewId={context.reviewId}
                 revision={context.revision}

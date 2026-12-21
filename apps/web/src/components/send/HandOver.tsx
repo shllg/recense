@@ -1,20 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { reconnectReviewEvents } from "../../lib/event-stream.ts";
 import {
-  closeHandoffNotice,
   getHandoffNotice,
   type HandoffNotice,
+  type HandoffStage,
   markHandoffNotice,
+  takeHandoffStage,
   useHandoffNotice,
 } from "../../lib/handoff-notices.ts";
-import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { shortDate } from "../../lib/time.ts";
-import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import type { MenuOrigin } from "../ui/menu-origin.ts";
+import { type ToastMessage, useToast } from "../ui/Toast.tsx";
 import { ResumeCommand } from "./ResumeCommand.tsx";
 
 /** What the Send bar knows about the agent, from the review on screen. */
@@ -29,14 +28,9 @@ export interface SendAgent {
 
 /** How long the notice waits for a pick-up before it asks the server again. */
 export const HANDOFF_WAIT_MS = 15_000;
-/** How long the notice's status line stays empty after it mounts, so a screen reader sees the text arrive. */
-export const HANDOFF_ANNOUNCE_MS = 100;
 const TOO_SLOW = new Error("The review refetch did not finish in time.");
 /** How long the notice's one refetch may take before it counts as a lost connection. */
 export const HANDOFF_REFETCH_MS = 3_000;
-/** How long the notice stays open after a pick-up. */
-export const HANDOFF_CLOSE_MS = 3_000;
-
 function isNetworkFailure(error: unknown): boolean {
   return error === TOO_SLOW || error instanceof TypeError;
 }
@@ -66,6 +60,7 @@ export function ResumeDialog({
   reviewId,
   agent,
   lifecycle,
+  reason,
   open,
   origin,
   onOpenChange,
@@ -74,6 +69,8 @@ export function ResumeDialog({
   reviewId: string;
   agent: SendAgent;
   lifecycle?: { state: string; snoozed: boolean };
+  /** A failed or delayed pick-up can offer the command even if the last snapshot still says waiting. */
+  reason?: string;
   open: boolean;
   origin?: MenuOrigin | null;
   onOpenChange: (open: boolean) => void;
@@ -82,7 +79,7 @@ export function ResumeDialog({
   return (
     <Dialog
       title="How to resume"
-      description={handOverText(agent, lifecycle)}
+      description={reason ?? handOverText(agent, lifecycle)}
       open={open}
       origin={origin}
       onOpenChange={onOpenChange}
@@ -93,7 +90,7 @@ export function ResumeDialog({
         </Button>
       }
     >
-      {!agent.agentWaiting && (
+      {(reason || !agent.agentWaiting) && (
         <div className="mt-3">
           <ResumeCommand reviewId={reviewId} />
         </div>
@@ -119,19 +116,81 @@ export function HandOverNote({
   );
 }
 
-/** The notice's buttons keep a 40x40 px hit area on a touch screen at every width. */
-const COARSE_TARGET = "[@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:min-w-10";
+function handoffMessage(stage: HandoffStage, waited: boolean, resume: () => void): ToastMessage {
+  const action = { label: "How to resume", onSelect: resume };
+  switch (stage) {
+    case "pickedUp":
+      return { title: "The agent picked up your feedback.", tone: "success" };
+    case "lost":
+      return {
+        title: "recense cannot reach its server.",
+        description: "A pick-up may not show here. If no agent has it yet, hand it over with How to resume.",
+        tone: "danger",
+        action,
+      };
+    case "deadline":
+      return { title: "No agent has picked this up yet.", description: "recense keeps it until one does.", action };
+    case "sent":
+      return waited
+        ? { title: "Sent", description: "Waiting for the agent to pick this up." }
+        : { title: "Sent", description: "No agent is waiting. recense keeps this until one picks it up.", action };
+  }
+}
 
-type SentNoticeProps = {
+export function SentNotice({
+  reviewId,
+  agent,
+  returnFocus,
+}: {
   reviewId: string;
   agent: SendAgent;
-  phone: boolean;
-  returnFocus: () => HTMLElement | null;
-};
-
-export function SentNotice(props: SentNoticeProps) {
-  const entry = useHandoffNotice(props.reviewId);
-  return entry ? <SentNoticeDialog key={entry.id} entry={entry} {...props} /> : null;
+  returnFocus: RefObject<HTMLElement | null>;
+}) {
+  const entry = useHandoffNotice(reviewId);
+  const [existingId] = useState(entry?.id);
+  const { show } = useToast();
+  const notice = useRef<{ stage: HandoffStage; toast: ReturnType<typeof show> }>(undefined);
+  const [resume, setResume] = useState<string>();
+  const announce = useCallback(
+    (stage: HandoffStage, waited: boolean, mode: "show" | "replace") => {
+      const message = handoffMessage(stage, waited, () =>
+        setResume(stage === "sent" ? message.description : message.title),
+      );
+      if (mode === "show") notice.current = { stage, toast: show(message) };
+      else if (notice.current) {
+        notice.current.stage = stage;
+        notice.current.toast.replace(message);
+      }
+    },
+    [show],
+  );
+  useLayoutEffect(() => () => notice.current?.toast.close(), []);
+  useEffect(() => {
+    if (notice.current?.stage === "lost" && !entry?.lost) notice.current.toast.close();
+  }, [entry]);
+  if (!entry) return null;
+  return (
+    <>
+      <HandoffTracker
+        key={entry.id}
+        reviewId={reviewId}
+        agent={agent}
+        entry={entry}
+        existingId={existingId}
+        announce={announce}
+      />
+      {resume && (
+        <ResumeDialog
+          reviewId={reviewId}
+          agent={agent}
+          reason={resume}
+          open
+          onOpenChange={(open) => !open && setResume(undefined)}
+          returnFocus={returnFocus}
+        />
+      )}
+    </>
+  );
 }
 
 /**
@@ -141,11 +200,21 @@ export function SentNotice(props: SentNoticeProps) {
  * confirmed, even when the agent's publish already cleared `pickedUpAt`). No clocks are compared.
  * Once shown, a pick-up stays shown.
  */
-function SentNoticeDialog({ reviewId, entry, agent, phone, returnFocus }: SentNoticeProps & { entry: HandoffNotice }) {
+function HandoffTracker({
+  reviewId,
+  entry,
+  agent,
+  existingId,
+  announce,
+}: {
+  reviewId: string;
+  entry: HandoffNotice;
+  agent: SendAgent;
+  existingId?: number;
+  announce: (stage: HandoffStage, waited: boolean, mode: "show" | "replace") => void;
+}) {
   const client = useQueryClient();
-  const notice = useRef<HTMLDivElement>(null);
-  const titleId = useId();
-  const { id, baseline, sentAt, held, lost } = entry;
+  const { id, baseline, sentAt, lost } = entry;
   const pickedNow =
     (agent.pickedUpAt !== null && agent.pickedUpAt !== baseline.pickedUpAt) ||
     (agent.newestRevision > baseline.newestRevision && !agent.pendingSend);
@@ -248,137 +317,12 @@ function SentNoticeDialog({ reviewId, entry, agent, phone, returnFocus }: SentNo
     };
   }, [pickedUp, fallback, client, reviewId, id]);
 
-  const close = useCallback(
-    (source: "reader" | "timer") => {
-      const active = document.activeElement;
-      const restoreFocus = notice.current?.contains(active) || (source === "reader" && active === document.body);
-      // Remove inert before focusing a control in the review pane.
-      flushSync(() => closeHandoffNotice(reviewId, id));
-      if (restoreFocus) returnFocus()?.focus({ preventScroll: true });
-    },
-    [reviewId, id, returnFocus],
-  );
+  const stage = pickedUp ? "pickedUp" : lost ? "lost" : fallback && baseline.waited ? "deadline" : "sent";
+  // A Send already in the store on arrival may have advanced while this review was off screen.
+  const [onArrival] = useState(existingId === id ? stage : null);
   useEffect(() => {
-    if (!pickedUp || held) return;
-    const timer = window.setTimeout(() => close("timer"), HANDOFF_CLOSE_MS);
-    return () => window.clearTimeout(timer);
-  }, [pickedUp, held, close]);
-  useEffect(() => {
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || keyAlreadyHandled(event) || event.target !== document.body || hasOpenOverlay())
-        return;
-      consumeEscape(event);
-      close("reader");
-    };
-    document.addEventListener("keydown", onEscape);
-    return () => document.removeEventListener("keydown", onEscape);
-  }, [close]);
-
-  const hold = useCallback(() => markHandoffNotice(reviewId, id, { held: true }), [reviewId, id]);
-  useEffect(() => {
-    if (held) return;
-    const onSelection = () => {
-      const selection = window.getSelection();
-      if (selection && notice.current?.contains(selection.anchorNode) && selection.toString() !== "") hold();
-    };
-    document.addEventListener("selectionchange", onSelection);
-    return () => document.removeEventListener("selectionchange", onSelection);
-  }, [held, hold]);
-
-  // A live region announces text that arrives after it exists, not text it was inserted with.
-  // A return to a notice sent a while ago shows its text at once; only a fresh one is announced.
-  const [announced, setAnnounced] = useState(() => performance.now() - sentAt >= HANDOFF_ANNOUNCE_MS);
-  useEffect(() => {
-    if (announced) return;
-    const timer = window.setTimeout(() => setAnnounced(true), HANDOFF_ANNOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [announced]);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const removedCommandHadFocus = useRef(false);
-  const commandRef = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return;
-    // Ref cleanup runs while the command and its focused control are still in the document.
-    return () => {
-      removedCommandHadFocus.current = node.contains(document.activeElement);
-    };
-  }, []);
-  const showsCommand = !pickedUp && fallback;
-  const focusingOnMount = useRef(false);
-  useLayoutEffect(() => {
-    const active = document.activeElement;
-    if (active && active !== document.body && !notice.current?.closest("main")?.contains(active)) return;
-    // Initial focus is automatic. Only the reader's interactions should hold the notice open.
-    focusingOnMount.current = true;
-    closeButton.current?.focus({ preventScroll: true });
-    focusingOnMount.current = false;
-  }, []);
-  useLayoutEffect(() => {
-    if (showsCommand || !removedCommandHadFocus.current) return;
-    removedCommandHadFocus.current = false;
-    const active = document.activeElement;
-    if (!active || active === document.body) closeButton.current?.focus({ preventScroll: true });
-  }, [showsCommand]);
-
-  return (
-    <div className="absolute inset-0 z-(--z-sheet) flex items-end justify-center overflow-hidden md:items-start">
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 animate-[em-fade_var(--dur-2)_var(--ease-out)] bg-overlay"
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => close("reader")}
-      />
-      <div
-        ref={notice}
-        role="dialog"
-        data-review-overlay
-        aria-labelledby={titleId}
-        className="relative flex max-h-full w-full animate-[em-fade_var(--dur-2)_var(--ease-out)] flex-col overflow-hidden rounded-t-xl border border-line-1 bg-surface pb-[env(safe-area-inset-bottom)] shadow-3 md:mt-4 md:max-h-[calc(100%-2rem)] md:w-[min(440px,92%)] md:rounded-xl md:pb-0"
-        onPointerDownCapture={hold}
-        onFocusCapture={() => {
-          if (!focusingOnMount.current) hold();
-        }}
-        onKeyDownCapture={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            close("reader");
-          } else hold();
-        }}
-      >
-        <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-4 pb-2">
-          <h2 id={titleId} className="m-0 text-fg-1 [font:var(--type-h3)]">
-            Sent
-          </h2>
-          <Button
-            ref={closeButton}
-            data-autofocus
-            variant="ghost"
-            size={phone ? "lg" : "sm"}
-            className={COARSE_TARGET}
-            onClick={() => close("reader")}
-          >
-            Close
-          </Button>
-        </div>
-        <div className="min-h-0 space-y-2 overflow-y-auto px-5 pb-5">
-          <p role="status" className="m-0 min-h-lh text-fg-2 [font:var(--type-body)]">
-            {!announced
-              ? ""
-              : pickedUp
-                ? "The agent picked up your feedback."
-                : fallback
-                  ? lost
-                    ? "recense cannot reach its server right now, so a pick-up may not show here. If no agent has it yet, hand it over with the command below."
-                    : "No agent has picked this up yet. recense keeps it until one does."
-                  : "Waiting for the agent to pick this up…"}
-          </p>
-          {showsCommand && (
-            <div ref={commandRef}>
-              <ResumeCommand reviewId={reviewId} buttonSize={phone ? "lg" : "sm"} buttonClassName={COARSE_TARGET} />
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+    const mode = takeHandoffStage(reviewId, id, stage);
+    if (mode && stage !== onArrival) announce(stage, baseline.waited, mode);
+  }, [reviewId, id, stage, onArrival, announce, baseline.waited]);
+  return null;
 }

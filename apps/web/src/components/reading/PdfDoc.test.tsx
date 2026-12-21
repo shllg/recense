@@ -1,4 +1,5 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+
 import type { ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -9,6 +10,7 @@ import { draftKey, saveDraft } from "../../lib/drafts.ts";
 import { ReadOnlyReview } from "../../lib/read-only-review.ts";
 import { CommentSurface } from "../../test/comment-surface.tsx";
 import { FixturePdf } from "../../test/pdf.ts";
+import { tabTo } from "../../test/tab-to.ts";
 import type { HtmlNavigation } from "./HtmlDocFrame.tsx";
 import { PdfDoc } from "./PdfDoc.tsx";
 
@@ -154,7 +156,7 @@ test("a paragraph pick without a link still describes a paragraph", async () => 
     }),
   );
   expect(screen.getByText("1 paragraph picked")).toBeTruthy();
-  act(() => screen.getByRole("button", { name: "Comment" }).focus());
+  tabTo(screen.getByRole("button", { name: "Comment" }));
   expect((await screen.findByRole("tooltip")).textContent).toContain("Comment on the picked paragraph");
 });
 
@@ -238,7 +240,7 @@ test.each([
   expect(bar.getByText("Page 3")).toBeTruthy();
   expect(bar.queryByRole("button", { name: "Copy link" })).toBeNull();
   const comment = bar.getByRole("button", { name: "Comment" });
-  act(() => comment.focus());
+  tabTo(comment);
   expect((await screen.findByRole("tooltip")).textContent).toContain("Comment on the picked page");
   fireEvent.click(comment);
   expect(state().picked).toBeNull();

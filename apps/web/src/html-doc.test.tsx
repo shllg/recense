@@ -2277,7 +2277,11 @@ test("closing Comments with a selection draft allows highlight clicks again", ()
   view.message({ type: "recense:anchor", ...anchor });
   fireEvent.click(screen.getByRole("button", { name: "Comment" }));
   const sheet = screen.getByRole("dialog", { name: "Comments" });
-  fireEvent.change(within(sheet).getByRole("textbox", { name: "Comment" }), { target: { value: "Keep this draft" } });
+  const input = within(sheet).getByRole("textbox", { name: "Comment" });
+  const card = input.closest("form.em-card");
+  expect(card?.querySelector(".em-card__pill")?.textContent).toBe("New comment");
+  expect(card?.querySelector("mark")?.textContent).toBe(anchor.quote);
+  fireEvent.change(input, { target: { value: "Keep this draft" } });
   fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog", { name: "Comments" })).toBeNull();
   view.message(clickThread(id));

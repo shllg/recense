@@ -52,7 +52,6 @@ import { downloadDocChoices, downloadHasComments, downloadHasDiff } from "../lib
 import { requestDraftList } from "../lib/draft-list-request.ts";
 import { draftKey, hasDraft, reconcileDrafts, type SavedDraft, saveDraft } from "../lib/drafts.ts";
 import { usePublishedRevision } from "../lib/events.tsx";
-import { getHandoffNotice, useHasHandoffNotice } from "../lib/handoff-notices.ts";
 import { keepItemsOrigin } from "../lib/item-query-url.ts";
 import { useInboxCollapsed, useLayout, usePaneMode } from "../lib/layout.ts";
 import { loadQuestions } from "../lib/load-questions.ts";
@@ -70,7 +69,7 @@ import { resumeDraft, useResumedDraft } from "../lib/use-resumed-draft.ts";
 import { useReviewAddress } from "../lib/use-review-address.ts";
 import { useReviewTab } from "../lib/use-review-tab.ts";
 import { useRevokeGrantsItem, useSecondOpinionMenu } from "../lib/use-second-opinion-menu.ts";
-import { ReviewBlocked, useShortcutHints } from "../lib/use-shortcut.tsx";
+import { useShortcutHints } from "../lib/use-shortcut.tsx";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
 function CloseQuestions({ ref }: { ref: Ref<HTMLAnchorElement> }) {
@@ -163,10 +162,8 @@ function LoadedReview({
   const { tab, hasDiff, hasDocs, hasWriteup, readingTab } = tabs;
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
   const [depthSlot, setDepthSlot] = useState<HTMLElement | null>(null);
-  const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
-  const blocked = useHasHandoffNotice(review.id);
   const diffChrome = useMemo(() => ({ toolbarSlot }), [toolbarSlot]);
-  const focus = useCodeFocus(review, revision, tabs, search, layout, paneMode, blocked);
+  const focus = useCodeFocus(review, revision, tabs, search, layout, paneMode);
   const { panelOpen, resolvedCode } = focus;
   const target = useReadingTarget(review, revision, address, tabs, paneMode);
   const { docsVisible, openDoc } = target;
@@ -244,16 +241,12 @@ function LoadedReview({
   const ready = Math.max(published, review.newestRevision);
   const downloadHref = reviewDownloadPath(review.id, seq, [], { theme });
   const opinions = useSecondOpinionMenu(review, (origin) => setDialog({ panel: "revoke", origin }));
-  const downloadReturnFocus = useReviewFrameActions(
-    blocked
-      ? undefined
-      : {
-          opinions,
-          onCommentReview: revision ? commentOnReview : undefined,
-          downloadHref,
-          onDownload: openDownload ? () => openDownload() : undefined,
-        },
-  );
+  const downloadReturnFocus = useReviewFrameActions({
+    opinions,
+    onCommentReview: revision ? commentOnReview : undefined,
+    downloadHref,
+    onDownload: openDownload ? () => openDownload() : undefined,
+  });
   const reviewProps = { review, revision, layout } as const;
   const paneProps = { ...reviewProps, address, tabs, paneMode, readingId, draft, onViewed };
   const closeQuestions = useRef<HTMLAnchorElement>(null);
@@ -327,13 +320,11 @@ function LoadedReview({
         actionsTrigger={actionsTrigger}
         downloadReturnFocus={downloadReturnFocus}
         downloadableDiff={downloadableDiff}
-        blocked={blocked}
       />
       <div className="contents" onClickCapture={followLink} onAuxClickCapture={followLink}>
         <ReviewCodeSheet
           review={review}
           revision={revision}
-          blocked={blocked}
           seq={seq}
           search={search}
           focus={focus}
@@ -341,17 +332,11 @@ function LoadedReview({
         />
         {fullScreen ? (
           <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <ReviewBlocked value={blocked}>
-              <div className="contents" inert={blocked}>
-                {questions}
-              </div>
-            </ReviewBlocked>
-            <SentNotice phone reviewId={review.id} agent={review} returnFocus={() => closeQuestions.current} />
+            {questions}
+            <SentNotice reviewId={review.id} agent={review} returnFocus={closeQuestions} />
           </main>
         ) : (
           <Panes
-            noticeSlot={setNoticeSlot}
-            blocked={blocked}
             tab={tab}
             hasDiff={hasDiff}
             pending={!revision}
@@ -375,7 +360,6 @@ function LoadedReview({
                 ready={ready}
                 query={query}
                 feedback={feedback}
-                noticeSlot={noticeSlot}
                 headerActions={headerActions}
                 actionsTrigger={actionsTrigger}
                 opinions={opinions}
@@ -541,7 +525,7 @@ export function ReviewPage() {
     if (query.isError && !query.data) pendingFocus.current = false;
     if (pendingFocus.current && query.data?.id === reviewId) {
       pendingFocus.current = false;
-      if (!getHandoffNotice(reviewId)) titleRef.current?.focus();
+      titleRef.current?.focus();
     }
   }, [reviewId, query.data, query.isError]);
   let content: ReactNode;

@@ -67,7 +67,6 @@ interface ReviewDialogsProps {
   downloadableDiff: boolean;
   actionsTrigger: RefObject<HTMLButtonElement | null>;
   downloadReturnFocus: RefObject<HTMLButtonElement | null>;
-  blocked: boolean;
 }
 
 export function ReviewDialogs({
@@ -81,12 +80,11 @@ export function ReviewDialogs({
   downloadableDiff,
   actionsTrigger,
   downloadReturnFocus,
-  blocked,
 }: ReviewDialogsProps) {
   const returnFocus = layout === "phone" ? downloadReturnFocus : actionsTrigger;
   return (
     <>
-      {dialog?.panel === "revoke" && !blocked && !review.movedTo && (
+      {dialog?.panel === "revoke" && !review.movedTo && (
         <RevokeGrantsDialog
           reviewId={review.id}
           origin={dialog.origin}
@@ -94,29 +92,27 @@ export function ReviewDialogs({
           close={() => setDialog(null)}
         />
       )}
-      {!blocked && (
-        <Dialog
-          title="Review details"
-          description={
-            <span dir="auto" className="wrap-anywhere">
-              {review.title}
-            </span>
-          }
-          open={dialog?.panel === "details"}
-          origin={dialog?.origin}
-          onOpenChange={(open) => !open && setDialog(null)}
-          returnFocus={returnFocus}
-          preferReturnFocus
-          actions={
-            <Button data-autofocus onClick={() => setDialog(null)}>
-              Close
-            </Button>
-          }
-        >
-          <ReviewFacts review={review} revision={revision} counts={diffCounts} details />
-        </Dialog>
-      )}
-      {revision && !blocked && (
+      <Dialog
+        title="Review details"
+        description={
+          <span dir="auto" className="wrap-anywhere">
+            {review.title}
+          </span>
+        }
+        open={dialog?.panel === "details"}
+        origin={dialog?.origin}
+        onOpenChange={(open) => !open && setDialog(null)}
+        returnFocus={returnFocus}
+        preferReturnFocus
+        actions={
+          <Button data-autofocus onClick={() => setDialog(null)}>
+            Close
+          </Button>
+        }
+      >
+        <ReviewFacts review={review} revision={revision} counts={diffCounts} details />
+      </Dialog>
+      {revision && (
         <DownloadDialog
           key={`${review.id}:${seq}`}
           reviewId={review.id}

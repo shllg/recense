@@ -14,7 +14,7 @@ import { reconnectReviewEvents } from "../../lib/event-stream.ts";
 import { RevisionPicker } from "../review/RevisionPicker.tsx";
 import { formatThreadCounts, threadCounts } from "../status/ThreadStateBadge.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
-import { HANDOFF_ANNOUNCE_MS, HANDOFF_REFETCH_MS, HANDOFF_WAIT_MS } from "./HandOver.tsx";
+import { HANDOFF_REFETCH_MS, HANDOFF_WAIT_MS } from "./HandOver.tsx";
 import { SendBar } from "./SendBar.tsx";
 
 // No live stream reopens here, as with no subscription.
@@ -123,7 +123,6 @@ function Connected() {
   if (!review) return null;
   return (
     <SendBar
-      noticeContainer={document.body}
       reviewId={reviewId}
       revision={review.newestRevision}
       newestRevision={review.newestRevision}
@@ -171,9 +170,8 @@ function approve(name: string) {
   fireEvent.click(button(name));
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Approve" }));
 }
-const lostText =
-  "recense cannot reach its server right now, so a pick-up may not show here. If no agent has it yet, hand it over with the command below.";
-const normalText = "No agent has picked this up yet. recense keeps it until one does.";
+const lostText = "recense cannot reach its server.";
+const normalText = "No agent is waiting. recense keeps this until one picks it up.";
 
 function revisionView(sent = false): RevisionView {
   const target = { kind: "file", path: "example.ts" } as const;
@@ -228,7 +226,7 @@ test("the open revision picker shows the server's Send counts when the review re
   mode = "held";
   fireEvent.click(button("Send"));
   await settle();
-  fireEvent.click(within(screen.getByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" }));
+  fireEvent.click(button("Dismiss"));
   await settle();
   fireEvent.keyDown(button("Revision 3 of 3"), { key: "ArrowDown" });
   await settle();
@@ -402,12 +400,12 @@ test("after a successful approval focus moves to the bar's status, not to the pa
   expect(document.activeElement).not.toBe(document.body);
 });
 
-test("a second Send after closing the window, while the refetch hangs, sends nothing", async () => {
+test("a second Send after dismissing the toast, while the refetch hangs, sends nothing", async () => {
   await mount();
   mode = "hang";
   fireEvent.click(button("Send"));
   await settle();
-  fireEvent.click(within(screen.getByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" }));
+  fireEvent.click(button("Dismiss"));
   await settle();
   // The accepted Send cleared the unsent count in the cache: nothing is left to send.
   expect(button("Send").disabled).toBe(true);
@@ -472,14 +470,14 @@ test("a stalled review fetch says it, and a later success clears it", async () =
   });
   await settle();
   expect(screen.queryByText(lostText)).toBeNull();
-  expect(screen.getByText(normalText)).toBeTruthy();
+  expect(screen.queryByText(normalText)).toBeNull();
 });
 
 test("a network error says the server cannot be reached", async () => {
   await mount();
   mode = "network";
   fireEvent.click(button("Send"));
-  await settle(HANDOFF_ANNOUNCE_MS);
+  await settle();
   expect(screen.getByText(lostText)).toBeTruthy();
 });
 

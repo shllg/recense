@@ -18,7 +18,7 @@ import {
 } from "react";
 import { ComposerVisibilityContext } from "../../lib/composer-owner.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
-import { Composer } from "../threads/Composer.tsx";
+import { AnchoredComposer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import type { ReaderProps } from "./BlockReader.tsx";
 import { BlockThreads } from "./BlockThreads.tsx";
@@ -238,7 +238,7 @@ export const SourceLines = memo(function SourceLines({
             </BlockThreads>
           )}
           {composing && target && (
-            <Composer
+            <AnchoredComposer
               surface="reading"
               reviewId={reviewId}
               revision={revision}

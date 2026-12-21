@@ -108,8 +108,8 @@ known exceptions, not to copy.
    Green also marks Approved. Warnings are orange (`--warning-*`). Informational callouts use `--info-*`.
 3. **Colour never works alone.** Every state also shows a word, an icon or a dot shape.
 4. **One card for written words.** Composer, comment, agent reply and agent note share `.em-card`.
-   **Planned (#552).** A new comment's composer under its anchor uses the bare variant of the card
-   (section 5, Cards). Today: a new comment's composer uses the full card.
+   A new comment's composer under its anchor uses the bare variant of the card
+   (section 5, Cards).
 5. **The frame stays put; panes scroll.** On the inbox, review, Settings and Devices pages
    `document.scrollingElement.scrollHeight <= innerHeight`; the top bar never moves.
 6. **The page never moves under the reader.** No live update switches the revision, takes focus
@@ -172,14 +172,10 @@ known exceptions, not to copy.
      to removed questions. Question threads have the same **Resolve** and **Reopen**
      actions as other threads. The card and summary also show each earlier unsent
      answer with **Delete**.
-   - **Planned (#552).** A Send confirms with a toast, and focus stays where it was. The header's
+   - A Send confirms with a toast, and focus stays where it was. The header's
      agent status keeps the state after the toast goes, also when the reader returns to the
      review. When no agent picks up in time, or recense cannot reach its server, the toast says so
      and offers **How to resume**, which opens the resume command the Send bar offers.
-     Today: after a Send, a **Sent** dialog covers the review pane only. The review behind it is
-     dimmed and inert. The app header and inbox sidebar stay usable. Returning to that review in
-     the same tab shows the dialog again until the reader closes it or it closes itself after a
-     pick-up. On the phone, an Ask's notes wait for it to close (section 8).
    - A thread shows at its exact place, under **Unplaced**, or, on text the writeup no longer
      shows, under **Comments on hidden text** with the note "The writeup no longer shows the text
      this comment is on."; never at a guessed place.
@@ -228,8 +224,8 @@ known exceptions, not to copy.
   `--border-1` line that turns 3 px `--border-strong` on hover, focus and drag; double-click or Enter
   resets. On an Ask with diff files, Split shows Questions beside the diff when opened
   from the Diff tab.
-- **Planned (#552).** In the diff, a line composer keeps its commented line in view, below the
-  sticky headers. Today: nothing keeps the line in view, so it can slide under the sticky headers.
+- In the diff, a line composer keeps its commented line in view, below the
+  sticky headers.
 - Full-page views (inbox at `/`, Items at `/items`, Settings and its pages Integrations and the
   theme sample, Devices) use one centred column, `max-width: 760px`, 20 px side padding, 32 px top
   and 80 px bottom.
@@ -361,12 +357,10 @@ included, needs the owner's approval.
   revision in a dismissible note, which also explains a fallback or a missing spot.
   The composer has an `--accent` edge. A card with focus inside has a `--border-focus` edge and a 3 px `--accent-tint-2` ring.
   A card fills its column and never widens it; Split stays 50/50.
-- **Planned (#552).** A new comment's composer under its anchor is the bare variant of the card
+- A new comment's composer under its anchor is the bare variant of the card
   (`.em-composer--inline`): no head, no state pill and no repeated quote, because the anchor sits
   right above it. Its field grows with the text. A composer in a sheet, in the Comments tab, or
-  for a reply or an edit keeps today's card. Today: a new comment's composer has the full card; a
-  reply or an edit inside a thread card is already bare unless it opens in a phone sheet. The
-  field does not grow.
+  for a reply or an edit keeps today's card.
 - The inbox field combines a view button with a chevron, Search items, Clear search while typing,
   and Open items. One small field border and focus ring surround the group. The view name
   ellipsizes within 40 % of the field. Its menu lists the views as radio choices, then Open items.
@@ -392,10 +386,11 @@ included, needs the owner's approval.
   and announces the result in a `role="status"` line, not a toast.
 - Banner: info, warning, danger or neutral; at least 40 px; one action at most, plus dismiss;
   role `status`, `alert` for danger. Toast (`useToast`): one at a time, bottom centre above the
-  Send and tab bars, 3.2 s, polite; only for the result of a one-shot action ("Link copied").
-  **Planned (#552, #553).** A toast offers at most one action, such as **Reopen** after a Resolve
-  or **How to resume** after a Send. The same action stays reachable after the toast goes. Today:
-  a toast has no action.
+  Send and tab bars, polite, only for the result of a one-shot action ("Link copied").
+  A toast offers at most one action, such as **How to resume** after a Send. The same action
+  stays reachable after the toast goes. A toast stays for 3.2 s without an action or 8 s with
+  one. Its timer pauses on hover or focus and restarts in full when both leave.
+  **Planned (#553).** After a Resolve, the toast offers **Reopen**.
 - Overlays: Dialog (`alertdialog`, `min(440px, 92%)`) for a decision; Sheet (right 400 px, left
   340 px, bottom up to 85 % of the visual viewport, or full) for a panel; Menu for actions or
   choices. Dialogs and sheets dim the page with `--bg-overlay`. A Dialog picked from a menu opens in
@@ -567,9 +562,8 @@ to the page and closes the sheet on a phone.
   Inside one of these layers, Escape closes the Tooltip first.
   When none of these is open, Escape also reaches the app layer beneath the Tooltip.
   On close focus returns to the opener or a named fallback, never to `<body>`.
-- **Planned (#552).** A Tooltip opens on hover and on keyboard focus. It never opens when the app
-  moves focus itself, such as back to the opener after a close. Today: focus the app moves itself
-  opens it too.
+- A Tooltip opens on hover and on keyboard focus. It never opens when the app
+  moves focus itself, such as back to the opener after a close.
 - ⌘↵ or Ctrl+↵ saves a comment, and sends from the instructions field.
 - A command shortcut needs a default in `SHORTCUT_DEFAULTS` (`packages/contract/src/settings.ts`),
   a label in `shortcutLabels` (`lib/shortcuts.ts`) and a handler through `useShortcut`.
@@ -610,7 +604,7 @@ Below 768 px; check at 390×844.
   swipe right for Yes, left for No or up for Later. When the card can only show the
   answer as text, swiping up still moves on and sideways swipes do nothing. While a
   pick saves, the card ignores further swipes. The buttons offer the same choices.
-  Notes open in the bottom sheet after any Sent notice closes. Pinch zoom stays available.
+  Notes open in the bottom sheet. Pinch zoom stays available.
   The review remembers the current question or summary across tab switches and reloads.
   A new revision keeps the current question if it is still in the deck. From a summary,
   the new revision opens on its first card.

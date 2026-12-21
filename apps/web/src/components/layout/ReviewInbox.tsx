@@ -77,13 +77,10 @@ export function ReviewInbox({
               active instanceof HTMLElement &&
               active !== document.body &&
               active.isConnected &&
-              !active.closest('[role="dialog"]:not([data-review-overlay])')
+              !active.closest('[role="dialog"]')
             )
               return active;
-            // The sheet can keep focus until its exit finishes, even after the notice mounted.
-            return (
-              document.querySelector<HTMLElement>("main [data-review-overlay] [data-autofocus]") ?? showInbox.current
-            );
+            return showInbox.current;
           }}
         >
           <InboxSheetShortcuts value={true}>

@@ -1,8 +1,8 @@
 import type { FrameRect, ParentToFrame, ThreadView } from "@recense/contract";
-import { type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
-import { ReviewBlocked, useShortcut } from "../../lib/use-shortcut.tsx";
+import { useShortcut } from "../../lib/use-shortcut.tsx";
 
 export function useHtmlThreads({
   root,
@@ -19,7 +19,6 @@ export function useHtmlThreads({
 }) {
   const [shown, setShown] = useState<{ id: string; openCount: number; rect?: FrameRect | null } | null>(null);
   const popover = useRef<HTMLDivElement>(null);
-  const blocked = useContext(ReviewBlocked);
   const openId = shown?.id;
   const ordered = placed.filter((thread) => thread.state !== "resolved" || thread.id === openId);
   const index = ordered.findIndex((thread) => thread.id === openId);
@@ -72,7 +71,7 @@ export function useHtmlThreads({
   useShortcut("thread.next", () => step(1), { enabled: enabled && ordered.length > 0, when });
   useShortcut("thread.previous", () => step(-1), { enabled: enabled && ordered.length > 0, when });
   useEffect(() => {
-    if (!openId || blocked) return;
+    if (!openId) return;
     const outside = (event: PointerEvent) => {
       if (
         !(event.target instanceof Element) ||
@@ -92,7 +91,7 @@ export function useHtmlThreads({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", onEscape);
     };
-  }, [openId, blocked, close]);
+  }, [openId, close]);
   return {
     openId,
     openCount: shown?.openCount,

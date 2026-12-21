@@ -123,7 +123,7 @@ export function QuestionSummary(props: SummaryProps) {
     </div>
   );
   useLayoutEffect(() => {
-    if (!document.activeElement?.closest('[role="tablist"]') && !focus.current?.closest("[inert]")) {
+    if (!document.activeElement?.closest('[role="tablist"]')) {
       if (dropped.current) dropped.current.focus();
       else focus.current?.focus({ preventScroll: true });
     }

@@ -8,6 +8,7 @@ import { clearDraft, draftKey, instructionKey, saveDraft } from "../../lib/draft
 import { getHandoffNotice } from "../../lib/handoff-notices.ts";
 import { ShortcutHintKeys, useShortcutKeys } from "../../lib/use-shortcut.tsx";
 import { CommentSurface } from "../../test/comment-surface.tsx";
+import { tabTo } from "../../test/tab-to.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { SendBar } from "./SendBar.tsx";
 
@@ -29,11 +30,10 @@ afterEach(() => {
 type BarProps = ComponentProps<typeof SendBar> & { withHeader?: boolean };
 function Bar({ withHeader, ...props }: BarProps) {
   const [header, setHeader] = useState<HTMLElement | null>(null);
-  const [main, setMain] = useState<HTMLElement | null>(null);
   return (
-    <main ref={setMain}>
+    <main>
       {withHeader && <section aria-label="Review header" ref={setHeader} />}
-      <SendBar noticeContainer={main} headerActions={header} {...props} />
+      <SendBar headerActions={header} {...props} />
     </main>
   );
 }
@@ -63,13 +63,12 @@ function description(node: HTMLElement) {
     .map((id) => document.getElementById(id)?.textContent)
     .join(" ");
 }
-/** The status of a Sent notice awaiting pick-up. */
-const sentText = /No agent has picked this up yet|Waiting for the agent to pick this up/;
-/** Waits for the Sent notice and closes it. */
+const sentText = /No agent is waiting. recense keeps this until one picks it up|Waiting for the agent to pick this up/;
 async function closeSent() {
-  const notice = await screen.findByRole("dialog", { name: "Sent" });
-  fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull());
+  const title = await screen.findByText("Sent");
+  expect(title.closest('[role="status"]')).toBeTruthy();
+  fireEvent.click(button("Dismiss"));
+  expect(title.isConnected).toBe(false);
 }
 /** Presses the dialog's Approve, which the bar's Approve opens. */
 function confirmApproval() {
@@ -102,17 +101,22 @@ test.each([false, true])("the Send action uses the accent fill (phone=%s)", (pho
   }
 });
 
-test("a Sent dialog renders only into the supplied container", async () => {
-  const slot = document.body.appendChild(document.createElement("div"));
-  const { rerender, unmount } = mount({ unsentCount: 1, noticeContainer: null });
-  fireEvent.click(button("Send"));
-  await waitFor(() => expect(getHandoffNotice(reviewId)).toBeDefined());
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
-  rerender(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} noticeContainer={slot} />);
-  expect(within(slot).getByRole("dialog", { name: "Sent" })).toBeTruthy();
-  unmount();
-  slot.remove();
-});
+test.each(["Instructions", "Send", "body"])(
+  "a Sent toast leaves the review interactive and focus on %s",
+  async (name) => {
+    mount({ unsentCount: 1 });
+    const control = name === "Instructions" ? input() : name === "Send" ? button("Send") : document.body;
+    act(() => control.focus());
+    fireEvent.click(button("Send"));
+    // Browsers blur the control as soon as it becomes disabled.
+    if (control !== document.body) act(() => control.blur());
+    expect((await screen.findByText("Sent")).closest('[role="status"]')).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("main").querySelector("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(control);
+    expect(getHandoffNotice(reviewId)?.stages).toEqual(["sent"]);
+  },
+);
 
 function BarWithShortcutKeys() {
   return (
@@ -361,7 +365,7 @@ test.each([0, 1, 2])(
     fireEvent.click(send);
     await screen.findByText(sentText);
     expect(screen.queryByRole("dialog", { name: "Send feedback" })).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Sent" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
     expectSend({ revision: 3, kind: "go", mode: "fix-all", instruction: unsentCount ? "" : "Explain" });
     await closeSent();
     fireEvent.click(button("Send"));
@@ -788,9 +792,8 @@ test.each([
     );
     await waitFor(() => expect(instructions.disabled).toBe(false));
     if (outcome === "success") {
-      const dialog = await screen.findByRole("dialog", { name: "Sent" });
-      const close = within(dialog).getByRole("button", { name: "Close" });
-      expect(document.activeElement).toBe(movedFocus ? keepFocus : close);
+      await screen.findByText("Sent");
+      expect(document.activeElement).toBe(movedFocus ? keepFocus : instructions);
       expect(instructions.value).toBe("");
     } else {
       await waitFor(() => expect(document.activeElement).toBe(movedFocus ? keepFocus : instructions));
@@ -851,7 +854,8 @@ test.each([
     expect(input().value).toBe("Keep review B's draft");
     expect(fetchMock).toHaveBeenCalledTimes(ownToast ? 2 : 1);
     rerender(<Bar key={reviewId} reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />);
-    expect(!!screen.queryByRole("dialog", { name: "Sent" })).toBe(action === "Send");
+    expect(screen.queryByText("Sent")).toBeNull();
+    if (ownToast) expect(screen.getByText("Approved revision 7")).toBeTruthy();
   },
 );
 
@@ -903,7 +907,7 @@ test("header Send shows the instructions key only while it focuses Instructions"
     </QueryClientProvider>,
   );
   const send = button("Send");
-  act(() => send.focus());
+  tabTo(send);
   expect(send.getAttribute("aria-keyshortcuts")).toBe("S");
   expect(send.hasAttribute("title")).toBe(false);
   expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.S");
@@ -934,7 +938,7 @@ test("with the bar shown on an empty review, only the Instructions field carries
   const send = button("Send");
   expect(send.hasAttribute("aria-keyshortcuts")).toBe(false);
   expect(input().getAttribute("aria-keyshortcuts")).toBe("S");
-  act(() => send.focus());
+  tabTo(send);
   expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.");
 });
 
@@ -1010,7 +1014,7 @@ test("an arriving unsent comment keeps focus on the same header Send as it switc
   const props = { reviewId, revision: 3, newestRevision: 3, withHeader: true };
   const { rerender } = mount(props);
   const send = button("Send");
-  act(() => send.focus());
+  tabTo(send);
   expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.");
   rerender(<Bar {...props} unsentCount={1} />);
   expect(input()).toBeTruthy();

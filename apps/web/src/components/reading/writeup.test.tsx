@@ -377,6 +377,7 @@ test.each(["title", "summary"] as const)("mouse selection on the topic %s saves 
     expect.stringContaining(`?tab=writeup&from=${props.revision}#topic-${topic.slug}`),
   );
   fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  expect(screen.getByLabelText("Comment").closest("form")?.querySelector("header, mark")).toBeNull();
   expect(await saveTopicComment()).toEqual({
     kind: "topic",
     slug: topic.slug,
@@ -423,6 +424,8 @@ test.each(["title", "summary"] as const)(
     const sheet = screen.getByRole("dialog", { name: "New comment" });
     const form = within(sheet).getByLabelText("Comment").closest("form");
     expect(form?.classList.contains("em-composer--sheet")).toBe(true);
+    expect(form?.querySelector(".em-card__pill")?.textContent).toBe("New comment");
+    expect(form?.querySelector("mark")?.textContent).toBe(part === "title" ? "seed" : "synthetic");
     expect(await saveTopicComment()).toEqual({
       kind: "topic",
       slug: topic.slug,

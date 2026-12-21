@@ -397,7 +397,7 @@ test.each([false, true])(
     });
     expect(document.activeElement).toBe(input);
     expect(screen.queryByRole("heading", { name: "After" })).toBeNull();
-    expect(screen.getByText("Before After", { selector: "mark" })).toBeTruthy();
+    expect(!!screen.queryByText("Before After", { selector: "mark" })).toBe(phone);
     if (phone) expect(screen.getByRole("dialog", { name: "New comment" })).toBeTruthy();
     else
       expect(input.closest(".em-reading-block")?.querySelector("[data-block-id]")?.getAttribute("data-block-id")).toBe(
@@ -1646,8 +1646,7 @@ test("a pair keeps both lightbox images and its complete comment anchor after ch
       ?.querySelector("[data-block-id]")
       ?.getAttribute("data-block-id"),
   ).toBe(row.id);
-  const quote = screen.getByText("Before After More room for seeds.", { selector: "mark" });
-  expect(quote.textContent).toBe(blockAnchor(pair).quote);
+  expect(screen.queryByText("Before After More room for seeds.", { selector: "mark" })).toBeNull();
   fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "Explain the extra room." } });
   fireEvent.click(button("Save comment"));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));

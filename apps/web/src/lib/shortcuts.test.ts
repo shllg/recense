@@ -244,10 +244,9 @@ test.each(["dialog", "alertdialog", "menu"])("an open %s above the inbox sheet b
   expect(shortcutLayer()).toBe("inbox-sheet");
 });
 
-test("a review overlay leaves app shortcuts available until another dialog opens", () => {
+test("a toast leaves app shortcuts available until another dialog opens", () => {
   const notice = document.body.appendChild(document.createElement("div"));
-  notice.setAttribute("role", "dialog");
-  notice.setAttribute("data-review-overlay", "");
+  notice.setAttribute("role", "status");
   expect(hasOpenOverlay()).toBe(false);
   expect(ignoreShortcut(key("j"))).toBe(false);
   const dialog = document.body.appendChild(document.createElement("div"));

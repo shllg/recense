@@ -964,7 +964,7 @@ test("instructions survive navigation to another review and back, then clear aft
   await screen.findByRole("heading", { name: "Synthetic garden" });
   expect(input().value).toBe("Retain the garden instructions");
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+  await screen.findByText("Sent", { selector: "[data-recense-toast] span" });
   await waitFor(() => expect(input().value).toBe(""));
   await act(async () => history.push(`/r/${other}`));
   await screen.findByRole("heading", { name: "Another garden" });
@@ -1998,7 +1998,7 @@ test.each([1280, 390])("Show in place reaches a line thread, using the phone Dif
     expect(scroll.mock.calls.map(([node]) => node)).toContain(document.getElementById(`diff-thread-${id}`)),
   );
 });
-test("desktop block composer stays inline after its block, with one quote", async () => {
+test("desktop block composer stays bare under its anchor with one Save shortcut", async () => {
   currentRevision.threads = [placedWriteupThread()];
   const { container } = mount();
   fireEvent.click(await screen.findByRole("button", { name: "Comment on block" }));
@@ -2009,8 +2009,18 @@ test("desktop block composer stays inline after its block, with one quote", asyn
   expect(block?.contains(input)).toBe(true);
   expect(document.getElementById(`thread-${id}`)).toBeNull();
   expect((passage?.compareDocumentPosition(input) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(input.closest("form")?.querySelectorAll("mark")).toHaveLength(1);
-  expect(input.closest("form")?.querySelector("blockquote")).toBeNull();
+  const form = input.closest("form") as HTMLFormElement;
+  expect(form.className).toBe("em-composer em-composer--inline");
+  expect(form.hasAttribute("data-reply")).toBe(false);
+  expect(
+    form.querySelector("header, .em-card__pill, mark, blockquote, .em-thread-quote, .em-composer__hint"),
+  ).toBeNull();
+  expect(input.getAttribute("placeholder")).toBe("Comment");
+  expect(form.textContent).not.toContain("Draft kept in this browser");
+  expect(within(form).getByRole("button", { name: "Cancel" })).toBeTruthy();
+  const save = within(form).getByRole("button", { name: "Save comment" });
+  expect(save.querySelector("kbd")).toBe(form.querySelector("kbd"));
+  expect(form.querySelectorAll("kbd")).toHaveLength(1);
 });
 test("task 1.13 at 390 × 844 portals the composer outside reading; Cancel leaves Send before the bottom tabs", async () => {
   width = 390;
@@ -2022,6 +2032,8 @@ test("task 1.13 at 390 × 844 portals the composer outside reading; Cancel leave
   const sheet = await screen.findByRole("dialog", { name: "New comment" });
   const input = within(sheet).getByRole("textbox", { name: "Comment" });
   expect(reading.contains(sheet)).toBe(false);
+  expect(input.closest("form")?.querySelector(".em-card__pill")?.textContent).toBe("New comment");
+  expect(within(sheet).getByText("Draft kept in this browser")).toBeTruthy();
   expect(document.activeElement).toBe(input);
   expect(reading.querySelector("[data-commenting]")).toBeTruthy();
   expect(reading.querySelector("textarea")).toBeNull();

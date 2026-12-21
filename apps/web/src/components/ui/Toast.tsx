@@ -1,6 +1,7 @@
 import { Check, CircleAlert, CircleCheck, Info, X } from "lucide-react";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
+import { Button } from "./Button.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { cn } from "./utils.ts";
@@ -8,6 +9,7 @@ import { cn } from "./utils.ts";
 export interface ToastMessage {
   title: string;
   description?: string;
+  action?: { label: string; onSelect: () => void };
   tone?: "neutral" | "success" | "info" | "danger";
 }
 export interface ToastProps extends ToastMessage {
@@ -21,14 +23,55 @@ const colors = {
   danger: "text-(--red-400)",
 };
 
-export function Toast({ title, description, tone = "neutral", onClose }: ToastProps) {
+export function Toast({ title, description, tone = "neutral", action, onClose }: ToastProps) {
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const previous = useRef<HTMLElement | null>(null);
+  const restoreFocus = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    return () => {
+      if (node.contains(document.activeElement) && previous.current?.isConnected)
+        previous.current.focus({ preventScroll: true });
+    };
+  }, []);
+  const duration = action ? 8000 : 3200;
+  useEffect(() => {
+    if (hover || focus) return;
+    const timer = window.setTimeout(onClose, duration);
+    return () => window.clearTimeout(timer);
+  }, [hover, focus, duration, onClose]);
   return (
-    <div className="flex min-w-[min(260px,100%)] max-w-[380px] animate-[em-sheet-up_var(--dur-3)_var(--ease-out)] items-start gap-2.5 rounded-lg bg-inverse py-2.5 pr-2 pl-3 font-sans text-13 font-medium leading-(--lh-snug) text-fg-inverse shadow-3">
+    <div
+      ref={restoreFocus}
+      onPointerEnter={() => setHover(true)}
+      onPointerLeave={() => setHover(false)}
+      onFocusCapture={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        previous.current = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
+        setFocus(true);
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false);
+      }}
+      className="pointer-events-auto flex min-w-[min(260px,100%)] max-w-[380px] animate-[em-sheet-up_var(--dur-3)_var(--ease-out)] items-start gap-2.5 rounded-lg bg-inverse py-2.5 pr-2 pl-3 font-sans text-13 font-medium leading-(--lh-snug) text-fg-inverse shadow-3"
+    >
       <Icon icon={icons[tone]} className={cn("mt-px", colors[tone])} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 pt-px wrap-break-word">
         <span>{title}</span>
         {description && (
           <span className="font-sans text-12 font-normal leading-(--lh-snug) opacity-75">{description}</span>
+        )}
+        {action && (
+          <Button
+            size="sm"
+            className="mt-1 self-start [@media(pointer:coarse)]:min-h-(--touch-min)"
+            onClick={() => {
+              flushSync(onClose);
+              action.onSelect();
+            }}
+          >
+            {action.label}
+          </Button>
         )}
       </div>
       <IconButton
@@ -42,18 +85,26 @@ export function Toast({ title, description, tone = "neutral", onClose }: ToastPr
   );
 }
 
-const ToastContext = createContext<{ show: (message: ToastMessage) => void } | null>(null);
+// Only affect the caller's own toast, and only while it is still visible.
+interface ToastHandle {
+  close: () => void;
+  replace: (message: ToastMessage) => void;
+}
+const ToastContext = createContext<{ show: (message: ToastMessage) => ToastHandle } | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-  const show = useCallback((message: ToastMessage) => setToast({ ...message }), []);
-  const close = useCallback(() => setToast(null), []);
+  const nextId = useRef(0);
+  const [toast, setToast] = useState<{ id: number; message: ToastMessage; close: () => void } | null>(null);
+  const show = useCallback((message: ToastMessage) => {
+    const close = () => setToast((current) => (current?.close === close ? null : current));
+    const replace = (message: ToastMessage) => {
+      const id = ++nextId.current;
+      setToast((current) => (current?.close === close ? { id, message, close } : current));
+    };
+    setToast({ id: ++nextId.current, message, close });
+    return { close, replace };
+  }, []);
   const context = useMemo(() => ({ show }), [show]);
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(close, 3200);
-    return () => window.clearTimeout(timer);
-  }, [toast, close]);
   return (
     <ToastContext.Provider value={context}>
       {children}
@@ -63,9 +114,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           role="status"
           aria-live="polite"
           aria-atomic="true"
-          className="pointer-events-auto fixed inset-x-4 bottom-[calc(var(--sendbar-h)+var(--tabbar-h)+var(--space-4)+env(safe-area-inset-bottom))] z-(--z-toast) flex justify-center md:bottom-[calc(var(--sendbar-h)+var(--space-4)+env(safe-area-inset-bottom))]"
+          className="pointer-events-none fixed inset-x-4 bottom-[calc(var(--sendbar-h)+var(--tabbar-h)+var(--space-4)+env(safe-area-inset-bottom))] z-(--z-toast) flex justify-center md:bottom-[calc(var(--sendbar-h)+var(--space-4)+env(safe-area-inset-bottom))]"
         >
-          {toast && <Toast {...toast} onClose={close} />}
+          {toast && <Toast key={toast.id} {...toast.message} onClose={toast.close} />}
         </div>,
         document.body,
       )}

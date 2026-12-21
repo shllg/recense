@@ -249,8 +249,7 @@ function isOpenOverlay(content: Element) {
   return (
     content.getAttribute("data-state") !== "closed" &&
     !content.closest("[hidden]") &&
-    !content.hasAttribute("data-reading-thread-popover") &&
-    !content.hasAttribute("data-review-overlay")
+    !content.hasAttribute("data-reading-thread-popover")
   );
 }
 

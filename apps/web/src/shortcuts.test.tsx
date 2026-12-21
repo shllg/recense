@@ -18,16 +18,11 @@ import { App } from "./App.tsx";
 import { adjacentInboxItem, inboxSections, inboxSequence } from "./lib/inbox-list.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { shortcutGroups, shortcutLabels } from "./lib/shortcuts.ts";
-import {
-  ReviewBlocked,
-  ShortcutProvider,
-  useJumpShortcuts,
-  useShortcut,
-  useShortcutRunner,
-} from "./lib/use-shortcut.tsx";
+import { ShortcutProvider, useJumpShortcuts, useShortcut, useShortcutRunner } from "./lib/use-shortcut.tsx";
 import { createWebRouter } from "./router.tsx";
 import { stubResizeObserver } from "./test/resize.ts";
 import { selectReviewAction } from "./test/review-actions.ts";
+import { tabTo } from "./test/tab-to.ts";
 
 const ids = [
   "11111111-1111-4111-8111-111111111111",
@@ -234,7 +229,7 @@ function ReviewCommands({ approve, jump }: { approve: () => boolean; jump: (inde
   return null;
 }
 
-test("blocked review shortcuts leave the registry while app shortcuts stay available", () => {
+test("review and app shortcuts stay available together", () => {
   const approve = vi.fn(() => true);
   const jump = vi.fn();
   const next = vi.fn(() => true);
@@ -249,9 +244,7 @@ test("blocked review shortcuts leave the registry while app shortcuts stay avail
         <QueryClientProvider client={client}>
           <RouterContextProvider router={router}>
             <ShortcutProvider>
-              <ReviewBlocked value={true}>
-                <ReviewCommands approve={approve} jump={jump} />
-              </ReviewBlocked>
+              <ReviewCommands approve={approve} jump={jump} />
               {children}
             </ShortcutProvider>
           </RouterContextProvider>
@@ -260,11 +253,11 @@ test("blocked review shortcuts leave the registry while app shortcuts stay avail
     },
   );
   for (const command of ["review.approve", "inbox.jump1"] as const) {
-    expect(result.current.available().has(command)).toBe(false);
-    expect(result.current.run(command)).toBe(false);
+    expect(result.current.available().has(command)).toBe(true);
+    expect(result.current.run(command)).toBe(true);
   }
-  expect(approve).not.toHaveBeenCalled();
-  expect(jump).not.toHaveBeenCalled();
+  expect(approve).toHaveBeenCalledOnce();
+  expect(jump).toHaveBeenCalledOnce();
   expect(result.current.available().has("inbox.next")).toBe(true);
   expect(result.current.run("inbox.next")).toBe(true);
   expect(next).toHaveBeenCalledOnce();
@@ -612,7 +605,7 @@ test("n/p use file order and the toolbar jump; v uses the current file; hidden d
   fireEvent.scroll(pane);
   await waitFor(() => expect(firstMark.getAttribute("aria-keyshortcuts")).toBe("V"));
   expect(secondMark.hasAttribute("aria-keyshortcuts")).toBe(false);
-  act(() => secondMark.focus());
+  tabTo(secondMark);
   const tooltip = await screen.findByRole("tooltip");
   expect(tooltip.textContent).toBe("Mark as viewed");
   position = -400;
@@ -624,7 +617,7 @@ test("n/p use file order and the toolbar jump; v uses the current file; hidden d
   fireEvent.scroll(pane);
   await waitFor(() => expect(firstMark.getAttribute("aria-keyshortcuts")).toBe("V"));
   expect(secondMark.hasAttribute("aria-keyshortcuts")).toBe(false);
-  act(() => firstMark.focus());
+  tabTo(firstMark);
   expect((await screen.findByRole("tooltip")).textContent).toBe("Mark as viewedV");
   act(() => firstMark.blur());
   // Content above the first file fills the viewport: only n has a destination.
@@ -1111,7 +1104,7 @@ async function pickLinkedParagraph() {
 test("one Escape cancels a comment offer while the header Send tooltip is open", async () => {
   const { bar } = await pickLinkedParagraph();
   const send = screen.getByRole("button", { name: "Send" });
-  act(() => send.focus());
+  tabTo(send);
   expect((await screen.findByRole("tooltip")).querySelector("kbd")?.textContent).toBe("S");
   expect(bar.isConnected).toBe(true);
   press("Escape", {}, send);
@@ -1147,9 +1140,9 @@ test("C on a link comments on the shown pick after a cancelled pointer press", a
   fireEvent.pointerCancel(link, { pointerType: "mouse" });
   expect(press("c", {}, link).defaultPrevented).toBe(true);
   expect(bar.isConnected).toBe(false);
-  expect(screen.getByRole("textbox", { name: "Comment" }).closest("form")?.querySelector("mark")?.textContent).toBe(
-    linkedParagraph.text,
-  );
+  expect(
+    screen.getByRole("textbox", { name: "Comment" }).closest("[data-commenting]")?.getAttribute("data-pick-block"),
+  ).toBe(linkedParagraph.id);
 });
 
 test.each([
@@ -1212,9 +1205,7 @@ test.each([
       fireEvent.click(comment);
       expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Comment" }));
     }
-    expect(screen.getByRole("textbox", { name: "Comment" }).closest("form")?.querySelector("mark")?.textContent).toBe(
-      kind === "pick" ? block.text : "seeds",
-    );
+    expect(screen.getByRole("textbox", { name: "Comment" }).closest("[data-commenting]")).toBe(picked);
     expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
     expect(screen.getByRole("region", { name: "Send feedback" })).toBe(send);
     expect(screen.getByRole("textbox", { name: "Instructions" })).toBe(field);

@@ -1,19 +1,13 @@
 import { onlineManager, QueryClient, QueryClientProvider, type QueryFunction, useQuery } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError } from "../../api/client.ts";
 import { reconnectReviewEvents } from "../../lib/event-stream.ts";
 import { getHandoffNotice, openHandoffNotice } from "../../lib/handoff-notices.ts";
 import { shortDate } from "../../lib/time.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
-import {
-  HANDOFF_ANNOUNCE_MS,
-  HANDOFF_CLOSE_MS,
-  HANDOFF_REFETCH_MS,
-  HANDOFF_WAIT_MS,
-  type SendAgent,
-} from "./HandOver.tsx";
+import { HANDOFF_REFETCH_MS, HANDOFF_WAIT_MS, type SendAgent } from "./HandOver.tsx";
 import type { ReviewLifecycle } from "./ReviewActions.tsx";
 import { SendBar } from "./SendBar.tsx";
 
@@ -43,7 +37,8 @@ const lifecycle: ReviewLifecycle = {
   pinned: false,
   onDeleted: () => {},
 };
-const pickedUp = "No agent has picked this up yet. recense keeps it until one does.";
+const deadlineText = "No agent has picked this up yet.";
+const idleText = "No agent is waiting. recense keeps this until one picks it up.";
 let client: QueryClient;
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 let invalidate: ReturnType<typeof vi.spyOn>;
@@ -67,10 +62,9 @@ afterEach(() => {
 });
 
 function ReviewBar(props: Partial<ComponentProps<typeof SendBar>>) {
-  const [main, setMain] = useState<HTMLElement | null>(null);
   return (
-    <main ref={setMain}>
-      <SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} noticeContainer={main} {...props} />
+    <main>
+      <SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} {...props} />
     </main>
   );
 }
@@ -260,7 +254,7 @@ test("agent wait changes preserve the focused more-actions item", async () => {
 test.each([
   { name: "without more actions", lifecycle: undefined },
   { name: "with more actions", lifecycle },
-])("a pending Send blocks resume $name and restores focus after Sent closes", async ({ lifecycle }) => {
+])("a pending Send blocks resume $name until acceptance", async ({ lifecycle }) => {
   const pending = Promise.withResolvers<Response>();
   fetchMock.mockImplementation(() => pending.promise);
   mount({ agent: idle, unsentCount: 1, lifecycle });
@@ -284,12 +278,8 @@ test.each([
     }
     await act(async () => pending.resolve(new Response(null, { status: 201 })));
     await settle();
-    const close = within(sentNotice()).getByRole("button", { name: "Close" });
-    act(() => close.focus());
-    fireEvent.click(close);
-    await settle();
-    expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Instructions" }));
+    fireEvent.click(within(sentNotice()).getByRole("button", { name: "Dismiss" }));
+    expect(sentNotice().textContent).toBe("");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "How to resume" }).disabled).toBe(false);
     if (lifecycle) {
       expect(
@@ -380,55 +370,71 @@ test("the phone puts the longer text in the Send sheet, not in the bar", () => {
   expect(screen.getByText(command)).toBeTruthy();
 });
 
-const sentNotice = () => screen.getByRole("dialog", { name: "Sent" });
+const sentNotice = () => document.querySelector("[data-recense-toast]") as HTMLElement;
+const resumeAction = () => within(sentNotice()).getByRole("button", { name: "How to resume" });
 
-test("the status line starts empty, then receives its text so a screen reader announces it", async () => {
+test.each([false, true])(
+  "the toast opens the resume command and returns focus to the previous control (phone %s)",
+  async (phone) => {
+    mount({ agent: idle, phone });
+    await send(phone);
+    const control = screen.getByRole("button", { name: "Send" });
+    act(() => control.focus());
+    const action = resumeAction();
+    act(() => action.focus());
+    fireEvent.click(action);
+    await settle();
+    expect(sentNotice().textContent).toBe("");
+    const dialog = within(screen.getByRole("alertdialog", { name: "How to resume" }));
+    expect(dialog.getByText(command)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await settle();
+    expect(document.activeElement).toBe(control);
+  },
+);
+
+test("when the previous control is gone the resume dialog returns to the bar status", async () => {
   mount({ agent: idle });
   await send();
-  const region = sentNotice().querySelector<HTMLElement>("p[role=status]") as HTMLElement;
-  expect(region.textContent).toBe("");
-  await settle(HANDOFF_ANNOUNCE_MS);
-  expect(region.textContent).toBe(pickedUp);
-  expect(sentNotice().contains(region)).toBe(true);
-});
-
-test("a pick-up that removes the focused resume command moves focus to Close", async () => {
-  const { update } = mount({ agent: idle });
-  await send();
-  await settle(HANDOFF_ANNOUNCE_MS);
-  const copy = within(sentNotice()).getByRole("button", { name: "Copy" });
-  act(() => copy.focus());
-  expect(document.activeElement).toBe(copy);
-  update({ agent: { ...idle, pickedUpAt: "2026-03-05T12:00:00.000Z" } });
+  const previous = document.body.appendChild(document.createElement("button"));
+  act(() => previous.focus());
+  const action = resumeAction();
+  act(() => action.focus());
+  previous.remove();
+  fireEvent.click(action);
   await settle();
-  expect(within(sentNotice()).queryByRole("button", { name: "Copy" })).toBeNull();
-  expect(document.activeElement).toBe(within(sentNotice()).getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await settle();
+  expect(document.activeElement).toBe(screen.getByText("1 unsent comment").parentElement);
 });
 
-test("with an agent waiting, the notice waits, then confirms the pick-up and closes by itself", async () => {
+test("with an agent waiting the toast confirms the Send and a pick-up replaces it without taking focus", async () => {
   const { update } = mount({ agent: waiting });
   await send();
-  await settle(HANDOFF_ANNOUNCE_MS);
-  const notice = sentNotice();
-  expect(notice.textContent).toContain("Waiting for the agent to pick this up…");
-  expect(screen.getByText("Waiting for the agent to pick this up…").closest('[role="status"]')).toBeTruthy();
-  update({ agent: { ...waiting, pickedUpAt: "2026-03-05T12:00:00.000Z" } });
-  expect(screen.getByText("The agent picked up your feedback.")).toBeTruthy();
-  await settle(HANDOFF_CLOSE_MS - 1);
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeTruthy();
+  expect(within(sentNotice()).getByText("Sent")).toBeTruthy();
+  expect(within(sentNotice()).getByText("Waiting for the agent to pick this up.")).toBeTruthy();
+  expect(within(sentNotice()).queryByRole("button", { name: "How to resume" })).toBeNull();
+  const before = screen.getByRole("textbox", { name: "Instructions" });
+  act(() => before.focus());
+  act(() => within(sentNotice()).getByRole("button", { name: "Dismiss" }).focus());
+  update({ agent: { ...waiting, pickedUpAt: pickedAt } });
+  expect(within(sentNotice()).getByText(pickedText)).toBeTruthy();
+  expect(document.activeElement).toBe(before);
+  await settle(3199);
+  expect(within(sentNotice()).getByText(pickedText)).toBeTruthy();
   await settle(1);
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+  expect(sentNotice().textContent).toBe("");
   expect(fetchMock).toHaveBeenCalledOnce();
 });
 
 test("with no agent waiting, the notice shows the fallback at once and asks the server once", async () => {
   mount({ agent: idle });
   await send();
-  await settle(HANDOFF_ANNOUNCE_MS);
   const notice = sentNotice();
-  expect(notice.textContent).toContain(pickedUp);
-  expect(notice.textContent).toContain(command);
-  expect(notice.textContent).toContain(`Run recense feedback ${reviewId} and handle the result`);
+  expect(within(notice).getByText("Sent")).toBeTruthy();
+  expect(within(notice).getByText(idleText)).toBeTruthy();
+  expect(resumeAction()).toBeTruthy();
+  expect(screen.queryByText(command)).toBeNull();
   // The Send's own success refetches once; the notice adds one more, and no further one.
   expect(reviewRefetches()).toBe(2);
   expect(inboxRefetches()).toBe(2);
@@ -443,11 +449,11 @@ test("after 15 seconds without a pick-up the notice refetches once, then shows t
   const inbox = inboxRefetches();
   await settle(HANDOFF_WAIT_MS - 1);
   expect(reviewRefetches()).toBe(review);
-  expect(screen.queryByText(pickedUp)).toBeNull();
+  expect(screen.queryByText(deadlineText)).toBeNull();
   await settle(1);
   expect(reviewRefetches()).toBe(review + 1);
   expect(inboxRefetches()).toBe(inbox + 1);
-  expect(screen.getByText(pickedUp)).toBeTruthy();
+  expect(screen.getByText(deadlineText)).toBeTruthy();
   await settle(HANDOFF_WAIT_MS * 2);
   expect(reviewRefetches()).toBe(review + 1);
 });
@@ -455,13 +461,24 @@ test("after 15 seconds without a pick-up the notice refetches once, then shows t
 test("a late pick-up switches the open notice and then closes it", async () => {
   const { update } = mount({ agent: idle });
   await send();
-  await settle(HANDOFF_ANNOUNCE_MS);
-  expect(screen.getByText(pickedUp)).toBeTruthy();
+  expect(screen.getByText(idleText)).toBeTruthy();
   update({ agent: { ...idle, pickedUpAt: "2026-03-05T12:00:00.000Z" } });
   expect(screen.getByText("The agent picked up your feedback.")).toBeTruthy();
   expect(within(sentNotice()).queryByText(command)).toBeNull();
-  await settle(HANDOFF_CLOSE_MS);
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+  await settle(3200);
+  expect(sentNotice().textContent).toBe("");
+});
+
+test("a pick-up after the deadline toast expires does not open a third toast", async () => {
+  const { update } = mount({ agent: waiting });
+  await send();
+  await settle(HANDOFF_WAIT_MS);
+  expect(screen.getByText(deadlineText)).toBeTruthy();
+  await settle(8000);
+  expect(sentNotice().textContent).toBe("");
+  update({ agent: { ...waiting, pickedUpAt: pickedAt } });
+  expect(getHandoffNotice(reviewId)?.pickedUp).toBe(true);
+  expect(sentNotice().textContent).toBe("");
 });
 
 test("a pickedUpAt from an earlier Send never counts as a pick-up", async () => {
@@ -471,7 +488,7 @@ test("a pickedUpAt from an earlier Send never counts as a pick-up", async () => 
   update({ agent: { ...earlier } });
   expect(screen.queryByText("The agent picked up your feedback.")).toBeNull();
   await settle(HANDOFF_WAIT_MS);
-  expect(screen.getByText(pickedUp)).toBeTruthy();
+  expect(screen.getByText(deadlineText)).toBeTruthy();
   update({ agent: { ...earlier, pickedUpAt: "2026-03-05T12:00:00.000Z" } });
   expect(screen.getByText("The agent picked up your feedback.")).toBeTruthy();
 });
@@ -492,18 +509,22 @@ test("Approve opens no Sent notice", async () => {
   expect(screen.queryByText(/pick this up/)).toBeNull();
 });
 
-test("closing the notice does not cancel the Send", async () => {
+test("dismissing Sent leaves the deadline and the single background ask intact", async () => {
   const view = mount({ agent: waiting });
   await send();
   const review = reviewRefetches();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  await settle(HANDOFF_WAIT_MS * 2);
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await settle(HANDOFF_WAIT_MS);
+  expect(within(sentNotice()).getByText(deadlineText)).toBeTruthy();
+  expect(within(sentNotice()).getByText("recense keeps it until one does.")).toBeTruthy();
   expect(fetchMock).toHaveBeenCalledOnce();
-  expect(reviewRefetches()).toBe(review);
+  expect(reviewRefetches()).toBe(review + 1);
+  fireEvent.click(resumeAction());
+  await settle();
+  expect(screen.getByText(command)).toBeTruthy();
   view.unmount();
   mount({ agent: waiting });
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+  expect(sentNotice().textContent).toBe("");
 });
 
 test("Copy writes the command, reads Copied for 2 seconds and announces it", async () => {
@@ -606,27 +627,25 @@ test("the fallback shows at 15 seconds even when the refetch never settles", asy
   await send();
   probe.mode = "hang";
   await settle(HANDOFF_WAIT_MS);
-  expect(screen.getByText(pickedUp)).toBeTruthy();
-  expect(within(sentNotice()).getByText(command)).toBeTruthy();
+  expect(screen.getByText(deadlineText)).toBeTruthy();
+  expect(resumeAction()).toBeTruthy();
 });
 
 test("a pick-up is latched: later data never switches the notice back", async () => {
   const { update } = mount({ agent: waiting });
   await send();
-  await settle(HANDOFF_ANNOUNCE_MS);
   update({ agent: { ...waiting, pickedUpAt: pickedAt } });
   expect(screen.getByText(pickedText)).toBeTruthy();
   // The agent publishes: the revision is newer, pickedUpAt is cleared, a Send is pending again.
   update({ agent: nextRevision(true) });
   expect(screen.getByText(pickedText)).toBeTruthy();
   await settle(HANDOFF_WAIT_MS);
-  expect(screen.queryByText(pickedUp)).toBeNull();
+  expect(screen.queryByText(deadlineText)).toBeNull();
 });
 
 test("a newer revision with nothing pending counts as picked up", async () => {
   const { update } = mount({ agent: waiting });
   await send();
-  await settle(HANDOFF_ANNOUNCE_MS);
   update({ agent: nextRevision(false) });
   expect(screen.getByText(pickedText)).toBeTruthy();
 });
@@ -634,19 +653,17 @@ test("a newer revision with nothing pending counts as picked up", async () => {
 test("a newer revision with the Send still pending does not count as picked up", async () => {
   const { update } = mount({ agent: waiting });
   await send();
-  await settle(HANDOFF_ANNOUNCE_MS);
   update({ agent: nextRevision(true) });
   expect(screen.queryByText(pickedText)).toBeNull();
-  expect(screen.getByText("Waiting for the agent to pick this up…")).toBeTruthy();
+  expect(screen.getByText("Waiting for the agent to pick this up.")).toBeTruthy();
 });
 
 test("the review changing revision while the notice is open leaves it waiting", async () => {
   const { update } = mount({ agent: waiting });
   await send();
-  await settle(HANDOFF_ANNOUNCE_MS);
   update({ agent: nextRevision(true), revision: 4, newestRevision: 4 });
-  expect(sentNotice()).toBeTruthy();
-  expect(screen.getByText("Waiting for the agent to pick this up…")).toBeTruthy();
+  expect(sentNotice().textContent).not.toBe("");
+  expect(screen.getByText("Waiting for the agent to pick this up.")).toBeTruthy();
 });
 
 test("a refetch that lands before the Send response opens the notice already picked up", async () => {
@@ -658,57 +675,8 @@ test("a refetch that lands before the Send response opens the notice already pic
   // The baseline was read at click time: this snapshot differs from it.
   update({ agent: { ...waiting, pickedUpAt: pickedAt } });
   await act(async () => pending.resolve(new Response(null, { status: 201 })));
-  await settle(HANDOFF_ANNOUNCE_MS);
-  expect(sentNotice()).toBeTruthy();
+  expect(sentNotice().textContent).not.toBe("");
   expect(screen.getByText(pickedText)).toBeTruthy();
-});
-
-async function pickedNotice() {
-  const view = mount({ agent: waiting });
-  await send();
-  view.update({ agent: { ...waiting, pickedUpAt: pickedAt } });
-  return view;
-}
-
-test("auto-close runs 3 seconds after a pick-up when the reader has not touched the notice", async () => {
-  await pickedNotice();
-  await settle(HANDOFF_CLOSE_MS);
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
-});
-
-test.each([
-  ["a pointer event", () => fireEvent.pointerDown(sentNotice())],
-  [
-    "focus",
-    () => {
-      const close = within(sentNotice()).getByRole("button", { name: "Close" });
-      close.blur();
-      close.focus();
-    },
-  ],
-  ["a key event", () => fireEvent.keyDown(sentNotice(), { key: "Tab" })],
-  [
-    "a text selection",
-    () => {
-      const range = document.createRange();
-      range.selectNodeContents(screen.getByText(pickedText));
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-      document.dispatchEvent(new Event("selectionchange"));
-    },
-  ],
-])("%s inside the notice cancels the auto-close", async (_name, touch) => {
-  await pickedNotice();
-  await settle(HANDOFF_CLOSE_MS - 1);
-  act(() => {
-    touch();
-  });
-  await settle(HANDOFF_CLOSE_MS * 3);
-  expect(sentNotice()).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  await settle();
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });
 
 test("unmounting during the 15 second wait leaves no timer and no refetch", async () => {
@@ -721,7 +689,7 @@ test("unmounting during the 15 second wait leaves no timer and no refetch", asyn
   expect(reviewRefetches()).toBe(review);
   expect(errors).not.toHaveBeenCalled();
   mount({ agent: waiting });
-  expect(within(sentNotice()).getByText(pickedUp)).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
   await settle();
   expect(reviewRefetches()).toBe(review + 1);
   await settle(HANDOFF_WAIT_MS);
@@ -735,14 +703,14 @@ test("returning before the fallback deadline waits only the time left since Send
   await settle(HANDOFF_WAIT_MS - 1000);
   mount({ agent: waiting });
   await settle(999);
-  expect(within(sentNotice()).getByText("Waiting for the agent to pick this up…")).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
   expect(reconnectReviewEvents).not.toHaveBeenCalled();
   await settle(1);
-  expect(within(sentNotice()).getByText(pickedUp)).toBeTruthy();
+  expect(within(sentNotice()).getByText(deadlineText)).toBeTruthy();
   expect(reconnectReviewEvents).toHaveBeenCalledOnce();
 });
 
-test("returning after the fallback asked keeps the notice without reconnecting or invalidating queries", async () => {
+test("returning after the fallback asked stays quiet without reconnecting or invalidating queries", async () => {
   mountProbe();
   const first = mount({ agent: waiting });
   await send();
@@ -751,7 +719,7 @@ test("returning after the fallback asked keeps the notice without reconnecting o
   first.unmount();
   invalidate.mockClear();
   mount({ agent: waiting });
-  expect(within(sentNotice()).getByText(pickedUp)).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
   await settle(HANDOFF_WAIT_MS);
   expect(reconnectReviewEvents).toHaveBeenCalledOnce();
   expect(invalidate).not.toHaveBeenCalled();
@@ -773,84 +741,38 @@ test("leaving before the fallback ask starts lets the next visit ask once", asyn
   expect(reconnectReviewEvents).toHaveBeenCalledOnce();
 });
 
-test("a pick-up while away shows on return for three seconds, then stays closed", async () => {
+test("a pick-up while away is recorded without replaying either toast", async () => {
   const view = mount({ agent: waiting });
   await send();
   view.unmount();
   await settle(HANDOFF_WAIT_MS);
   const agent = { ...waiting, pickedUpAt: pickedAt };
   const returned = mount({ agent });
-  await settle(HANDOFF_CLOSE_MS - 1);
-  expect(within(sentNotice()).getByText(pickedText)).toBeTruthy();
+  await settle();
+  expect(sentNotice().textContent).toBe("");
+  expect(getHandoffNotice(reviewId)?.pickedUp).toBe(true);
   expect(reconnectReviewEvents).not.toHaveBeenCalled();
-  await settle(1);
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
   returned.unmount();
   mount({ agent });
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+  expect(sentNotice().textContent).toBe("");
 });
 
-test("a held notice keeps its pick-up across visits until the reader closes it", async () => {
-  const view = mount({ agent: waiting });
+test("a second Send starts a fresh wait and each stage appears once in StrictMode", async () => {
+  const view = render(tree({ agent: waiting }), { reactStrictMode: true });
   await send();
-  fireEvent.pointerDown(sentNotice());
-  view.unmount();
-  const returned = mount({ agent: { ...waiting, pickedUpAt: pickedAt } });
-  await settle(HANDOFF_CLOSE_MS);
-  expect(within(sentNotice()).getByText(pickedText)).toBeTruthy();
-  returned.unmount();
-  mount({ agent: nextRevision(true) });
-  await settle(HANDOFF_CLOSE_MS);
-  expect(within(sentNotice()).getByText(pickedText)).toBeTruthy();
-  fireEvent.click(within(sentNotice()).getByRole("button", { name: "Close" }));
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
-});
-
-test("a second Send after Close starts a fresh wait", async () => {
-  const view = mount({ agent: waiting });
-  await send();
+  expect(within(sentNotice()).getByText("Sent")).toBeTruthy();
   await settle(HANDOFF_WAIT_MS - 1);
-  view.update({ agent: { ...waiting, pickedUpAt: pickedAt } });
-  const first = sentNotice();
-  expect(within(first).getByText(pickedText)).toBeTruthy();
-  fireEvent.click(within(first).getByRole("button", { name: "Close" }));
+  const agent = { ...waiting, pickedUpAt: pickedAt };
+  view.rerender(tree({ agent }));
+  expect(within(sentNotice()).getByText(pickedText)).toBeTruthy();
+  expect(getHandoffNotice(reviewId)?.stages).toEqual(["sent", "pickedUp"]);
   await send();
-  expect(sentNotice()).not.toBe(first);
+  expect(within(sentNotice()).getByText("Waiting for the agent to pick this up.")).toBeTruthy();
   await settle(HANDOFF_WAIT_MS - 1);
-  expect(within(sentNotice()).getByText("Waiting for the agent to pick this up…")).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
   await settle(1);
-  expect(within(sentNotice()).getByText(pickedUp)).toBeTruthy();
-});
-
-test("unmounting during the 3 second auto-close leaves no timer", async () => {
-  const view = await pickedNotice();
-  const errors = vi.spyOn(console, "error");
-  view.unmount();
-  await settle(HANDOFF_CLOSE_MS * 2);
-  expect(errors).not.toHaveBeenCalled();
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
-});
-
-test.each([false, true])("reader dismissals return focus from the body to the Send bar (phone %s)", async (phone) => {
-  mount({ agent: waiting, phone });
-  for (const action of ["Close", "Escape", "backdrop"]) {
-    await send(phone);
-    await settle();
-    const dialog = sentNotice();
-    expect(dialog.hasAttribute("aria-modal")).toBe(false);
-    expect(dialog.hasAttribute("data-review-overlay")).toBe(true);
-    const close = within(dialog).getByRole("button", { name: "Close" });
-    expect(document.activeElement).toBe(close);
-    act(() => close.blur());
-    expect(document.activeElement).toBe(document.body);
-    if (action === "Escape") fireEvent.keyDown(document.body, { key: "Escape" });
-    else if (action === "backdrop") fireEvent.click(dialog.previousElementSibling as HTMLElement);
-    else fireEvent.click(close);
-    expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
-    expect(document.activeElement).toBe(
-      phone ? screen.getByRole("button", { name: "Send" }) : screen.getByRole("textbox", { name: "Instructions" }),
-    );
-  }
+  expect(within(sentNotice()).getByText(deadlineText)).toBeTruthy();
+  expect(getHandoffNotice(reviewId)?.stages).toEqual(["sent", "deadline"]);
 });
 
 test.each(["body", "review", "sidebar", "header"] as const)("Sent opens while focus is on the %s", (target) => {
@@ -875,36 +797,11 @@ test.each(["body", "review", "sidebar", "header"] as const)("Sent opens while fo
   act(() => active.focus());
   expect(document.activeElement).toBe(active);
   act(() => openHandoffNotice(reviewId, { waited: true, pickedUpAt: null, newestRevision: 3 }));
-  const notice = sentNotice();
-  const close = within(notice).getByRole("button", { name: "Close" });
-  if (target === "body" || target === "review") {
-    expect(document.activeElement).toBe(close);
-    fireEvent.keyDown(close, { key: "Escape" });
-    expect(document.activeElement).toBe(controls.review);
-  } else {
-    expect(document.activeElement).toBe(active);
-    fireEvent.keyDown(active, { key: "Escape" });
-    expect(sentNotice()).toBe(notice);
-    fireEvent.click(notice.previousElementSibling as HTMLElement);
-    expect(document.activeElement).toBe(active);
-  }
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
-});
-
-test.each(["body", "inbox", "dialog"] as const)("focus after auto-close from %s", async (target) => {
-  render(<a href="/">Inbox</a>);
-  await pickedNotice();
-  const inbox = screen.getByRole("link", { name: "Inbox" });
-  act(() => {
-    if (target === "inbox") inbox.focus();
-    else if (target === "body") within(sentNotice()).getByRole("button", { name: "Close" }).blur();
-  });
-  const active = { body: document.body, inbox, dialog: within(sentNotice()).getByRole("button", { name: "Close" }) };
-  expect(document.activeElement).toBe(active[target]);
-  await settle(HANDOFF_CLOSE_MS);
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
-  const returnTarget = target === "dialog" ? screen.getByRole("textbox", { name: "Instructions" }) : active[target];
-  expect(document.activeElement).toBe(returnTarget);
+  expect(within(sentNotice()).getByText("Sent")).toBeTruthy();
+  expect(document.activeElement).toBe(active);
+  fireEvent.keyDown(active, { key: "Escape" });
+  expect(within(sentNotice()).getByText("Sent")).toBeTruthy();
+  expect(document.activeElement).toBe(active);
 });
 
 test("Copy after unmount sets no state and starts no timer", async () => {
@@ -958,7 +855,7 @@ test("a repeated failure changes the announcement text so it is announced again"
   Reflect.deleteProperty(document, "execCommand");
 });
 
-test("on the phone, the Sent dialog takes focus once the Send sheet finishes its exit animation", async () => {
+test("on the phone, Sent appears during the sheet exit and leaves focus with the Send trigger", async () => {
   // Happy DOM runs no animations: report one on the Send sheet, with a different name once closed, so
   // the name changes on close and the sheet stays mounted until its animationend.
   let lastName = "";
@@ -981,15 +878,14 @@ test("on the phone, the Sent dialog takes focus once the Send sheet finishes its
   await send(true);
   await settle();
   const sheet = screen.getByRole("dialog", { name: "Send feedback", hidden: true });
-  expect(screen.queryByRole("dialog", { name: "Sent", hidden: true })).toBeNull();
+  expect(within(sentNotice()).getByText("Sent")).toBeTruthy();
   fireEvent.animationEnd(sheet, { animationName: lastName });
   await settle();
   expect(screen.queryByRole("dialog", { name: "Send feedback" })).toBeNull();
-  expect(document.activeElement).toBe(within(sentNotice()).getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Send" }));
 });
 
-const lostText =
-  "recense cannot reach its server right now, so a pick-up may not show here. If no agent has it yet, hand it over with the command below.";
+const lostText = "recense cannot reach its server.";
 
 test("returning while the server is unreachable keeps the warning through one retry until the review fetch succeeds", async () => {
   mountProbe();
@@ -1005,10 +901,10 @@ test("returning while the server is unreachable keeps the warning through one re
   vi.mocked(reconnectReviewEvents).mockReturnValueOnce(retry.promise);
   invalidate.mockClear();
   render(tree({ agent: waiting }), { reactStrictMode: true });
-  expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
   await settle();
   expect(reconnectReviewEvents).toHaveBeenCalledTimes(2);
-  expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
   expect(getHandoffNotice(reviewId)?.lost).toBe(true);
 
   probe.mode = "ok";
@@ -1016,7 +912,7 @@ test("returning while the server is unreachable keeps the warning through one re
   await settle();
   expect(reviewRefetches()).toBe(1);
   expect(inboxRefetches()).toBe(1);
-  expect(within(sentNotice()).getByText(pickedUp)).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
   expect(getHandoffNotice(reviewId)).toMatchObject({ asked: true, lost: false });
   expect(reconnectReviewEvents).toHaveBeenCalledTimes(2);
 });
@@ -1041,12 +937,12 @@ test("an offline retry keeps the warning until the paused review fetch succeeds"
     expect(reconnectReviewEvents).toHaveBeenCalledTimes(2);
     expect(client.getQueryState(["review", reviewId])?.fetchStatus).toBe("paused");
     expect(fetchReview).not.toHaveBeenCalled();
-    expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
+    expect(sentNotice().textContent).toBe("");
     expect(getHandoffNotice(reviewId)).toMatchObject({ asked: true, lost: true });
 
     await act(async () => onlineManager.setOnline(true));
     expect(fetchReview).toHaveBeenCalledOnce();
-    expect(within(sentNotice()).getByText(pickedUp)).toBeTruthy();
+    expect(sentNotice().textContent).toBe("");
     expect(getHandoffNotice(reviewId)?.lost).toBe(false);
   } finally {
     onlineManager.setOnline(wasOnline);
@@ -1116,7 +1012,8 @@ test("a Send fetch failure during reconnect lets the next visit retry a cancelle
   mount({ agent: waiting });
   await settle();
   expect(reconnectReviewEvents).toHaveBeenCalledTimes(2);
-  expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
+  expect(getHandoffNotice(reviewId)?.lost).toBe(true);
+  expect(sentNotice().textContent).toBe("");
 });
 
 test.each(["new data", "HTTP 500"])(
@@ -1161,7 +1058,7 @@ test.each(["new data", "HTTP 500"])(
     invalidate.mockClear();
     mount({ agent: waiting });
     await settle();
-    expect(within(sentNotice()).getByText(pickedUp)).toBeTruthy();
+    expect(sentNotice().textContent).toBe("");
     expect(reconnectReviewEvents).toHaveBeenCalledOnce();
     expect(reviewRefetches()).toBe(0);
     expect(fetchReview).toHaveBeenCalledTimes(2);
@@ -1195,7 +1092,7 @@ test("a newer cached TypeError alone keeps the warning when the retry resolves",
     error: expect.any(TypeError),
   });
   expect(getHandoffNotice(reviewId)).toMatchObject({ asked: true, lost: true });
-  expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
 });
 
 test("a fallback refetch that times out while the reader is away records the failure for the next visit", async () => {
@@ -1208,7 +1105,7 @@ test("a fallback refetch that times out while the reader is away records the fai
   await settle(HANDOFF_REFETCH_MS);
   expect(getHandoffNotice(reviewId)).toMatchObject({ asked: true, lost: true });
   mount({ agent: waiting });
-  expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
 });
 
 async function leaveBeforeFirstReviewRefetch() {
@@ -1232,7 +1129,7 @@ async function leaveBeforeFirstReviewRefetch() {
   return { fetchReview, reconnect };
 }
 
-test("a review that answers the first ask while unobserved shows the plain fallback without asking again", async () => {
+test("a review that answers the first ask while unobserved does not toast or ask again", async () => {
   const { fetchReview, reconnect } = await leaveBeforeFirstReviewRefetch();
   await act(async () => reconnect.resolve(false));
   expect(fetchReview).toHaveBeenCalledOnce();
@@ -1240,13 +1137,13 @@ test("a review that answers the first ask while unobserved shows the plain fallb
   invalidate.mockClear();
   mount({ agent: waiting });
   await settle(HANDOFF_WAIT_MS);
-  expect(within(sentNotice()).getByText(pickedUp)).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
   expect(reconnectReviewEvents).toHaveBeenCalledOnce();
   expect(reviewRefetches()).toBe(0);
   expect(fetchReview).toHaveBeenCalledOnce();
 });
 
-test("a network failure while away shows the warning on return until the retry receives an HTTP error", async () => {
+test("a network failure while away stays quiet on return when the retry receives an HTTP error", async () => {
   const { fetchReview, reconnect } = await leaveBeforeFirstReviewRefetch();
   fetchReview.mockRejectedValueOnce(new TypeError("Failed to fetch"));
   await act(async () => reconnect.resolve(false));
@@ -1255,11 +1152,11 @@ test("a network failure while away shows the warning on return until the retry r
 
   fetchReview.mockRejectedValueOnce(new ApiError(500, "internal_error", "Internal server error"));
   mount({ agent: waiting });
-  expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
   await settle(HANDOFF_WAIT_MS);
   expect(reconnectReviewEvents).toHaveBeenCalledTimes(2);
   expect(fetchReview).toHaveBeenCalledTimes(2);
-  expect(within(sentNotice()).getByText(pickedUp)).toBeTruthy();
+  expect(sentNotice().textContent).toBe("");
   expect(getHandoffNotice(reviewId)?.lost).toBe(false);
 });
 
@@ -1269,7 +1166,7 @@ test("a Send answered by the server opens the notice and frees the button while 
   probe.mode = "hang";
   mount({ agent: idle });
   await send();
-  expect(sentNotice()).toBeTruthy();
+  expect(sentNotice().textContent).not.toBe("");
   const sendButton = screen.getByRole("button", { name: "Send" });
   expect(sendButton.getAttribute("aria-busy")).not.toBe("true");
   expect((sendButton as HTMLButtonElement).disabled).toBe(false);
@@ -1300,13 +1197,17 @@ test.each(["hang", "fail"] as const)(
     await settle(HANDOFF_WAIT_MS);
     // The fallback never waits on the network: a stalled fetch leaves the usual wording until the
     // refetch's own limit passes, while a failed one is known at once.
-    if (mode === "hang") expect(screen.getByText(pickedUp)).toBeTruthy();
+    if (mode === "hang") expect(screen.getByText(deadlineText)).toBeTruthy();
     await settle(HANDOFF_REFETCH_MS);
     expect(screen.getByText(lostText)).toBeTruthy();
     const notice = sentNotice();
-    expect(within(notice).getByText(command)).toBeTruthy();
-    expect(within(notice).getByRole("button", { name: "Copy" })).toBeTruthy();
-    expect(within(notice).getByText(/and handle the result with the recense-feedback skill\.$/)).toBeTruthy();
+    expect(
+      within(notice).getByText("A pick-up may not show here. If no agent has it yet, hand it over with How to resume."),
+    ).toBeTruthy();
+    fireEvent.click(resumeAction());
+    await settle();
+    expect(screen.getByText(command)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
   },
 );
 
@@ -1319,7 +1220,7 @@ test("the notice keeps the normal wording when the stream reopens", async () => 
   probe.mode = "hang";
   const review = reviewRefetches();
   await settle(HANDOFF_WAIT_MS + HANDOFF_REFETCH_MS * 2);
-  expect(screen.getByText(pickedUp)).toBeTruthy();
+  expect(screen.getByText(deadlineText)).toBeTruthy();
   expect(screen.queryByText(lostText)).toBeNull();
   // A reopened stream refetches by itself: the notice adds no refetch of its own.
   expect(reviewRefetches()).toBe(review);

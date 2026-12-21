@@ -5,6 +5,7 @@ import { beginDraftSave, draftKey, finishDraftSave, trackReviewDraftSave } from 
 import { createLayoutStore, layoutStore } from "../../lib/layout-store.ts";
 import { ReadOnlyReview } from "../../lib/read-only-review.ts";
 import { ShortcutHintKeys } from "../../lib/use-shortcut.tsx";
+import { tabTo } from "../../test/tab-to.ts";
 import { FilesView } from "./FilesView.tsx";
 import { ViewedMark } from "./ViewedMark.tsx";
 
@@ -194,7 +195,7 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
   expect(toggle.hasAttribute("data-stale")).toBe(true);
   expect(toggle.hasAttribute("title")).toBe(false);
   expect(toggle.hasAttribute("aria-keyshortcuts")).toBe(false);
-  act(() => toggle.focus());
+  tabTo(toggle);
   expect(toggle.getAttribute("aria-keyshortcuts")).toBe("V");
   expect((await screen.findByRole("tooltip")).querySelector("kbd")?.textContent).toBe("V");
   act(() => row.focus());
@@ -211,7 +212,7 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
   expect(toggle.getAttribute("aria-describedby")).toContain(tooltip.id);
   expect(tooltip.querySelector("kbd")).toBeNull();
   expect(toggle.hasAttribute("aria-keyshortcuts")).toBe(false);
-  act(() => unviewed.focus());
+  tabTo(unviewed);
   expect(unviewed.getAttribute("aria-keyshortcuts")).toBe("V");
   expect((await screen.findByRole("tooltip")).textContent).toBe("Mark as viewedV");
   expect(box?.childElementCount).toBe(0);

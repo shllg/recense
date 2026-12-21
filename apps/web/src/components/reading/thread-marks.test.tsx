@@ -1,4 +1,5 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type RenderedBlock, SHORTCUT_DEFAULTS, type ThreadView, WriteupSpanTarget } from "@recense/contract";
@@ -22,6 +23,7 @@ import { useReadingPosition } from "../../lib/use-reading-position.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { ShortcutHintKeys } from "../../lib/use-shortcut.tsx";
 import { CommentSurface } from "../../test/comment-surface.tsx";
+import { tabTo } from "../../test/tab-to.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { BlockReader, type ReaderGroup } from "./BlockReader.tsx";
 
@@ -183,7 +185,7 @@ test("a picked heading copies its section link and its saved thread opens on tha
   fireEvent.pointerUp(element, { pointerType: "touch" });
   expect(screen.getByText("1 heading picked")).toBeTruthy();
   const copy = screen.getByRole("button", { name: "Copy link" });
-  act(() => copy.focus());
+  tabTo(copy);
   expect((await screen.findByRole("tooltip")).textContent).toBe("Copy a link to the picked heading");
   fireEvent.click(copy);
   expect(write).toHaveBeenCalledExactlyOnceWith(
@@ -397,7 +399,7 @@ test.each([
   if (index === 1) fireEvent.click(within(dialog()).getByRole("button", { name: "Next" }));
   const button = within(dialog()).getByRole("button", { name });
   expect(button.getAttribute("aria-keyshortcuts")).toBe(key);
-  act(() => button.focus());
+  tabTo(button);
   expect((await screen.findByRole("tooltip")).textContent).toBe(`${name} comment${key}`);
   fireEvent.click(button);
   const disabled = within(dialog()).getByRole<HTMLButtonElement>("button", { name });
@@ -411,11 +413,12 @@ test("one Escape closes the comment popover with the Next tooltip open", async (
   mount([thread, second]);
   fireEvent.click(chip(2));
   const next = within(dialog()).getByRole("button", { name: "Next" });
-  act(() => next.focus());
+  tabTo(next);
   expect((await screen.findByRole("tooltip")).textContent).toBe("Next comment.");
   fireEvent.keyDown(next, { key: "Escape" });
   expect(screen.queryByRole("dialog", { name: "Comment thread" })).toBeNull();
   expect(document.activeElement).toBe(chip(2));
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
 test("the Delete dialog takes Escape before the comment popover", async () => {

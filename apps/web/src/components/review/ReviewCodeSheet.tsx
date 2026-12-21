@@ -7,18 +7,16 @@ import { Sheet } from "../ui/Sheet.tsx";
 interface ReviewCodeSheetProps {
   review: ReviewView;
   revision: RevisionView | undefined;
-  blocked: boolean;
   seq: number;
   search: ReviewSearch;
   focus: ReviewCodeFocus;
   onViewed: (paths: string[], viewed: boolean) => void;
 }
 
-export function ReviewCodeSheet({ review, revision, blocked, seq, search, focus, onViewed }: ReviewCodeSheetProps) {
+export function ReviewCodeSheet({ review, revision, seq, search, focus, onViewed }: ReviewCodeSheetProps) {
   const { resolvedCode, codeMode, openCode, setCodeFocus, codeReturnFocus } = focus;
   return (
-    revision &&
-    !blocked && (
+    revision && (
       <Sheet
         side="full"
         title={<bdi title={resolvedCode?.title}>{resolvedCode?.title}</bdi>}

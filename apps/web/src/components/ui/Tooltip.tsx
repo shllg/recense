@@ -3,12 +3,14 @@ import * as Primitive from "@radix-ui/react-tooltip";
 import {
   type ComponentProps,
   createContext,
+  type FocusEvent,
   type ReactElement,
   type ReactNode,
   useContext,
   useRef,
   useState,
 } from "react";
+import { isKeyboardNavigation } from "../../lib/keyboard-navigation.ts";
 import { hasOpenRadixLayerOutside, recordTooltipEscape } from "../../lib/tooltip-escape.ts";
 import { Kbd } from "./Kbd.tsx";
 import "./Tooltip.css";
@@ -42,7 +44,9 @@ function Trigger({
 }: ComponentProps<typeof Slot> & { active: boolean; children: TooltipProps["children"] }) {
   const triggerProps = {
     ...props,
-    onFocus: active ? onFocus : undefined,
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      if (active && isKeyboardNavigation()) onFocus?.(event);
+    },
     onPointerMove: active ? onPointerMove : undefined,
   };
   if (!("disabled" in children.props)) return <Slot {...triggerProps}>{children}</Slot>;
