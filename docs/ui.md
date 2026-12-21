@@ -77,13 +77,12 @@ known exceptions, not to copy.
   - Known exceptions, not to copy: the Send bar's "1 unsaved comment" notice shows while the
     reviewer types (section 3), and Send and Approve grey out while a draft exists (section 2,
     rule 9). The notice is still needed for a kept draft out of view (#484).
-- **A saved comment stays where it was written.** **Planned (#552).**
+- **A saved comment stays where it was written.**
   - Rule: saving turns the composer into the comment's card in the same place. The reading
     position stays.
   - Check: save a comment; its card shows under its anchor and the passage does not move.
-  - Today: the writeup also folds a saved comment into a numbered chip.
-  - Known exceptions, not to copy: a Markdown pub folds a saved comment into a numbered chip, and
-    HTML and PDF pubs keep a modal sheet open.
+  - Known exceptions, not to copy: the writeup, Markdown docs and Markdown pubs fold a saved
+    comment into a numbered chip, and HTML and PDF pubs keep a modal sheet open.
 - **A fix the reviewer asked for reads as done.** **Planned (#553).**
   - Rule: a thread the agent fixed reads as addressed, never as lost or as a warning
     (section 2, rule 9).
