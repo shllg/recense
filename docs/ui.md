@@ -81,8 +81,8 @@ known exceptions, not to copy.
   - Rule: saving turns the composer into the comment's card in the same place. The reading
     position stays.
   - Check: save a comment; its card shows under its anchor and the passage does not move.
-  - Known exceptions, not to copy: the writeup, Markdown docs and Markdown pubs fold a saved
-    comment into a numbered chip, and HTML and PDF pubs keep a modal sheet open.
+  - Known exceptions, not to copy: the writeup and Markdown docs and pubs fold a saved comment
+    into a numbered chip, and HTML and PDF docs and pubs keep a modal sheet open.
 - **A fix the reviewer asked for reads as done.** **Planned (#553).**
   - Rule: a thread the agent fixed reads as addressed, never as lost or as a warning
     (section 2, rule 9).
