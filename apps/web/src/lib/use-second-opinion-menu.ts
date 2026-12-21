@@ -10,6 +10,7 @@ import type { MenuOrigin } from "../components/ui/menu-origin.ts";
 import { useToast } from "../components/ui/Toast.tsx";
 import { copyPromisedText } from "./clipboard.ts";
 import { itemLink, PublicOrigin } from "./review-link.ts";
+import { secondOpinionCommand } from "./second-opinion-command.ts";
 import { useWakeTimer } from "./wake-timer.ts";
 
 export type SecondOpinionMenu = {
@@ -52,10 +53,10 @@ export function useSecondOpinionMenu(
   const copy = async () => {
     if (!getOrigin || issue.isPending) return;
     try {
-      const link = itemLink(router, review.id, getOrigin()).replaceAll("'", "'\\''");
+      const link = itemLink(router, review.id, getOrigin());
       const command = issue
         .mutateAsync()
-        .then(({ code }) => `recense opinion '${link}' --code ${code}`)
+        .then(({ code }) => secondOpinionCommand(link, code))
         .finally(issue.reset);
       if (await copyPromisedText(command)) {
         toast.show({ tone: "success", title: "Command copied", description: "The code works for 24 hours." });

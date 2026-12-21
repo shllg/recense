@@ -47,8 +47,8 @@ claude plugin install recense@recense
 ```
 
 Restart Claude Code, or run `/reload-plugins` in a running session. To see the skills, run
-`/plugin` and check that `recense` is listed as installed. The skills `recense-review`, `recense-publish`
-and `recense-feedback` then show in the slash-command list under the `recense:` prefix.
+`/plugin` and check that `recense` is listed as installed. The skills `recense-review`, `recense-publish`,
+`recense-feedback` and `recense-opinion` then show in the slash-command list under the `recense:` prefix.
 
 Claude Code can update a marketplace by itself. To switch that on, open `/plugin` in Claude Code,
 choose Marketplaces, choose `recense`, and turn on auto-update. Without it, update by hand as
@@ -184,7 +184,8 @@ shell.
 ## Check that it works
 
 1. In Claude Code, run `/plugin`: `recense` is listed as installed. For Codex and other agents,
-   `ls -l ~/.agents/skills` shows `recense-feedback`, `recense-publish` and `recense-review` as links.
+   `ls -l ~/.agents/skills` shows `recense-feedback`, `recense-opinion`, `recense-publish` and
+   `recense-review` as links.
 2. Ask your agent to publish a small doc with recense. It runs `recense publish <file>` and gives you
    a review URL. If the agent reports a line about its sandbox, see
    [An agent's sandbox blocks recense](troubleshooting.md#an-agents-sandbox-blocks-recense).
@@ -202,8 +203,8 @@ Remove what you set up, and nothing else:
 - The Claude Code plugin: `claude plugin uninstall recense@recense`, then
   `claude plugin marketplace remove recense`.
 - The skill links: `ls -l ~/.agents/skills` shows them. Remove the links, not folders:
-  `rm ~/.agents/skills/recense-feedback ~/.agents/skills/recense-publish ~/.agents/skills/recense-review`.
-  If you used `--dir`, remove the three links there.
+  `rm ~/.agents/skills/recense-feedback ~/.agents/skills/recense-opinion ~/.agents/skills/recense-publish ~/.agents/skills/recense-review`.
+  If you used `--dir`, remove the four links there.
 - The MCP server: `claude mcp remove recense` and `codex mcp remove recense`, or delete the
   `[mcp_servers.recense]` table from `~/.codex/config.toml` yourself.
 - The `docRoots` folders: `recense config remove docRoots <folder>` for each.

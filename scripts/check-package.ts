@@ -74,10 +74,11 @@ try {
     "dist/publish-worker.mjs",
     "dist/web/index.html",
     "dist/web/pub-frame.css",
+    "dist/skills/recense-feedback/SKILL.md",
+    "dist/skills/recense-opinion/SKILL.md",
+    "dist/skills/recense-publish/SKILL.md",
     "dist/skills/recense-review/SKILL.md",
     "dist/skills/recense-review/references/writing.md",
-    "dist/skills/recense-feedback/SKILL.md",
-    "dist/skills/recense-publish/SKILL.md",
   ]) {
     check = `tarball includes ${name}`;
     assert(entries.has(`package/${name}`));
@@ -190,7 +191,7 @@ try {
   check = "skills link into installed package";
   assert.equal(
     output,
-    ["recense-feedback", "recense-publish", "recense-review"]
+    ["recense-feedback", "recense-opinion", "recense-publish", "recense-review"]
       .map(
         (name) =>
           `would link ${join(skills, name)} -> ${join(work, "lib/node_modules/@shllg/recense/dist/skills", name)}\n`,

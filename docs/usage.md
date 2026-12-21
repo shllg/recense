@@ -382,15 +382,17 @@ If the spot moved or disappeared, the JSON includes a `note` explaining which co
 
 ## Get a second opinion
 
-Open the item's menu and choose **Get a second opinion**. Paste the copied command,
-`recense opinion '<link>' --code op_…`, into another agent session. Use the full code
-from the clipboard.
+Open the item's menu and choose **Get a second opinion**. Paste the copied text into another
+agent session. The first line, `Use the recense-opinion skill to give a second opinion:`, names
+the skill, which the agent gets with [recense's other skills](setup/agents.md). The second line
+is the command, `recense opinion '<link>' --code op_…`. Use the full code from the clipboard.
 
 The code works for 24 hours on the server's own machine or a machine paired with that server.
 Keep the server running. To revoke all active codes for this item, choose
 **Revoke second-opinion codes** in the same menu.
 
-The agent follows the printed guide and reads the item, using `--next` for any further pages.
+The agent follows the skill and the printed guide to read the whole item, using `--next` for
+any further pages.
 
 ```sh
 recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111'
