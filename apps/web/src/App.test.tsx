@@ -730,7 +730,7 @@ test.each([1280, 390])(
     pending.resolve(Response.json({ grant, code: opinionCode }, { status: 201 }));
     expect(await screen.findByText(/command copied/i)).toBeTruthy();
     expect(screen.getByText(/code works for 24 hours/i)).toBeTruthy();
-    const expected = `recense opinion 'https://team'\\''s.example/r/${id}' --code ${opinionCode} # Follow the recense-opinion skill.`;
+    const expected = `Use the recense-opinion skill to give a second opinion:\nrecense opinion 'https://team'\\''s.example/r/${id}' --code ${opinionCode}`;
     if (size === 390) expect(await (await contents)?.text()).toBe(expected);
     else expect(writeText).toHaveBeenCalledExactlyOnceWith(expected);
     expect(document.body.textContent).not.toContain(opinionCode);
