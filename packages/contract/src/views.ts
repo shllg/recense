@@ -275,6 +275,7 @@ export const RenderedBlock = z.object({
   html: renderedText,
   text: renderedText,
   source: renderedText.optional(),
+  pdfCard: z.literal(true).optional(),
 });
 export type RenderedBlock = z.infer<typeof RenderedBlock>;
 const questionBlocks = z.array(RenderedBlock).max(LIMITS.blocksPerRevision);

@@ -39,7 +39,7 @@ here first and name the failure given here.
 - `apps/web/*-frame.*`, `apps/web/vite.config.ts`, `packages/contract/src/frame-*.ts`,
   `apps/web/src/components/reading/HtmlDocFrame.tsx`,
   `apps/web/src/components/reading/MermaidBlock.tsx`,
-  `apps/web/src/components/reading/Pdf*`,
+  `apps/web/src/components/reading/Pdf*`, `apps/web/src/components/reading/pdf-bytes.ts`,
   `apps/web/src/components/reading/HtmlDiagramRenderer.tsx`,
   `apps/web/src/components/reading/use-frame-messages.ts`,
   `apps/web/src/components/reading/BlockView.tsx`, `apps/web/src/components/reading/DocView.tsx`,

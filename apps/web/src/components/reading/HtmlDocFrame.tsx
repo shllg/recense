@@ -2,6 +2,7 @@ import {
   type DiagramJob,
   type DocHeading,
   type DocNavigation,
+  type FrameToParent,
   type HtmlDocChanges,
   type HtmlPosition,
   type HtmlSpanTarget,
@@ -9,6 +10,7 @@ import {
   type ParentToFrame,
   RepoUrl,
 } from "@recense/contract";
+import { cleanDocTitle, isPdfPath } from "@recense/contract/rules";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { focusEndsCommentOffer, useCommentSurface } from "../../lib/comment-offer.tsx";
 import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
@@ -31,6 +33,7 @@ import { Sheet } from "../ui/Sheet.tsx";
 import type { ReaderProps } from "./BlockReader.tsx";
 import { HtmlDiagramRenderer } from "./HtmlDiagramRenderer.tsx";
 import { Lightbox } from "./Lightbox.tsx";
+import { usePdfPreviews } from "./PdfPreviews.tsx";
 import { visibleReadingArea } from "./reader-thread-ranges.ts";
 import type { LightboxSubject } from "./screenshots.ts";
 import { ThreadPopover } from "./ThreadPopover.tsx";
@@ -38,6 +41,7 @@ import { useFrameMessages } from "./use-frame-messages.ts";
 import { useHtmlThreads } from "./use-html-threads.ts";
 
 export type HtmlNavigation = { threadId: string; intent: unknown; openCard?: boolean };
+type PdfEmbedJob = Extract<FrameToParent, { type: "recense:pdf-embeds" }>;
 export function HtmlDocFrame({
   path,
   contentUrl,
@@ -158,6 +162,8 @@ export function HtmlDocFrame({
   const linkedCard = useRef<HTMLButtonElement>(null);
   const [gallery, setGallery] = useState<{ items: LightboxSubject[]; index: number } | null>(null);
   const [diagramJob, setDiagramJob] = useState<DiagramJob | null>(null);
+  const previews = usePdfPreviews();
+  const pdfJob = useRef<PdfEmbedJob | null>(null);
   const closeGallery = useCallback(() => setGallery(null), []);
   const lastScroll = useRef<HtmlNavigation | undefined>(undefined);
   const latestDismiss = useRef(dismiss);
@@ -246,6 +252,7 @@ export function HtmlDocFrame({
         latestDismiss.current();
         setGallery(null);
         setDiagramJob(null);
+        pdfJob.current = null;
         loads.current = 0;
         gone.current = false;
         readyNow.current = false;
@@ -313,9 +320,36 @@ export function HtmlDocFrame({
     setAway(true);
     setGallery(null);
     setDiagramJob(null);
+    pdfJob.current = null;
     setReady(0);
     dismiss();
   }, [dismiss, closeThread]);
+  const drawPdfEmbeds = useCallback(
+    (message: PdfEmbedJob) => {
+      const source = frame.current?.contentWindow;
+      if (!source || !previews || !readyNow.current || gone.current) return;
+      // A preference change redraws the same request. Retire the previous draw immediately.
+      const job = { ...message };
+      pdfJob.current = job;
+      for (const path of job.paths) {
+        const resource = previews.resources.get(path);
+        if (!resource || !isPdfPath(path)) continue;
+        const title = cleanDocTitle(resource.title ?? "") || null;
+        const reply = { type: "recense:pdf-embed", request: job.request, path, title, pages: resource.pages } as const;
+        post({ ...reply, state: "drawing" });
+        void previews.draw(path).then((picture) => {
+          if (source !== frame.current?.contentWindow || job !== pdfJob.current) return;
+          // Structured clone keeps the cached buffer available to this and other docs.
+          if (picture) post({ ...reply, state: "drawn", pages: resource.pages ?? picture.pages, png: picture.png });
+          else post({ ...reply, state: "failed" });
+        });
+      }
+    },
+    [previews, post],
+  );
+  useLayoutEffect(() => {
+    if (pdfJob.current) drawPdfEmbeds(pdfJob.current);
+  }, [drawPdfEmbeds]);
   function canOffer(action: "propose" | "comment") {
     if (readOnly) return false;
     if (action === "propose" && focusEndsCommentOffer(document.activeElement)) {
@@ -360,6 +394,9 @@ export function HtmlDocFrame({
         }
       },
       diagrams: setDiagramJob,
+      pdfEmbeds(message) {
+        if (message.request > (pdfJob.current?.request ?? 0)) drawPdfEmbeds(message);
+      },
       image(message) {
         const allowed = new Set(images);
         const clicked = message.images[message.index];

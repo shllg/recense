@@ -5455,6 +5455,43 @@ const pdfResource = {
   url: `/api/v1/media/${"a".repeat(64)}`,
 };
 
+test("a Markdown preview link opens a fresh PDF viewer at page one in the same revision", async () => {
+  const path = "docs/plan.md";
+  currentRevision.resources = [pdfResource];
+  const blocks = await renderDoc("![spec](spec.pdf#page=9)", path, undefined, new Map([[pdfResource.path, new Map()]]));
+  currentRevision.docs = [{ kind: "markdown", path, blocks }];
+  const search = "?tab=docs&doc=docs%2Fplan.md&rev=1";
+  window.history.replaceState(null, "", `/r/${id}${search}`);
+  try {
+    const { history } = mount(search);
+    const card = await screen.findByRole("link", { name: "Open PDF Garden specification, 20 pages" });
+    expect(card.getAttribute("href")).toBe("?tab=docs&doc=docs%2Fspec.pdf");
+    const preview = prepareFrame("PDF preview renderer");
+    frameMessage(preview.frame, { type: "recense:pdf-ready" });
+    await waitFor(() => expect(preview.post).toHaveBeenCalledOnce());
+    const request = preview.post.mock.calls[0]?.[0].request;
+    frameMessage(preview.frame, { type: "recense:pdf-thumb-failed", request });
+    expect(card.querySelector(".recense-pdf-name")?.textContent).toBe(pdfResource.path);
+    const fileName = pdfResource.path.slice(pdfResource.path.lastIndexOf("/") + 1);
+    fireEvent.click(within(card).getByText(fileName));
+    await screen.findByTitle(pdfResource.title);
+    expect(searchParams(history).get("tab")).toBe("docs");
+    expect(searchParams(history).get("doc")).toBe(pdfResource.path);
+    expect(searchParams(history).get("rev")).toBe("1");
+    expect(history.location.hash).toBe("");
+    const { frame, post } = prepareFrame(pdfResource.title);
+    expect(frame).not.toBe(preview.frame);
+    frameMessage(frame, { type: "recense:pdf-ready" });
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    frameMessage(frame, { type: "recense:pdf-loaded", pages: pdfResource.pages });
+    await waitFor(() =>
+      expect(post.mock.calls.map(([message]) => message.type)).toEqual(["recense:pdf-open", "recense:pdf-comments"]),
+    );
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
 test.each(["Show in place", "thread link"])("%s opens the PDF at the page and focuses its thread", async (via) => {
   const target = { kind: "pdf-page", path: pdfResource.path, page: 3 } as const;
   currentRevision.resources = [pdfResource];

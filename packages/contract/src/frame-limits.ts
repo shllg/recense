@@ -8,6 +8,7 @@ export const FRAME_LIMITS = {
   htmlPartsPerDoc: 10000,
   headingTextChars: 200,
   filesPerRevision: 10000,
+  resourcesPerRevision: 50,
   pathChars: 4096,
   glossaryTerms: 50,
   glossaryTermChars: 100,

@@ -10,6 +10,7 @@ export type FrameMessageHandlers = {
   issue: (number: number) => void;
   position: (message: Message<"recense:position">) => void;
   diagrams: (job: Message<"recense:diagrams">) => void;
+  pdfEmbeds: (job: Message<"recense:pdf-embeds">) => void;
   image: (message: Message<"recense:image">) => void;
   threadClick: (threadId: string | null) => void;
   threadRect: (threadId: string, rect: FrameRect | null) => void;
@@ -47,6 +48,8 @@ export function useFrameMessages(
         return handlers.position(message);
       case "recense:diagrams":
         return handlers.diagrams(message);
+      case "recense:pdf-embeds":
+        return handlers.pdfEmbeds(message);
       case "recense:image":
         return handlers.image(message);
       case "recense:thread-click":

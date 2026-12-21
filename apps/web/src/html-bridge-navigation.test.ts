@@ -147,6 +147,26 @@ test.each(docLinkCases)("C3 bridge resolver matches core: $name", async ({ base,
   }
 });
 
+test("a fragment scrolls to the current PDF card and back to the original source after removal", async () => {
+  const b = bridge('<a href="#report">Report</a><object id="report" data="report.pdf"></object>');
+  try {
+    const { document } = b.window;
+    const source = required(document.getElementById("report"));
+    const link = required(document.querySelector("a"));
+    b.message({ type: "recense:docs", paths: ["docs/report.pdf"] });
+    const host = required(document.querySelector("[data-recense-pdf-embed]"));
+    expect(document.getElementById("report")).toBe(source);
+    expect(host.hasAttribute("id")).toBe(false);
+    expect(click(b, link).defaultPrevented).toBe(true);
+    expect(b.scroll.mock.instances[0]).toBe(host);
+    b.message({ type: "recense:docs", paths: [] });
+    expect(click(b, link).defaultPrevented).toBe(true);
+    expect(b.scroll.mock.instances[1]).toBe(source);
+  } finally {
+    await b.close();
+  }
+});
+
 test.each(["#part", "a.html#part"])("C3 same-document %s scrolls without history or location changes", async (href) => {
   const b = bridge(`<body><h2 id="part">Part</h2><a href="${href}">Part</a></body>`);
   try {

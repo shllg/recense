@@ -1,4 +1,4 @@
-import { mediaExtension, VIDEO_EXTENSIONS } from "@recense/contract";
+import { isPdfPath, mediaExtension, VIDEO_EXTENSIONS } from "@recense/contract";
 import { toString as hastText } from "hast-util-to-string";
 import { defaultSchema } from "rehype-sanitize";
 import { type DocLinks, resolveDocLink, withoutDocQuery } from "../links.ts";
@@ -412,7 +412,7 @@ export function hardenLinks() {
     const sizes = file.data.mediaSizes as ReadonlyMap<string, MediaSize> | undefined;
     const docs = file.data.docs as DocLinks | undefined;
     const base = typeof file.data.docBase === "string" ? file.data.docBase : "";
-    visitElements(tree, (element) => {
+    function harden(element: HtmlElement, insideLinkOrHeading: boolean) {
       const classes = renderData(element).recenseClasses;
       if (
         Array.isArray(classes) &&
@@ -457,6 +457,23 @@ export function hardenLinks() {
         }
       }
       if (element.tagName === "img") {
+        // Only a doc has a nonempty base. Keep headings identical to the metadata pass.
+        if (base && docs && !insideLinkOrHeading && typeof src === "string") {
+          file.data.docBaseUsed = true;
+          const link = resolveDocLink(base, withoutDocQuery(src), docs);
+          if (link && isPdfPath(link.path)) {
+            // Heading ids depend on the same author id counts as the metadata pass.
+            const { id } = element.properties;
+            element.tagName = "a";
+            element.properties = {
+              id,
+              className: ["recense-pdf-card"],
+              href: `?${new URLSearchParams({ tab: "docs", doc: link.path })}`,
+            };
+            renderData(element).recensePdfPath = link.path;
+            return;
+          }
+        }
         // The app CSP allows only same-origin images, and an absolute same-origin URL could show
         // another review's media. An image keeps a source only when it names a declared media path.
         const path = media ? mediaKey(src, media) : null;
@@ -467,7 +484,10 @@ export function hardenLinks() {
           delete element.properties.src;
         }
       } else if (!isAbsoluteUrl(src, false)) delete element.properties.src;
-    });
+      const skipCards = insideLinkOrHeading || element.tagName === "a" || /^h[1-6]$/.test(element.tagName);
+      for (const child of element.children) if (child.type === "element") harden(child, skipCards);
+    }
+    for (const child of tree.children) if (child.type === "element") harden(child, false);
     // Generated classes are set after the namespaced author classes, on nodes made here.
     if (media && media.size > 0) wrapMedia(tree, media, sizes, file.data);
   };

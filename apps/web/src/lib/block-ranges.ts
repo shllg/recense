@@ -3,6 +3,8 @@ import { normalizeText } from "../../../../packages/core/src/render/normalize.ts
 type TextRun = { node: Text; start: number; end: number };
 let graphemes: Intl.Segmenter | undefined;
 const whiteSpace = /\p{White_Space}/u;
+// Client labels have no offsets in the server's block text. A card's server fallback does.
+export const blockUiText = ".em-media-removal, .recense-pdf-details > :not(.recense-pdf-fallback)";
 
 /** Find the one viewport containing the entire normalized span. */
 export function viewportForSpan(block: HTMLElement, start: number, end: number) {
@@ -15,7 +17,7 @@ export function viewportForSpan(block: HTMLElement, start: number, end: number) 
   const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   let raw = "";
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.parentElement?.classList.contains("em-media-removal")) continue;
+    if (node.parentElement?.closest(blockUiText)) continue;
     const value = node.textContent ?? "";
     const view = node.parentElement?.closest<HTMLElement>(".recense-media-view");
     const range = view && block.contains(view) ? offsets.get(view) : undefined;
@@ -59,7 +61,7 @@ export function mapBlockText(block: HTMLElement) {
   const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   let raw = "";
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.parentElement?.classList.contains("em-media-removal")) continue;
+    if (node.parentElement?.closest(blockUiText)) continue;
     const start = raw.length;
     raw += node.textContent ?? "";
     if (raw.length > start) nodes.push({ node: node as Text, start, end: raw.length });

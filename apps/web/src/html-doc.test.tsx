@@ -22,6 +22,7 @@ import { passageFingerprint } from "../../../packages/core/src/passage/passage.t
 import { HtmlDocFrame } from "./components/reading/HtmlDocFrame.tsx";
 import { DIAGRAM_DRAW_TIMEOUT_MS } from "./components/reading/MermaidBlock.tsx";
 import * as mermaidColors from "./components/reading/mermaid-colors.ts";
+import { PdfPreviews } from "./components/reading/PdfPreviews.tsx";
 import * as commentOffers from "./lib/comment-offer.tsx";
 import { draftKey } from "./lib/drafts.ts";
 import { defaultLayout, type LayoutPreferences, layoutKey, layoutStore } from "./lib/layout-store.ts";
@@ -1787,6 +1788,157 @@ test("image messages over the total character budget open nothing, even with all
   expect(FrameToParent.safeParse(overLimit).success).toBe(false);
   message(overLimit);
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+const pdf = {
+  kind: "pdf" as const,
+  path: "docs/guide.pdf",
+  title: "Garden guide",
+  pages: 8,
+  bytes: 42,
+  url: `/api/v1/media/${"a".repeat(64)}`,
+};
+const pdfJob = { type: "recense:pdf-embeds", request: 1, paths: [pdf.path] };
+const pdfDrawing = {
+  type: "recense:pdf-embed",
+  request: 1,
+  path: pdf.path,
+  title: pdf.title,
+  pages: pdf.pages,
+  state: "drawing",
+};
+const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer;
+const thumb = { type: "recense:pdf-thumb-drawn", request: 1, width: 96, height: 128, pages: 3, png };
+
+function mountEmbeds() {
+  const second = { ...pdf, path: "second.pdf", pages: null, title: null };
+  render(
+    <QueryClientProvider client={client}>
+      <PdfPreviews docs={[doc, pdf, second]}>
+        <HtmlDocFrame
+          reviewId={id}
+          revision={2}
+          changedBlocks={[]}
+          path={path}
+          contentUrl={doc.contentUrl}
+          docPaths={[path, pdf.path, second.path]}
+          threads={[thread]}
+        />
+      </PdfPreviews>
+    </QueryClientProvider>,
+  );
+  const connect = (frame: HTMLIFrameElement) => {
+    const post = vi.fn();
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage: post } });
+    fireEvent.load(frame);
+    const message = (data: unknown, source = frame.contentWindow) =>
+      fireEvent(window, new MessageEvent("message", { source, data }));
+    return { frame, post, message };
+  };
+  const reader = () => connect(frameByTitle());
+  const renderer = () => connect(screen.getByTitle<HTMLIFrameElement>("PDF preview renderer"));
+  return { ...reader(), reader, renderer, second };
+}
+
+test("only a ready HTML frame can request this revision's PDF previews and receive their metadata", async () => {
+  const view = mountEmbeds();
+  view.message(pdfJob);
+  expect(screen.queryByTitle("PDF preview renderer")).toBeNull();
+  view.message({ type: "recense:ready" });
+  view.post.mockClear();
+  view.message(pdfJob, window);
+  view.message({ ...pdfJob, extra: true });
+  expect(screen.queryByTitle("PDF preview renderer")).toBeNull();
+  expect(view.post).not.toHaveBeenCalled();
+  view.message({ ...pdfJob, paths: ["missing.pdf", pdf.path, path, view.second.path] });
+  const second = { ...pdfDrawing, path: view.second.path, title: null, pages: null };
+  expect(view.post.mock.calls).toEqual([
+    [pdfDrawing, "*"],
+    [second, "*"],
+  ]);
+  const renderer = view.renderer();
+  renderer.message({ type: "recense:pdf-ready" });
+  await waitFor(() => expect(renderer.post).toHaveBeenCalledOnce());
+  renderer.message(thumb);
+  await waitFor(() => expect(view.post).toHaveBeenCalledTimes(4));
+  expect(view.post.mock.calls.slice(2)).toEqual([
+    [{ ...pdfDrawing, state: "drawn", png }, "*"],
+    [{ ...second, state: "drawn", pages: thumb.pages, png }, "*"],
+  ]);
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(renderer.post).toHaveBeenCalledOnce();
+  for (const [data] of view.post.mock.calls) expect(ParentToFrame.safeParse(data).success).toBe(true);
+});
+
+test("Off sends the HTML card's glyph state without a fetch and re-enabling redraws in place", async () => {
+  layoutStore.update({ pdfPreviews: "off" });
+  const view = mountEmbeds();
+  view.message({ type: "recense:ready" });
+  view.post.mockClear();
+  view.message(pdfJob);
+  await waitFor(() => expect(view.post).toHaveBeenCalledTimes(2));
+  expect(view.post.mock.calls).toEqual([
+    [pdfDrawing, "*"],
+    [{ ...pdfDrawing, state: "failed" }, "*"],
+  ]);
+  expect(screen.queryByTitle("PDF preview renderer")).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  act(() => layoutStore.update({ pdfPreviews: "light" }));
+  const renderer = view.renderer();
+  renderer.message({ type: "recense:pdf-ready" });
+  await waitFor(() => expect(renderer.post).toHaveBeenCalledOnce());
+  renderer.message(thumb);
+  await waitFor(() => expect(view.post).toHaveBeenLastCalledWith({ ...pdfDrawing, state: "drawn", png }, "*"));
+  expect(frameByTitle()).toBe(view.frame);
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+test("a failed shared draw answers only the current HTML preview request", async () => {
+  const view = mountEmbeds();
+  view.message({ type: "recense:ready" });
+  view.message(pdfJob);
+  const renderer = view.renderer();
+  renderer.message({ type: "recense:pdf-ready" });
+  await waitFor(() => expect(renderer.post).toHaveBeenCalledOnce());
+  view.post.mockClear();
+  // The shared draw can finish before React commits the newer request.
+  await act(async () => {
+    view.message({ ...pdfJob, request: 2 });
+    view.message(pdfJob);
+    renderer.message({ type: "recense:pdf-thumb-failed", request: 1 });
+  });
+  expect(view.post.mock.calls).toEqual([
+    [{ ...pdfDrawing, request: 2 }, "*"],
+    [{ ...pdfDrawing, request: 2, state: "failed" }, "*"],
+  ]);
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+test("navigation drops pending PDF replies even when a fresh frame reuses the request number", async () => {
+  const view = mountEmbeds();
+  view.message({ type: "recense:ready" });
+  view.message(pdfJob);
+  const renderer = view.renderer();
+  renderer.message({ type: "recense:pdf-ready" });
+  await waitFor(() => expect(renderer.post).toHaveBeenCalledOnce());
+  fireEvent.load(view.frame);
+  view.post.mockClear();
+  view.message({ ...pdfJob, request: 2 });
+  fireEvent.click(screen.getByRole("button", { name: /Reload/ }));
+  const next = view.reader();
+  next.message({ type: "recense:ready" });
+  next.post.mockClear();
+  view.message(pdfJob);
+  next.message(pdfJob);
+  renderer.message(thumb);
+  await waitFor(() => expect(next.post).toHaveBeenCalledTimes(2));
+  expect(next.post.mock.calls).toEqual([
+    [pdfDrawing, "*"],
+    [{ ...pdfDrawing, state: "drawn", png }, "*"],
+  ]);
+  expect(view.post).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledOnce();
 });
 
 const diagramsJob = {

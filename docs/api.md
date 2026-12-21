@@ -416,6 +416,15 @@ Symlinks, submodules and unrecognized sides cause the CLI to omit the image for 
 
 ### Writeup and Markdown doc media
 
+In a Markdown doc, `![alt](guide.pdf)` or `<img src="guide.pdf">` naming a PDF resource
+outside an author link or heading becomes a preview card. In a heading (`h1` to `h6`), the server
+strips the image's `src` and makes no card. It skips a heading that contains only the image.
+The card's heading shows the title if available or the file name otherwise. The full resource path
+appears below the heading when they differ.
+In a card-only block the path anchors comments. The card adds the page count and first-page
+picture when available. The whole card opens the viewer at page 1. Plain links stay links.
+Writeups and comments have no PDF cards.
+
 `RevisionView.removedMedia` defaults to an empty array. It holds up to `mediaPerRevision` entries
 `{ url, removedAt }` with a `/api/v1/media/<sha256>` URL and an ISO UTC timestamp. In this
 revision's writeup, the server replaces each matching image or recording's `src` with
@@ -1580,9 +1589,12 @@ revision-only rule above.
 `viewedOn` is the positive revision sequence when marked.
 Both are absent without a mark. Marks follow the current path, including for renames.
 
-`RenderedBlock = { id: BlockId, section, kind, html, text, source? }` mirrors core's `Block`.
+`RenderedBlock = { id: BlockId, section, kind, html, text, source?, pdfCard?: true }` mirrors core's `Block`.
 Kinds are `heading | paragraph | item | code | table | quote | diagram | chart`. Diagram and chart source is optional.
 A chart block has empty `html` and its fence text in `source`.
+The optional `pdfCard` field is additive under `/api/v1`. A Markdown doc block containing only
+PDF cards has `pdfCard: true` and keeps its original `kind`. Each card contributes the PDF's full
+path to the block's `text`. Other blocks omit the field. Older clients strip it.
 `RenderedWriteup = { area?: WriteupArea, newInRevision?: { topic?: TopicSlug, section?: NewInRevisionSection, thread?: UUID, blockId?: BlockId, blockIds: BlockId[] }[], needsYou?: { kind: NeedsYouKind, topic?: TopicSlug, blockIds: BlockId[] }[], checked?: { kind: CheckedKind, blockIds: BlockId[] }[], terms?: GlossaryTerm[], sections: { key, label, topic: string | null, blocks: RenderedBlock[] }[] }`
 mirrors core's rendered writeup. These are server-rendered blocks, never browser-rendered Markdown.
 Markdown docs are `{ path, kind: "markdown", title?, headings?, terms?: GlossaryTerm[], blocks: RenderedBlock[] }`
@@ -1736,6 +1748,18 @@ The frame listens only to its parent. The parent listens only to its own frame w
 stops accepting messages on an unexpected load, a second ready or a second PDF load report.
 
 - The frame sends `{ type: "recense:pdf-ready" }` once listening.
+- The parent runs one preview job at a time, each in a fresh hidden frame. It gives up on
+  the job after a 20-second timeout. Once the frame is ready, the parent transfers
+  `{ type: "recense:pdf-thumb", request, data, width, imagePixels }` with a nonnegative safe integer
+  request, an ArrayBuffer of at most 25 MiB and an integer width of 32 to 256 CSS pixels.
+  `imagePixels` is an integer from 16,777,216 through 134,217,728. The frame skips page images
+  above this pixel count. Full (the default) uses the viewer's limit of 134,217,728. Lighter
+  uses 16,777,216. With previews Off on this device, the parent skips the job and the PDF
+  fetch. The frame draws page 1 at up to twice the requested width and transfers
+  `{ type: "recense:pdf-thumb-drawn", request, png, width, height, pages }` or sends
+  `{ type: "recense:pdf-thumb-failed", request }`. The PNG is an ArrayBuffer of at most 1 MiB,
+  each dimension is an integer from 1 through 1024 pixels and pages is an integer from 1
+  through 100000. The parent checks the pending request and PNG signature.
 - After ready, the parent transfers `{ type: "recense:pdf-open", data, theme }`. The data is
   an ArrayBuffer of at most 25 MiB. The theme is `light` or `dark`. Later changes use
   `{ type: "recense:pdf-theme", theme }`.
@@ -1944,7 +1968,7 @@ with its own dark rules follows the pick in those browsers.
 After `recense:ready`, the parent sends `{ type: "recense:docs", paths: FilePath[] }`, the exact doc and PDF resource
 paths in this revision. One invalid path rejects the whole message and preserves the previous
 paths. Bridge links resolve against the existing document base, decode each segment once, and use the same rejection rules as the core resolver. The parent validates the
-destination again before navigating.
+destination again before navigating. Each valid list also refreshes PDF preview cards.
 
 After ready, before highlights, the parent sends `{ type: "recense:repo", url: RepoUrl }` when a
 repository URL is available. It adds `issues` containing the revision's `issueRefs` only when there
@@ -2039,6 +2063,32 @@ text `oklch(0.44 0.14 295)`. Dark uses `oklch(0.7 0.13 295)` for line and text,
 `oklch(0.6 0.16 295 / 0.14)` for the Full label background and opaque `oklch(0.26 0.04 295)`
 for the Quiet overlay label. A doc's own CSS or markup can still hide marks or show look-alike
 ones, so marks are a reading aid, not proof.
+
+For PDF previews the bridge scans HTML `embed[src]`, `object[data]` and `iframe[src]` without
+`srcdoc`, including open declarative shadow roots. A document `<base href>` disables previews.
+Only a relative reference resolving through the same resolver to a known PDF path gets a card.
+The bridge shows at most 200 PDF cards per doc and leaves later embeds as they are.
+The scan also stops after visiting 100,000 nodes, including text and comment nodes, so embeds
+beyond that limit get no card.
+The bridge hides the source in place and puts a fixed-size button in a closed shadow root before
+it. Activation sends `recense:navigate` with that path and an empty fragment to open page 1.
+
+For a nonempty scan the bridge sends `{ type: "recense:pdf-embeds", request, paths }`. The request
+increases from 1 through 2147483647. The list holds 1 to 50 distinct `FilePath` values in document
+order. Only the current ready frame can ask. For each PDF resource of this revision in the list,
+the parent sends `{ type: "recense:pdf-embed", request, path, title, pages, state: "drawing" }`
+immediately, then the same fields with state `"drawn"` and an additional `png` field, or
+`"failed"` without it. `"failed"` also covers previews turned off on this device. Changing the
+device setting repeats this sequence for the current request.
+Both directions use strict objects. The path ends in `.pdf` ignoring case.
+The title is a nonempty `cleanDocTitle` result or null. Pages is an integer from 1 through 100000
+or null, with the renderer's count filling a missing count on success.
+
+Only the latest request in the same frame generation receives results from the shared hidden
+PDF renderer. The bridge checks the request and listed path and accepts only a PNG-signature
+ArrayBuffer of at most 1 MiB. It shows the picture through a local `image/png` blob URL inside
+the shadow root and revokes it on replacement or removal. Labels use the same heading and path
+as Markdown cards, both as text. A failed preview keeps its path and remains usable.
 
 HTML diagrams use `<pre class="mermaid">` in both recense's look and custom pages. Only
 HTML-namespace `pre` elements qualify. A `pre` qualifies with the exact `mermaid` class token
@@ -2922,7 +2972,8 @@ A parentless asset ending in `.pdf` (case-insensitive) is a resource. It has no 
 notes and no doc may list it as an asset. Its path follows the manifest resource rules. Each PDF
 must contain the signature `%PDF-` in the first 1024 bytes. Publish and import refuse a missing
 signature with `400 invalid_request` naming the resource path. Relative doc and writeup links can
-open a resource at `?tab=docs&doc=<path>`. The server advertises `pdf-resources` for this support.
+open a resource at `?tab=docs&doc=<path>`. Markdown doc image syntax naming a resource renders
+as a card linking to that same viewer without a fragment. The server advertises `pdf-resources` for this support.
 
 Every other asset with no `parent` is writeup media. Its extension is png, jpg, jpeg, gif, webp, avif, mp4 or webm
 (case insensitive), no segment starts with `.`, and it has no `topic`, `assets` or `notes`. No
@@ -3014,6 +3065,8 @@ Publish ignores `prepared` and omits it from the request.
 ends in `.pdf` ignoring case, contains no colon or hidden segment, and is unique across resources,
 docs and media. An optional source also ends in `.pdf` and follows the media source guards.
 The CLI also collects PDFs listed as docs, linked from writeup Markdown or docs, or found in a published folder.
+Markdown doc image syntax (including raw `img`) and HTML doc embeds (`embed src`, `object data`
+and `iframe src` without `srcdoc`) carry a PDF under the same rules as a doc link.
 A linked PDF must be inside the repository or published root for a writeup, or inside the linking
 document's folder for Markdown and HTML docs. The CLI warns and skips links outside that folder.
 
@@ -4568,8 +4621,10 @@ Publish streams git image sides over `assetBytes` into their hashes within the r
   sequence, not the revision row's UUID.
 - Blob hashes are lowercase 64-character hex SHA-256 digests, addressed per owner.
 - Block ids are `<section>-<hash8>`. `hash8` is the first eight lowercase hex characters of SHA-256
-  over block text normalized to NFC, whitespace runs collapsed to one space, and trimmed. Repeats
-  within a section append `-2`, `-3`, and so on. The fixed section keys are the entries of
+  over block text normalized to NFC, whitespace runs collapsed to one space, and trimmed.
+  For a card-only block (`pdfCard: true`), the server hashes an encoded form of the exact resource
+  path so paths that differ only in whitespace or Unicode form keep distinct ids.
+  Repeats within a section append `-2`, `-3`, and so on. The fixed section keys are the entries of
   `WRITEUP_SECTION_KEYS` in `packages/contract/src/writeup-sections.ts`. In contract order they are
   `overview`, `tldr`, `whyItMatters`, `newInRevision`, `needsYou`, `review` (stored by older revisions only),
   `checked`, `notChecked`, `outOfScope`, `whereToLook`, `context`, `deviations`, `decisions`, `glossary`.

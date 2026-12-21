@@ -103,7 +103,6 @@ export const LIMITS = {
   mediaPerRevision: 50,
   pinsPerImage: 9,
   pinNoteChars: 200,
-  resourcesPerRevision: 50,
   agentNotesPerFile: 8,
   agentNotesPerRevision: 64,
   pathSegmentChars: PATH_SEGMENT_CHARS,

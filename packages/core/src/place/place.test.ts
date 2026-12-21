@@ -42,6 +42,18 @@ test.each([
   });
 });
 
+test.each(["title", "summary"] as const)("a whole topic %s ending in .pdf still places after an edit", (part) => {
+  const quote = "Attach the signed contract.pdf";
+  const ctx = context();
+  ctx.topicAnchor = { part, text: quote };
+  ctx.topics = new Set(["garden"]);
+  ctx.topicText = new Map([["garden", { title: "Plan", summary: "Details", [part]: `${quote} before Friday` }]]);
+  expect(placeThread({ ...topicQuote, part, quote, prefix: "", suffix: "" }, ctx)).toEqual({
+    status: "placed",
+    location: { kind: "topic", slug: "garden", part, start: 0, end: quote.length },
+  });
+});
+
 test("a topic quote follows its context into the summary when the title keeps only the quoted word", () => {
   const ctx = context();
   ctx.topicAnchor = { part: "title", text: "Remove the cache entirely." };

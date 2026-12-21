@@ -34,17 +34,9 @@ import { collectStructure } from "./headings.ts";
 import { imageGallery } from "./images.ts";
 import { issueFor, issueLinks, linkIssues, repoHost } from "./issues.ts";
 import { parentMessage } from "./messages.ts";
+import { isPdfHost, pdfScrollTarget, scanPdfEmbeds, updatePdfEmbeds } from "./pdf-embeds.ts";
 import { captureSelection, clearPick, commenting, listenForPicks, syncStop } from "./pick.ts";
-import {
-  goTo,
-  holdLayoutPosition,
-  holdPosition,
-  onScroll,
-  releasePin,
-  schedulePosition,
-  scroll,
-  scrollTo,
-} from "./position.ts";
+import { goTo, holdPosition, onScroll, releasePin, schedulePosition, scroll, scrollTo } from "./position.ts";
 import { clearJump, clearSelection, highlight, jump, ranges } from "./selection.ts";
 import { theme } from "./theme.ts";
 
@@ -72,8 +64,7 @@ listen(window, "message", (event) => {
     const change = () => {
       for (const [name, value] of attributes) elementCall("setAttribute", root, name, value);
     };
-    if (changed) holdLayoutPosition(change);
-    else holdPosition(change, false);
+    holdPosition(change, changed ? "layout" : "fixed");
     scheduleThreadRect();
   } else if (data.type === toFrame.changed) {
     changed(data);
@@ -82,7 +73,8 @@ listen(window, "message", (event) => {
     placeDiagram(data);
     syncStop();
     scheduleThreadRect();
-  } else if (data.type === toFrame.commenting) commenting(data);
+  } else if (data.type === toFrame.pdfEmbed) updatePdfEmbeds(data);
+  else if (data.type === toFrame.commenting) commenting(data);
   else if (data.type === toFrame.theme) {
     theme(data);
     scheduleThreadRect();
@@ -96,6 +88,10 @@ listen(window, "message", (event) => {
   } else if (data.type === toFrame.docs) {
     docs.clear();
     for (const path of data.paths) docs.add(path);
+    if (scanPdfEmbeds(docs)) {
+      syncStop();
+      scheduleThreadRect();
+    }
   } else if (data.type === toFrame.highlight) {
     highlight(data.anchors);
     postThreadRect();
@@ -137,7 +133,7 @@ function fragmentTarget(fragment: string, link: Element) {
   for (const tree of roots) {
     const prototype = tree === document ? window.Document.prototype : window.DocumentFragment.prototype;
     const target = dom(prototype, "getElementById", tree as Document | DocumentFragment, fragment);
-    if (target && !descriptionSpans.has(target)) return target;
+    if (target && !descriptionSpans.has(target)) return pdfScrollTarget(target);
   }
   for (const tree of roots) {
     const prototype = tree === document ? window.Document.prototype : window.DocumentFragment.prototype;
@@ -175,6 +171,7 @@ listen(
     pointerType = "";
     if (event.defaultPrevented || event.button !== 0) return;
     const path = dom(window.Event.prototype, "composedPath", event);
+    if (path.some(isPdfHost)) return;
     const link = path.find((node): node is Element => node instanceof window.Element && linkHref(node) !== null);
     const issue = link && issueLinks.get(link);
     if (link && issue !== undefined) {

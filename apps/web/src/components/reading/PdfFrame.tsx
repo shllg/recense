@@ -1,6 +1,7 @@
-import { LIMITS, PdfFromFrame, type PdfToFrame, pdfLinkUrl } from "@recense/contract";
+import { PdfFromFrame, type PdfToFrame, pdfLinkUrl } from "@recense/contract";
 import { type RefObject, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useResolvedTheme } from "../../lib/theme.ts";
+import { fetchPdf } from "./pdf-bytes.ts";
 
 function allowsPageAction(frame: HTMLIFrameElement) {
   if (document.activeElement !== frame) return false;
@@ -91,11 +92,8 @@ export function PdfFrame({
     };
     async function open() {
       try {
-        const response = await fetch(url, { signal });
-        if (!response.ok) throw new Error("PDF request failed");
-        const data = await response.arrayBuffer();
+        const data = await fetchPdf(url, signal);
         if (signal.aborted) return;
-        if (data.byteLength > LIMITS.assetBytes) throw new Error("PDF exceeds size limit");
         post({ type: "recense:pdf-open", data, theme: currentTheme.current });
         opened = true;
       } catch {
@@ -122,7 +120,7 @@ export function PdfFrame({
         } else if (message.type === "recense:pdf-link") {
           const link = pdfLinkUrl(message.url);
           if (link) window.open(new URL(link).href, "_blank", "noopener,noreferrer");
-        } else if (message.page <= pages && allowsPageAction(frame)) {
+        } else if ("page" in message && message.page <= pages && allowsPageAction(frame)) {
           if (message.type === "recense:pdf-pick") pick(message.page, message.keyboard);
           else mark(message.page);
         }

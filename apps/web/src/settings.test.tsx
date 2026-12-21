@@ -19,6 +19,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
+import { layoutKey } from "./lib/layout-store.ts";
 import {
   createThemeStore,
   customThemeKey,
@@ -402,12 +403,28 @@ test("Appearance is first, defaults to System and applies every choice immediate
   const group = within(await screen.findByRole("radiogroup", { name: "Appearance" }));
   expect(group.getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["System", "Dark", "Light"]);
   expect(group.getByRole("radio", { name: "System" }).getAttribute("aria-checked")).toBe("true");
-  expect(screen.getByText("Applies to this device only.")).toBeTruthy();
+  const appearance = within(screen.getByRole("region", { name: "Appearance" }));
+  expect(appearance.getByText("Applies to this device only.")).toBeTruthy();
   expect(screen.getAllByRole("heading", { level: 2 })[0]?.textContent).toBe("Appearance");
   for (const label of ["Dark", "Light", "System"]) {
     fireEvent.click(group.getByRole("radio", { name: label }));
     expect(document.documentElement.dataset.theme).toBe(label === "System" ? undefined : label.toLowerCase());
     expect(group.getByRole("radio", { name: label }).getAttribute("aria-checked")).toBe("true");
+  }
+  expect(f.patches()).toHaveLength(0);
+});
+
+test("PDF previews default to Full and save each choice only on this device", async () => {
+  const f = setup();
+  const section = within(await screen.findByRole("region", { name: "PDF previews" }));
+  const group = within(section.getByRole("radiogroup", { name: "PDF previews" }));
+  expect(section.getByText("Applies to this device only.")).toBeTruthy();
+  expect(group.getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Full", "Lighter", "Off"]);
+  expect(group.getByRole("radio", { checked: true }).textContent).toBe("Full");
+  for (const [label, mode] of Object.entries({ Lighter: "light", Off: "off", Full: "full" })) {
+    fireEvent.click(group.getByRole("radio", { name: label }));
+    expect(group.getByRole("radio", { checked: true }).textContent).toBe(label);
+    expect(JSON.parse(localStorage.getItem(layoutKey) ?? "{}").pdfPreviews).toBe(mode);
   }
   expect(f.patches()).toHaveLength(0);
 });

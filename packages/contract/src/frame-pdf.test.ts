@@ -1,10 +1,12 @@
 import { expect, test } from "vitest";
-import { PdfFromFrame, PdfToFrame, pdfLinkUrl } from "./frame-pdf.ts";
+import { PDF_THUMB_LIMITS, PdfFromFrame, PdfToFrame, pdfLinkUrl } from "./frame-pdf.ts";
 import { LIMITS } from "./limits.ts";
 
 test("PDF messages are strict and directional", () => {
   const messages = [
     { type: "recense:pdf-ready" },
+    { type: "recense:pdf-thumb-drawn", request: 0, png: new ArrayBuffer(8), width: 128, height: 192, pages: 1 },
+    { type: "recense:pdf-thumb-failed", request: 1 },
     { type: "recense:pdf-loaded", pages: 1 },
     { type: "recense:pdf-loaded", pages: 100000 },
     { type: "recense:pdf-pick", page: 1, keyboard: true },
@@ -24,6 +26,7 @@ test("PDF messages are strict and directional", () => {
     { type: "recense:pdf-goto", page: 3 },
     { type: "recense:pdf-comments", commenting: true, picked: 3, marks: [{ page: 3, count: 2 }] },
     { type: "recense:pdf-open", theme: "light", data: new ArrayBuffer(LIMITS.assetBytes) },
+    { type: "recense:pdf-thumb", request: 0, width: 96, imagePixels: 134_217_728, data: new ArrayBuffer(8) },
   ]) {
     expect(PdfToFrame.safeParse(message).success).toBe(true);
     expect(PdfToFrame.safeParse({ ...message, extra: true }).success).toBe(false);
@@ -35,6 +38,48 @@ test("PDF messages are strict and directional", () => {
   expect(PdfFromFrame.safeParse({ type: "recense:pdf-pick", page: 1, keyboard: "true" }).success).toBe(false);
   expect(PdfFromFrame.safeParse({ type: "recense:pdf-error", reason: "anything" }).success).toBe(false);
   expect(PdfToFrame.safeParse({ type: "recense:pdf-theme", theme: "system" }).success).toBe(false);
+});
+
+test("thumbnail jobs bound the PDF, PNG, CSS width, pixel dimensions, page count and request", () => {
+  const { minWidth, maxWidth, maxSide, pngBytes } = PDF_THUMB_LIMITS;
+  const job = {
+    type: "recense:pdf-thumb",
+    request: 1,
+    data: new ArrayBuffer(LIMITS.assetBytes),
+    width: minWidth,
+    imagePixels: 16_777_216,
+  };
+  const reply = {
+    type: "recense:pdf-thumb-drawn",
+    request: 1,
+    png: new ArrayBuffer(pngBytes),
+    width: maxSide,
+    height: 1,
+    pages: 100000,
+  };
+  expect(PdfToFrame.safeParse(job).success).toBe(true);
+  expect(PdfToFrame.safeParse({ ...job, width: maxWidth }).success).toBe(true);
+  for (const imagePixels of [32_000_000, 134_217_728])
+    expect(PdfToFrame.safeParse({ ...job, imagePixels }).success).toBe(true);
+  for (const imagePixels of [undefined, "16777216", 16_777_215, 16_777_216.5, 134_217_729])
+    expect(PdfToFrame.safeParse({ ...job, imagePixels }).success).toBe(false);
+  expect(PdfFromFrame.safeParse(reply).success).toBe(true);
+  for (const request of [-1, 0.1, "1", Number.MAX_SAFE_INTEGER + 1]) {
+    expect(PdfToFrame.safeParse({ ...job, request }).success).toBe(false);
+    expect(PdfFromFrame.safeParse({ ...reply, request }).success).toBe(false);
+    expect(PdfFromFrame.safeParse({ type: "recense:pdf-thumb-failed", request }).success).toBe(false);
+  }
+  for (const width of [minWidth - 1, minWidth + 0.1, maxWidth + 1])
+    expect(PdfToFrame.safeParse({ ...job, width }).success).toBe(false);
+  for (const data of [new Uint8Array(1), new ArrayBuffer(LIMITS.assetBytes + 1)])
+    expect(PdfToFrame.safeParse({ ...job, data }).success).toBe(false);
+  for (const png of [new Uint8Array(1), new ArrayBuffer(pngBytes + 1)])
+    expect(PdfFromFrame.safeParse({ ...reply, png }).success).toBe(false);
+  for (const side of [0, 1.5, maxSide + 1]) {
+    expect(PdfFromFrame.safeParse({ ...reply, width: side }).success).toBe(false);
+    expect(PdfFromFrame.safeParse({ ...reply, height: side }).success).toBe(false);
+  }
+  for (const pages of [0, 1.5, 100001]) expect(PdfFromFrame.safeParse({ ...reply, pages }).success).toBe(false);
 });
 
 test("PDF comment messages bound page numbers, counts and unique marks", () => {

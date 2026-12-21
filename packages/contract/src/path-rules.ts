@@ -1,6 +1,9 @@
 import { FRAME_LIMITS } from "./frame-limits.ts";
 
 export const PATH_SEGMENT_CHARS = 255;
+export function isPdfPath(path: string): boolean {
+  return path.toLowerCase().endsWith(".pdf");
+}
 export const wellFormedPath = (path: string) => path.isWellFormed();
 export const boundedPathSegments = (path: string) => path.split("/").every((part) => part.length <= PATH_SEGMENT_CHARS);
 export const relativeFilePath = (path: string) =>

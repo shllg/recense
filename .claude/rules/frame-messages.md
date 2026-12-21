@@ -78,6 +78,10 @@ what an HTML doc frame sends and `HtmlDocFrame.tsx` posts to it; in the frame, t
   a valid index, shows the SVG only as a `data:` image in a closed shadow root, and never changes
   the source `pre`'s text. Comments anchor in that text as in any HTML doc, and it shows below the
   image while a quote's range touches it.
+- PDF embeds send `recense:pdf-embeds` after docs with up to 50 unique paths. Only the current
+  ready frame gets `recense:pdf-embed` for this revision's PDFs, first metadata, then a checked
+  PNG or failure. Match generation, request and path. Use text and a local revocable PNG blob
+  only in a closed shadow root. Activate through `recense:navigate` without a fragment.
 - Issue frame messages: `recense:repo` carries only a checked
   repo URL and optional issue refs that pass the contract's `IssueRef` rules to a ready frame; one
   invalid entry refuses the whole message. The bridge wraps `#123` text in its own links, never in

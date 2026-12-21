@@ -16,11 +16,16 @@ import {
   FRAME_LIMITS,
   FRAME_TO_PARENT as fromFrame,
   ISSUE_REFS,
+  isCleanDocTitle,
   isDiagramSvg,
   isFrameHint,
   isFrameRecord,
   isFrameShortcut,
   isFrameThemeRecord,
+  isPdfPath,
+  isPdfPreviewPng,
+  PDF_EMBED_REQUEST_MAX,
+  PDF_PAGE_LIMIT,
   PROSE_SIZES,
   READING_WIDTHS,
   PARENT_TO_FRAME as toFrame,
@@ -77,6 +82,24 @@ const diagramAddress = {
     .min(0)
     .max(DIAGRAM_COUNT_MAX - 1),
 };
+const pdfRequest = z.int().positive().max(PDF_EMBED_REQUEST_MAX);
+const pdfEmbeds = z.strictObject({
+  type: z.literal(fromFrame.pdfEmbeds),
+  request: pdfRequest,
+  paths: z
+    .array(FilePath)
+    .min(1)
+    .max(FRAME_LIMITS.resourcesPerRevision)
+    .refine((paths) => new Set(paths).size === paths.length),
+});
+const pdfEmbed = z.strictObject({
+  type: z.literal(toFrame.pdfEmbed),
+  request: pdfRequest,
+  path: FilePath.refine(isPdfPath),
+  title: z.string().refine(isCleanDocTitle).nullable(),
+  pages: z.int().positive().max(PDF_PAGE_LIMIT).nullable(),
+  state: z.enum(["drawing", "failed"]),
+});
 const image = z.strictObject({
   path: z.string().max(FRAME_LIMITS.pathChars).refine(wellFormed),
   caption: z.string().max(FRAME_LIMITS.quoteChars).refine(wellFormed),
@@ -120,6 +143,7 @@ export const FrameToParent = z.discriminatedUnion("type", [
   HtmlPosition.safeExtend({ type: z.literal(fromFrame.position) }),
   gallery,
   diagrams,
+  pdfEmbeds,
   z.strictObject({
     type: z.literal(fromFrame.navigate),
     path: FilePath,
@@ -159,6 +183,8 @@ export const ParentToFrame = z.union([
   }).strict(),
   diagramResult.extend(diagramAddress).refine(({ svg }) => svg.length <= DIAGRAM_SVG_MAX),
   diagramFailure.extend(diagramAddress),
+  pdfEmbed,
+  pdfEmbed.extend({ state: z.literal("drawn"), png: z.custom<ArrayBuffer>(isPdfPreviewPng) }),
   layout,
   layout.extend({ width: ReadingWidth, prose: ProseSize, code: CodePx }),
   z.strictObject({

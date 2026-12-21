@@ -268,6 +268,98 @@
   .em-prose a:hover {
     color: var(--fg-link-hover);
   }
+  /* The server link reserves its entire box before the portal or picture arrives. */
+  .em-prose a.recense-pdf-card {
+    display: grid;
+    grid-template-columns: min(6rem, 36%) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-4);
+    width: 100%;
+    max-width: 28rem;
+    height: 10.25rem;
+    padding: var(--space-3);
+    margin-block: var(--space-2);
+    overflow: hidden;
+    border: 1px solid var(--border-1);
+    border-radius: var(--radius-lg);
+    background: var(--bg-reading-card);
+    box-shadow: var(--shadow-1);
+    text-decoration: none;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  .em-prose a.recense-pdf-card:hover {
+    border-color: var(--border-strong);
+    box-shadow:
+      0 0 0 3px var(--bg-hover),
+      var(--shadow-2);
+  }
+  .em-prose a.recense-pdf-card:focus-visible {
+    box-shadow: var(--focus-ring);
+  }
+  .recense-pdf-picture {
+    grid-area: 1 / 1;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--bg-sunken);
+    color: var(--fg-reading-muted);
+  }
+  .recense-pdf-picture img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .recense-pdf-details {
+    grid-area: 1 / 2;
+    display: grid;
+    gap: var(--space-1-5);
+    font: var(--type-meta);
+    color: var(--fg-reading-muted);
+  }
+  /* The portal appends a distinct heading after the server's path. Show it first. */
+  .recense-pdf-title {
+    order: -1;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font: var(--type-h3);
+    color: var(--fg-reading-strong);
+    text-decoration: underline;
+  }
+  .recense-pdf-name {
+    display: flex;
+    direction: ltr;
+    white-space: nowrap;
+    min-width: 0;
+    font: var(--type-path);
+    font-feature-settings: var(--mono-features);
+  }
+  .recense-pdf-name .recense-pdf-folder {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    direction: rtl;
+    text-align: left;
+  }
+  .recense-pdf-name .recense-pdf-folder-text {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+  .recense-pdf-name .recense-pdf-file {
+    flex: 0 0 auto;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    unicode-bidi: isolate;
+  }
   /* Writeup images: the server wraps each one with a caption and sends its pixel size, which the app
      copies into --recense-media-w and --recense-media-h. An image is never drawn above its own size
      or taller than half the visible screen, and its box is known before it loads. */

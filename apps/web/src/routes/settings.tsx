@@ -27,6 +27,7 @@ import { TextField } from "../components/ui/TextField.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
 import { ViewSettings } from "../components/ViewSettings.tsx";
 import { plural } from "../lib/count.ts";
+import { setPdfPreviews, usePdfPreviewMode } from "../lib/layout-store.ts";
 import { pickedTheme, pickedThemeName, selectCustomTheme, setThemePick, useThemeState } from "../lib/theme.ts";
 import { relativeTime } from "../lib/time.ts";
 
@@ -414,6 +415,34 @@ function AppearanceSettings() {
   );
 }
 
+function PdfPreviewSettings() {
+  const mode = usePdfPreviewMode();
+  return (
+    <section aria-labelledby="pdf-preview-settings" className="mt-6">
+      <h2 id="pdf-preview-settings" className="mb-4 text-16 font-semibold">
+        PDF previews
+      </h2>
+      <SegmentedControl
+        label="PDF previews"
+        aria-describedby="pdf-preview-help"
+        value={mode}
+        options={[
+          { value: "full", label: "Full" },
+          { value: "light", label: "Lighter" },
+          { value: "off", label: "Off" },
+        ]}
+        onChange={(value) => {
+          if (value === "full" || value === "light" || value === "off") setPdfPreviews(value);
+        }}
+      />
+      <p id="pdf-preview-help" className="mt-2 text-14 text-fg-3">
+        Lighter skips images over 16 megapixels. Off loads PDFs only when you open them.
+      </p>
+      <p className="mt-2 text-14 text-fg-3">Applies to this device only.</p>
+    </section>
+  );
+}
+
 export function SettingsPage() {
   const tags = useQuery(tagsQuery());
   const views = useQuery(viewsQuery());
@@ -426,6 +455,7 @@ export function SettingsPage() {
         <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-20">
           <h1 className="text-24 font-semibold leading-(--lh-tight) tracking-(--tracking-tight)">Settings</h1>
           <AppearanceSettings />
+          <PdfPreviewSettings />
           {settings.isPending && <p role="status">Loading settings…</p>}
           {settings.isError && <p role="alert">Could not load settings. Try again.</p>}
           {settings.data && <InboxSettings settings={settings.data} />}

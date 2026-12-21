@@ -57,7 +57,8 @@ export function resolveBlockLink(
   const original = linkedBlocks[index];
   if (!original) return missing;
   const level = headingLevel(original);
-  const sameKind = (block: RenderedBlock) => block.kind === original.kind && headingLevel(block) === level;
+  const sameKind = (block: RenderedBlock) =>
+    block.kind === original.kind && block.pdfCard === original.pdfCard && headingLevel(block) === level;
   if (blocks.some((block) => block.id === blockId && sameKind(block))) return { kind: "stay", note: originNote(from) };
   const anchor = blockAnchor(original);
   const placement = placeSpan(

@@ -42,16 +42,41 @@ export function writePdfReview(folder: string) {
   mkdirSync(specs, { mode: 0o700 });
   writeFileSync(join(specs, "field-guide.pdf"), fieldGuidePdf());
   writeFileSync(join(specs, "hostile.pdf"), hostilePdf());
+  writeFileSync(join(specs, "damaged-scan.pdf"), "%PDF-1.7\nField notes\nRidge transect 4\nScan interrupted.\n");
   const card = new FixturePdf();
   card.page([
     pdfText("Survey card", 724, 36),
     pdfText("Record the summit position for each transect.", 664, 22),
   ].join("\n"));
   writeFileSync(join(specs, "survey-card.pdf"), card.finish());
-  writeFileSync(join(folder, "viewer-notes.md"),
-    "# Viewer checks\n\nThe [hostile sample](specs/hostile.pdf) contains two labelled links.\n");
-  writeFileSync(join(folder, "survey.html"),
-    '<!doctype html><title>Survey notes</title><h1>Survey notes</h1><p>Use the <a href="specs/survey-card.pdf">survey card</a> to record a transect.</p>');
+  const archive = "specs/archive/2026/field-surveys/eastern-ridge";
+  mkdirSync(join(folder, archive), { recursive: true, mode: 0o700 });
+  const notes = new FixturePdf();
+  notes.page(pdfText("Eastern ridge transect notes", 724, 36));
+  writeFileSync(join(folder, archive, "transect-notes.pdf"), notes.finish("Transect notes"));
+  const surveys = "specs/ארכיון/סקרים/2026";
+  mkdirSync(join(folder, surveys), { recursive: true, mode: 0o700 });
+  const ridge = new FixturePdf();
+  ridge.page(pdfText("Ridge survey notes", 724, 36));
+  writeFileSync(join(folder, surveys, "ridge-notes.pdf"), ridge.finish("Ridge notes"));
+  writeFileSync(join(folder, "viewer-notes.md"), [
+    "# Viewer checks",
+    "The [hostile sample](specs/hostile.pdf) contains two labelled links.",
+    "The field guide shows the ridge along twenty transects.",
+    "![Synthetic field guide](specs/field-guide.pdf)",
+    "The first summit lies 100 metres from the western edge. Each new transect places it 40 metres farther east.",
+    "The scan of the fourth transect was interrupted.",
+    "![Damaged scan](specs/damaged-scan.pdf)",
+    `![Transect notes](${archive}/transect-notes.pdf)`,
+    `![Ridge notes](${surveys}/ridge-notes.pdf)\n`,
+  ].join("\n\n"));
+  writeFileSync(join(folder, "survey.html"), [
+    "<!doctype html><title>Survey notes</title><h1>Survey notes</h1>",
+    '<p>Use the <a href="specs/survey-card.pdf">survey card</a> to record a transect.</p>',
+    '<embed src="specs/survey-card.pdf" type="application/pdf" width="600" height="400">',
+    `<embed src="${archive}/transect-notes.pdf" type="application/pdf" width="600" height="400">`,
+    "<p>Measure from the western edge to the summit. Write the distance in metres beside the transect number.</p>",
+  ].join("\n"));
   const manifest = {
     version: 1, title: "PDF resources", topics: [],
     files: [{ path: "viewer-notes.md", role: "doc" }, { path: "survey.html", role: "doc" }],

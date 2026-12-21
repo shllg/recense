@@ -4,13 +4,17 @@ paths:
   - "apps/web/vite.config.ts"
   - "apps/web/build/service-worker.ts"
   - "apps/web/src/components/reading/Pdf*"
+  - "apps/web/src/components/reading/pdf-bytes.ts"
   - "apps/web/src/components/reading/DocView.tsx"
+  - "apps/web/src/components/reading/HtmlDocFrame.tsx"
+  - "apps/web/src/components/reading/BlockView.tsx"
   - "apps/web/src/lib/doc-view.ts"
   - "apps/web/src/pdf-*"
   - "packages/contract/src/frame-pdf.ts"
   - "packages/contract/src/publish.ts"
   - "packages/contract/src/manifest.ts"
   - "packages/core/src/assets.ts"
+  - "packages/core/src/render/pdf-card.ts"
   - "apps/recense/src/server/http/headers.ts"
   - "apps/recense/src/server/publish/pdf-info.ts"
   - "apps/recense/src/server/publish/media.ts"
@@ -23,6 +27,7 @@ paths:
   - "apps/recense/src/server/routes/media.ts"
   - "apps/recense/src/server/content/bridge/dom.ts"
   - "apps/recense/src/server/content/bridge/main.ts"
+  - "apps/recense/src/server/content/bridge/pdf-embeds.ts"
   - "apps/recense/src/cli/publish/resources.ts"
   - "apps/recense/src/cli/publish/assets.ts"
   - "apps/recense/src/cli/publish/shortcut-assets.ts"
@@ -46,9 +51,11 @@ change here needs `recense-security-reviewer`.
   takes images; one the writeup links to from inside the repo or published root. Every asset
   guard applies (real path, Git, published folders, symlinks, secrets). An HTML doc's links are
   the bridge's, read from a tree parsed as the frame parses it (scripting on, real namespaces,
-  open declarative shadow roots): `a` and `area` `href`, SVG `a` `href` or `xlink:href`. Not
+  open declarative shadow roots): `a` and `area` `href`, SVG `a` `href` or `xlink:href`,
+  HTML `embed src`, `object data` and `iframe src` without `srcdoc`. Not
   carried: a link with a query, or any PDF link of an HTML doc with a `<base href>`, which the
-  bridge may resolve elsewhere. Two names for one real file are one PDF.
+  bridge may resolve elsewhere. Two names for one real file are one PDF. A Markdown doc's
+  image syntax (including `img`) takes a PDF under the same guards as a link.
 - `recense publish` takes a PDF its folder walk finds with the walk's guards, and a named PDF with
   a named doc's checks (real path, roots, Git, a visible name) plus the signature check; one inside
   a folder argument also gets the private-key scan. A named `.pdf` whose real file is not one is
@@ -82,6 +89,11 @@ change here needs `recense-security-reviewer`.
   `noopener,noreferrer` in a new tab; anything else does nothing. The frame never navigates.
 - Messages are defined once, in `packages/contract/src/frame-pdf.ts`; the parent accepts one only
   from its frame's `contentWindow`, after that frame's ready.
+- Only a Markdown doc's resolved PDF image outside a link or heading gets a server card for page 1.
+  Draw one `recense:pdf-thumb` at a time in a fresh hidden frame with viewer options.
+  Device settings cap images at 16,777,216 or 134,217,728 pixels. Off draws nothing.
+  Use 32–256 CSS px, up to 2×, 1024 px per side, 1 MiB PNG, 1–100000 pages and a 20 s timeout.
+  Check the pending request and PNG signature. Keep the full path and fixed box.
 - The frame sends `recense:pdf-pick` for a page and `recense:pdf-mark` for a marker. The parent
   accepts either only after ready and `recense:pdf-loaded`, for a page within the loaded count.
   It accepts picks only while commenting is enabled.

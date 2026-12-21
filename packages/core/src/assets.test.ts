@@ -1,6 +1,52 @@
 import { expect, test, vi } from "vitest";
 import { htmlAssetReferences } from "./assets.ts";
 
+test("HTML embeds reach only the PDF collector, in order, including open shadow trees", () => {
+  const take = vi.fn((href: string) => href.endsWith(".pdf"));
+  const refs = htmlAssetReferences(
+    `
+    <embed src="one.pdf"><object data="two.pdf">fallback</object><iframe src="three.pdf"></iframe>
+    <div><template shadowrootmode="open"><embed src="four.pdf"><object data="five.pdf"></object>
+      <iframe src="six.pdf"></iframe></template></div>
+    <div><template shadowrootmode="closed"><embed src="closed.pdf"></template></div>
+    <template><object data="inert.pdf"></object></template>
+    <svg><object data="svg.pdf"/><iframe src="svg.pdf"/></svg>
+    <iframe srcdoc="&lt;embed src='nested.pdf'>" src="unused.pdf"></iframe>
+    <iframe src="query.pdf?draft"></iframe><object data="javascript:bad()"></object>
+    <embed src="data:application/pdf;base64,QQ=="><embed src="ignored.png">`,
+    take,
+  );
+  expect(refs).toEqual([]);
+  expect(take.mock.calls.flat()).toEqual([
+    "one.pdf",
+    "two.pdf",
+    "three.pdf",
+    "four.pdf",
+    "five.pdf",
+    "six.pdf",
+    "query.pdf?draft",
+    "javascript:bad()",
+    "data:application/pdf;base64,QQ==",
+    "ignored.png",
+  ]);
+});
+
+test("a document base skips all three HTML PDF embeds, including a shadow embed", () => {
+  const take = vi.fn(() => true);
+  const skip = vi.fn(() => true);
+  expect(
+    htmlAssetReferences(
+      `<embed src="a.pdf"><object data="b.pdf"></object>
+    <div><template shadowrootmode="open"><iframe src="c.pdf"></iframe></template></div>
+    <base href="">`,
+      take,
+      skip,
+    ),
+  ).toEqual([]);
+  expect(take).not.toHaveBeenCalled();
+  expect(skip.mock.calls.flat()).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
+});
+
 test("resource discovery follows HTML a and area links and SVG a links in their own namespaces", () => {
   const take = vi.fn(() => false);
   const refs = htmlAssetReferences(

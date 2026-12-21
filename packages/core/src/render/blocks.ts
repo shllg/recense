@@ -4,6 +4,7 @@ import { toString as hastText } from "hast-util-to-string";
 import { sectionBlockId } from "./block-id.ts";
 import { blockHash } from "./hash.ts";
 import { normalizeText } from "./normalize.ts";
+import { pdfCardText } from "./pdf-card.ts";
 import { childrenPosition } from "./source-positions.ts";
 
 export type Block = {
@@ -13,6 +14,7 @@ export type Block = {
   html: string;
   text: string;
   source?: string;
+  pdfCard?: true;
 };
 
 /** Keep content identities and duplicate suffixes when a shared render gets its own section. */
@@ -41,6 +43,7 @@ type RenderData = NonNullable<HtmlElement["data"]> & {
   recenseMedia?: string;
   recensePinNotes?: boolean;
   recenseMediaPath?: string;
+  recensePdfPath?: string;
   recenseUnlistedMediaPath?: string;
 };
 
@@ -253,6 +256,13 @@ function identityText(node: HtmlNode): string {
   // A re-shot image at the same path must show as changed.
   if (node.type === "element" && renderData(node).recenseMedia !== undefined)
     return `\u0000media${renderData(node).recenseMedia}`;
+  // Only cards in otherwise empty blocks have children. Keep their fallback from
+  // taking the identity of an existing caption or heading that names the file.
+  if (node.type === "element" && node.children.length) {
+    const path = renderData(node).recensePdfPath;
+    // Protect the exact path from whitespace folding and Unicode normalization.
+    if (path) return `\u0000pdf${JSON.stringify(encodeURI(path))}`;
+  }
   if (node.type === "text") return node.value;
   return "children" in node ? node.children.map(identityText).join("") : "";
 }
@@ -280,6 +290,20 @@ function stringifyBlock(node: HtmlNode, stringify: (node: HtmlNode) => string): 
   return parts.join("");
 }
 
+function pdfSpan(name: string, children: HtmlElement["children"]): HtmlElement {
+  return { type: "element", tagName: "span", properties: { className: [`recense-pdf-${name}`] }, children };
+}
+
+function pdfFallback(path: string): HtmlElement {
+  const { folder, file } = pdfCardText(path, null, null);
+  const parts: HtmlElement[] = [];
+  if (folder) parts.push(pdfSpan("folder", [pdfSpan("folder-text", [{ type: "text", value: folder }])]));
+  parts.push(pdfSpan("file", [{ type: "text", value: file }]));
+  const fallback = pdfSpan("fallback", parts);
+  fallback.properties.dir = "auto";
+  return pdfSpan("details", [fallback]);
+}
+
 export async function blocksFromTree(
   tree: HtmlRoot,
   section: string,
@@ -298,11 +322,25 @@ export async function blocksFromTree(
   const append = async ({ kind, node, source }: Fragment) => {
     let html = source !== undefined ? "" : stringifyBlock(node, stringify);
     // Diagrams and charts have no HTML; their source is the text of the whole commentable block.
-    const text = source ?? blockText(html);
+    let text = source ?? blockText(html);
+    let cards = false;
     if (source === undefined && normalizeText(text) === "") {
-      // Even an empty chart spec has a visible code fallback.
-      const classes = fenceCode(node)?.properties.className;
-      if (!Array.isArray(classes) || !classes.includes("language-chart")) return;
+      // Only a card without surrounding prose needs fallback text. Quote the full
+      // path so PDFs with the same filename in different folders stay distinct.
+      visitElements(node, (element) => {
+        const path = renderData(element).recensePdfPath;
+        if (!path) return;
+        cards = true;
+        element.children = [pdfFallback(path)];
+      });
+      if (cards) {
+        html = stringifyBlock(node, stringify);
+        text = blockText(html);
+      } else {
+        // Even an empty chart spec has a visible code fallback.
+        const classes = fenceCode(node)?.properties.className;
+        if (!Array.isArray(classes) || !classes.includes("language-chart")) return;
+      }
     }
     const hash = await blockHash(normalizeText(source ?? identityText(node)));
     const count = (occurrences.get(hash) ?? 0) + 1;
@@ -331,13 +369,14 @@ export async function blocksFromTree(
       const number = item ? renderData(item).recenseGlossaryItem : undefined;
       if (number !== undefined && !itemIds.has(number)) itemIds.set(number, id);
     }
-    const block = {
+    const block: Block = {
       id,
       section,
       kind,
       html,
       text,
       ...(source === undefined ? {} : { source }),
+      ...(cards ? { pdfCard: true } : {}),
     };
     if (collectPart) collectPart(suffix, node, block);
     else blocks.push(block);

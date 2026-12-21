@@ -55,6 +55,17 @@ test("a heading that inherits a paragraph's id cannot take its place", () => {
   expect(resolve([paragraph])).toEqual({ kind: "stay", note: "This link was made on revision 1." });
 });
 
+test("an older PDF card link skips prose with the same path and follows a moved card", () => {
+  const prose = { ...original, text: "guide.pdf", html: "<p>guide.pdf</p>" };
+  const card = { ...prose, pdfCard: true as const, html: '<p><a class="recense-pdf-card">guide.pdf</a></p>' };
+  const doc = { path: "plan.md", kind: "markdown" as const, blocks: [card] };
+  const from = revision(1, [], [doc]);
+  const resolve = (blocks: RenderedBlock[]) =>
+    resolveBlockLink(revision(2, [], [{ ...doc, blocks }]), card.id, doc.path, 1, false, from);
+  expect(resolve([prose])).toMatchObject({ kind: "fallback", revision: 1 });
+  expect(resolve([prose, { ...card, id: repeat.id }])).toEqual({ kind: "move", blockId: repeat.id });
+});
+
 test("a missing block loads its origin and places its quote in a different section", () => {
   const shown = revision(2, [moved]);
   expect(resolveBlockLink(shown, original.id, undefined, 1, false)).toEqual({ kind: "lookup", revision: 1 });

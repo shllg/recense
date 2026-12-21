@@ -47,7 +47,8 @@ export function resolveLinkedBlock(
   const old = findBlock(original, id);
   if (!old || from > latest) return;
   const spot = old.block.kind === "heading" ? "section" : "paragraph";
-  const sameKind = (b: RenderedBlock) => b.kind === old.block.kind && headingLevel(b) === headingLevel(old.block);
+  const sameKind = (b: RenderedBlock) =>
+    b.kind === old.block.kind && b.pdfCard === old.block.pdfCard && headingLevel(b) === headingLevel(old.block);
   let current = from === latest ? old : findBlock(newest, id);
   if (!current && old.where.area === "doc") {
     const path = old.where.path;

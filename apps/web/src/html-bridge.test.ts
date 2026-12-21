@@ -500,7 +500,8 @@ function layoutBridge(
     if (!text) throw new Error("Missing reading text");
     // Of the content above this character, 80px stays fixed while the rest reflows.
     const reflowing = readTop(container) + 100 + (reverse ? limit() : 0) - 80;
-    const top = () => reflowing * scale() + 80 - (reverse ? limit() : 0) - readTop(container);
+    const previewHeight = () => (container.querySelector("[data-recense-pdf-embed]") ? 164 : 0);
+    const top = () => reflowing * scale() + 80 + previewHeight() - (reverse ? limit() : 0) - readTop(container);
     const rect = vi.spyOn(b.window.Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range) {
       expect(this.startContainer).toBe(text);
       expect(this.startOffset).toBe(4);
@@ -932,6 +933,23 @@ test.each([false, true])(
     }
   },
 );
+
+test("inserting and removing a PDF card keeps scrolled text at the reading line without a heading", async () => {
+  const b = layoutBridge('<embed src="guide.pdf"><p>Reading line</p>');
+  try {
+    b.root.scrollTop = 300;
+    const top = b.trackReadingLine();
+    b.message({ type: "recense:docs", paths: ["docs/guide.pdf"] });
+    expect(b.root.scrollTop).toBe(464);
+    expect(top()).toBe(100);
+    b.message({ type: "recense:docs", paths: [] });
+    expect(b.root.scrollTop).toBe(300);
+    expect(top()).toBe(100);
+  } finally {
+    b.restore();
+    await b.window.happyDOM.close();
+  }
+});
 
 test.each(["no headings", "before headings"])("layout holds scrolled text with %s", async (kind) => {
   const b = layoutBridge(kind === "no headings" ? "<p>Introduction</p>" : "<p>Introduction</p><h2>First</h2>", {
