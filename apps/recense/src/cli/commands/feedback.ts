@@ -4,7 +4,7 @@ import { resolveTarget } from "../target.ts";
 import { deliverFeedback, parseFeedbackArgs, takeFeedback } from "./wait.ts";
 
 const replyHint =
-  "recense: answer each comment with recense reply <comment> --status <outcome> --body <text>, then publish changes with recense publish <path>... --review ";
+  "recense: reply to each entry in comments (never to contributorContext) with recense reply <comment> --status <outcome> --body <text>, then publish changes with recense publish <path>... --review ";
 
 export async function feedbackCommand(stateDir: string, args: string[], io: Io) {
   const { reviewId, saveFolder } = parseFeedbackArgs("feedback", args);

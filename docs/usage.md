@@ -426,8 +426,10 @@ The agent posts the batch with the same code, shortened here.
 recense opinion 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111' --code op_… --post opinion.json
 ```
 
-You see the comment beside the passage and the summary on the item. You decide what to
-pass on to the author agent in your own feedback when you press **Send**.
+You see the comment beside the passage and the summary on the item. When you press **Send**,
+the author agent acts only on your own comments and instructions. A comment you replied to goes
+with your reply. One you resolved stays out. Every other one goes along as context, which the
+agent reads but does not act on.
 
 ## Tag items for later
 
