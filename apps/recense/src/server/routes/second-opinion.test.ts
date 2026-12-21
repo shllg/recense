@@ -748,7 +748,7 @@ test.each([true, false])(
   },
 );
 
-test("an instruction-only delivery uses the newest Go cutoff and skips resolved threads and unsent replies", async () => {
+test("an instruction-only delivery includes notes posted after Send and skips resolved threads and drafts at take", async () => {
   const { code } = await issue();
   const note = async (summary: string) => required((await contribute({ ...batch(code), summary })).posted[0]);
   const dismissed = await note("Dismissed");
@@ -765,7 +765,10 @@ test("an instruction-only delivery uses the newest Go cutoff and skips resolved 
   const result = await takeGo(f.reviewId);
   expect(result.instructions).toEqual(["First", "Second"]);
   expect(result.comments).toEqual([]);
-  expect(result.contributorContext?.map((entry) => entry.body)).toEqual(["At the second Send"]);
+  expect(result.contributorContext?.map((entry) => entry.body)).toEqual([
+    "At the second Send",
+    "After the second Send",
+  ]);
   expect((await f.request(`/deliveries/${result.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
   expect((await f.request(`/threads/${dismissed.threadId}/reopen`)).status).toBe(204);
   await f.send();
@@ -776,6 +779,31 @@ test("an instruction-only delivery uses the newest Go cutoff and skips resolved 
     "At the second Send",
     "After the second Send",
   ]);
+});
+
+test("an imported PDF page contribution is eligible only when the take accepts pdf-page", async () => {
+  const scope = { ownerId: f.ownerId, reviewId: f.reviewId };
+  const contributorId = randomUUID();
+  const threadId = randomUUID();
+  const id = randomUUID();
+  const contributor = { name: "Synthetic laptop", label };
+  const target = { kind: "pdf-page", path: "garden.pdf", page: 2 } as const;
+  const placement = { status: "placed", location: target } as const;
+  await f.db.transaction(async (q) => {
+    await q.insert(contributors).values({ ...scope, id: contributorId, ...contributor });
+    await q.insert(threads).values({ ...scope, id: threadId, target, createdRevisionId: f.revisionId });
+    await q.insert(comments).values({ ...scope, id, threadId, author: "contributor", contributorId, body: summary });
+    await q.insert(placements).values({ ...scope, threadId, revisionId: f.revisionId, ...placement });
+  });
+  await f.send({ kind: "go", revision: 1, instruction: "Explain" });
+  const withoutPages = await takeGo(f.reviewId, ["contributor"]);
+  expect(withoutPages).not.toHaveProperty("contributorContext");
+  expect(withoutPages).not.toHaveProperty("contributorContextTrimmed");
+
+  f.advance(LEASE_SECONDS * 1000 + 1);
+  const withPages = await takeGo(f.reviewId, ["contributor", "pdf-page"]);
+  expect(withPages.contributorContext).toEqual([{ id, threadId, target, placement, body: summary, contributor }]);
+  expect(withPages).not.toHaveProperty("contributorContextTrimmed");
 });
 
 test("context stays within the review and uses the missing-placement fallback on a newer revision", async () => {
@@ -794,6 +822,38 @@ test("context stays within the review and uses the missing-placement fallback on
     { body: summary, placement: { status: "unplaced", reason: "not-placed" } },
   ]);
 });
+
+const contextBytes = (entries: unknown[]) => Buffer.byteLength(`,"contributorContext":${JSON.stringify(entries)}`);
+
+test.each([0, 1])(
+  "the context cap preserves reviewer feedback and history at the limit plus %i bytes",
+  async (extra) => {
+    const input = batch((await issue()).code);
+    const note = async (body: string) => {
+      const { contributor, posted } = await contribute({ ...input, summary: body });
+      const { commentId: id, threadId } = required(posted[0]);
+      const target = { kind: "review" };
+      return { id, threadId, target, placement: { status: "placed", location: target }, body, contributor };
+    };
+    const first = await note("Check drainage.");
+    const owner = await f.comment(first.threadId, "Please explain.");
+    const prefix = [await note("水".repeat(20000)), await note("枝".repeat(20000))];
+    // UUIDs have fixed width, so the first entry gives the overhead for the next one.
+    const room = LIMITS.contributorContextBytes - contextBytes([...prefix, { ...first, body: "" }]);
+    const last = await note("x".repeat(room + extra));
+    await note("Short final note");
+    await f.send();
+
+    const result = await takeGo(f.reviewId);
+    expect(result.comments).toMatchObject([{ id: owner.commentId, body: "Please explain." }]);
+    expect(result.comments[0]?.history).toEqual([
+      { author: "contributor", body: first.body, contributor: first.contributor },
+    ]);
+    expect(result.contributorContext).toEqual(extra ? prefix : [...prefix, last]);
+    expect(contextBytes(required(result.contributorContext))).toBeLessThanOrEqual(LIMITS.contributorContextBytes);
+    expect(result.contributorContextTrimmed).toBe(true);
+  },
+);
 
 test("context uses only the bytes left after shared history, including commas and the trim flag", async () => {
   const { code } = await issue();
@@ -1026,12 +1086,14 @@ test("the full batch must fit contributor and cross-grant item limits before pla
   expect(acquire).not.toHaveBeenCalled();
   await contribute(batch(other.code), reviewId);
   expect((await counts(reviewId)).comments).toBe(LIMITS.itemContributorComments);
-  // A full item spans more than one batch of context bodies.
+  // A full item can exceed the context byte cap even with short comments.
   const send = { kind: "go", revision: 1, instruction: "Explain" };
   expect((await f.request(`/reviews/${reviewId}/sends`, "POST", send)).status).toBe(201);
   const result = await takeGo(reviewId);
-  expect(result.contributorContext).toHaveLength(LIMITS.itemContributorComments);
-  expect(result).not.toHaveProperty("contributorContextTrimmed");
+  const context = required(result.contributorContext);
+  expect(context.length).toBeLessThan(LIMITS.itemContributorComments);
+  expect(contextBytes(context)).toBeLessThanOrEqual(LIMITS.contributorContextBytes);
+  expect(result.contributorContextTrimmed).toBe(true);
 });
 
 test.each(["contribution", "publish"])("the batch deadline covers the %s slot wait", async (slot) => {

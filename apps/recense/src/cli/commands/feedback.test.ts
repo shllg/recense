@@ -63,7 +63,7 @@ test.each(["feedback", "wait"] as const)(
       // A wait that ends pending reports its own waited seconds.
       if (kind === "pending") expect(JSON.parse(f.stdout[0] ?? "")).toMatchObject({ kind, reviewId: rid });
       else expect(f.stdout).toEqual([`${JSON.stringify(results[kind])}\n`]);
-      const hint = `recense: answer each comment with recense reply <comment> --status <outcome> --body <text>, then publish changes with recense publish <path>... --review ${rid}\n`;
+      const hint = `recense: reply to each entry in comments (never to contributorContext) with recense reply <comment> --status <outcome> --body <text>, then publish changes with recense publish <path>... --review ${rid}\n`;
       expect(f.stderr).toEqual(command === "feedback" && kind === "go" ? [hint] : []);
     }
   },

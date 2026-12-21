@@ -62,6 +62,7 @@ export const LIMITS = {
   contributionMs: 240_000,
   contributorComments: 150,
   itemContributorComments: 600,
+  contributorContextBytes: 131072,
   contributorsPerGrant: 12,
   activeGrantsPerItem: 10,
   contributorLabelChars: 60,

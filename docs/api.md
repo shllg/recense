@@ -4218,8 +4218,9 @@ the next Send. The agent can reply to a sent answer with the usual outcomes.
 In `TakeRequest = { waitSeconds?, maxBytes?, accepts? }`, `accepts` lists what the client can parse
 beyond Go, Approve and Pending. It defaults to an empty list. A client lists `"closed"` for Closed
 results and `"pdf-page"` for PDF page targets and locations. The client includes `"pdf-page"` only
-when the server advertises `pdf-page-comments`. If the hand-off contains a page comment, a take
-without `"pdf-page"` returns `426 client_outdated` and claims nothing.
+when the server advertises `pdf-page-comments`. If the hand-off contains a reviewer's page comment,
+a take without `"pdf-page"` returns `426 client_outdated` and claims nothing. It skips PDF page
+comments in `contributorContext` without an error.
 A client lists `"contributor"` only when the server advertises `contributor-context`.
 Without `"contributor"` the hand-off contains no contributor comments, even in history.
 `waitSeconds` defaults to 0. Finite values from 0 through
@@ -4394,11 +4395,14 @@ Comment bodies and instructions are never truncated.
 `HandoffContributorComment = { id, threadId, target: Target, placement: Placement, body: CommentBody, contributor: Contributor }`.
 
 With `"contributor"` in `accepts`, even an instruction-only Go can include `contributorContext`.
-The thread must be unresolved and have no user comment, sent or unsent. The contributor
-comment must have been posted by the time of the newest Go in the delivery. Each entry has
-the original target and the placement on the newest revision. The server keeps the longest
-prefix in insertion order, oldest first, up to `itemContributorComments` (600). It uses only
-the bytes left after comments and history. If any eligible entry is left out, the Go carries
+At take time the thread must be unresolved and have no user comment, sent or unsent.
+Comments posted after Send are eligible. Without `"pdf-page"` in `accepts`, PDF page targets
+are ineligible and their omission does not count as trimming. Each entry has the original
+target and the placement on the newest revision. The server keeps the longest prefix in
+insertion order, oldest first, up to `itemContributorComments` (600). The serialized field
+`,"contributorContext":[…]` must fit `contributorContextBytes` (131072 bytes). The field and
+trim flag together use only the bytes left after comments and history.
+If any eligible entry is left out, the Go carries
 `contributorContextTrimmed: true`, even when no entry fits. If fewer than 33 bytes remain,
 the flag itself cannot fit and the server omits it to keep the feedback and history intact.
 It omits `contributorContext` when empty and the flag when all eligible entries fit.
@@ -4488,6 +4492,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `contributionMs` | 240000 milliseconds per batch, including slot waits and placement retries |
 | `contributorComments` | 150 accepted comments per contributor |
 | `itemContributorComments` | 600 contributor comments per item across all grants |
+| `contributorContextBytes` | 131072 UTF-8 bytes for the serialized `contributorContext` field, including the leading comma |
 | `contributorsPerGrant` | 12 contributors per grant |
 | `activeGrantsPerItem` | 10 active grants per item |
 | `contributorLabelChars` | 60 characters per contributor label |

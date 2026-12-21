@@ -130,7 +130,8 @@ async function claimSends(
       ) where position = 1 or (comment_count <= ${LIMITS.commentsPerHandoff}
         and instruction_count <= ${LIMITS.instructionsPerHandoff}
         and payload_bytes + ${envelopeBytes} <= ${byteLimit})`;
-    if (!accepts.includes("pdf-page")) {
+    const withPdfPages = accepts.includes("pdf-page");
+    if (!withPdfPages) {
       // Probe the selected Sends by index, just as when loading their comments below.
       const pageComment = await q.values(sql`
         select 1 from (${nextSends}) next
@@ -272,8 +273,7 @@ async function claimSends(
     const withContributors = accepts.includes("contributor");
     const budget = byteLimit - clientLineBytes;
     const bytes = await loadHistory(ownerId, q, result, commentOrders, budget, withContributors);
-    if (withContributors)
-      await loadContributorContext(ownerId, q, result, newest.id, latest.send.createdAt, budget - bytes);
+    if (withContributors) await loadContributorContext(ownerId, q, result, newest.id, budget - bytes, withPdfPages);
     return result;
   });
 }

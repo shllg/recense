@@ -298,12 +298,13 @@ export async function loadContributorContext(
   q: Queries,
   result: Go,
   revisionId: string,
-  sentAt: number,
   available: number,
+  withPdfPages: boolean,
 ) {
   // Even the trim flag must fit without displacing feedback or retained history.
   if (available < contextTrimmedBytes) return;
   const { reviewId } = result;
+  const pageFilter = withPdfPages ? sql.empty() : sql`and json_extract(t.target, '$.kind') <> 'pdf-page'`;
   const joins = sql`
     join contributors co on co.owner_id = ${ownerId} and co.review_id = ${reviewId} and co.id = c.contributor_id
     join threads t on t.owner_id = ${ownerId} and t.review_id = ${reviewId} and t.id = c.thread_id
@@ -317,7 +318,7 @@ export async function loadContributorContext(
     from comments c indexed by comments_owner_review_send_idx
     ${joins}
     where c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.send_id is null
-      and c.author = 'contributor' and c.created_at <= ${sentAt} and t.state <> 'resolved'
+      and c.author = 'contributor' and t.state <> 'resolved' ${pageFilter}
       and not exists (
         select 1 from comments u where u.owner_id = ${ownerId} and u.review_id = ${reviewId}
           and u.thread_id = c.thread_id and u.author = 'user')
@@ -325,14 +326,19 @@ export async function loadContributorContext(
   `);
   if (!sizes.length) return;
   const kept: number[] = [];
-  let remaining = available - contextArrayBytes;
+  let fieldBytes = contextArrayBytes;
   for (const [order, bytes] of sizes) {
-    const cost = bytes + (kept.length ? 1 : 0);
-    // The last candidate needs no trim flag. Every entry costs more than the flag.
+    const nextBytes = fieldBytes + bytes + (kept.length ? 1 : 0);
+    // The trim flag counts against the take budget only. The last candidate needs no flag.
     const flag = kept.length + 1 < sizes.length ? contextTrimmedBytes : 0;
-    if (kept.length === LIMITS.itemContributorComments || cost + flag > remaining) break;
+    if (
+      kept.length === LIMITS.itemContributorComments ||
+      nextBytes > LIMITS.contributorContextBytes ||
+      nextBytes + flag > available
+    )
+      break;
     kept.push(order);
-    remaining -= cost;
+    fieldBytes = nextBytes;
   }
   if (kept.length < sizes.length) result.contributorContextTrimmed = true;
   if (!kept.length) return;

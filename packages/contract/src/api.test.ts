@@ -83,6 +83,7 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
     contributionMs: 240_000,
     contributorComments: 150,
     itemContributorComments: 600,
+    contributorContextBytes: 131072,
     contributorsPerGrant: 12,
     activeGrantsPerItem: 10,
     contributorLabelChars: 60,
