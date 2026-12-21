@@ -258,8 +258,11 @@ function identityText(node: HtmlNode): string {
     return `\u0000media${renderData(node).recenseMedia}`;
   // Only cards in otherwise empty blocks have children. Keep their fallback from
   // taking the identity of an existing caption or heading that names the file.
-  if (node.type === "element" && node.children.length && renderData(node).recensePdfPath)
-    return `\u0000pdf${JSON.stringify(renderData(node).recensePdfPath)}`;
+  if (node.type === "element" && node.children.length) {
+    const path = renderData(node).recensePdfPath;
+    // Protect the exact path from whitespace folding and Unicode normalization.
+    if (path) return `\u0000pdf${JSON.stringify(encodeURI(path))}`;
+  }
   if (node.type === "text") return node.value;
   return "children" in node ? node.children.map(identityText).join("") : "";
 }

@@ -1,4 +1,5 @@
 import { type DocSpanTarget, LIMITS, type Placement, type WriteupSpanTarget } from "@recense/contract";
+import { blockIdentity } from "../render/block-id.ts";
 import type { Block } from "../render/blocks.ts";
 import { normalizeText } from "../render/normalize.ts";
 import { firstTwoMatches } from "./search.ts";
@@ -56,8 +57,12 @@ export function placeTextSpan<B extends Pick<Block, "id" | "text" | "pdfCard"> &
   let result: ReturnType<typeof placed> | undefined;
   for (const block of blocks) {
     const text = normalizeText(block.text);
-    // A file name alone must not match the tail of another card's path.
-    if (block.pdfCard && (target.prefix !== "" || target.suffix !== "" || target.quote !== text)) continue;
+    if (block.pdfCard) {
+      if (target.prefix !== "" || target.suffix !== "" || target.quote !== text) continue;
+      // Different paths can normalize to the same quote. Compare the card hash
+      // without the document section or the occurrence suffix.
+      if (blockIdentity(block.id).slice(-8) !== blockIdentity(target.blockId).slice(-8)) continue;
+    }
     for (const range of spanCandidates(text, target)) {
       if (result) return { status: "unplaced", reason: "ambiguous" };
       result = placed(block, range);

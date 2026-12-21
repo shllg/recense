@@ -1,7 +1,9 @@
 import { expect, test, vi } from "vitest";
 import { markdownHeadings } from "../doc-headings.ts";
+import { markdownTitle } from "../doc-title.ts";
 import { headingLookups } from "../heading-lookups.ts";
 import { makeSpan, placeTextSpan } from "../place/span.ts";
+import { blockIdentity } from "./block-id.ts";
 import type { HtmlRoot } from "./blocks.ts";
 import { renderCommentHtml, renderDoc, renderMetadataBlocks } from "./markdown.ts";
 import { hardenLinks } from "./sanitize.ts";
@@ -100,6 +102,24 @@ test("card-only blocks keep their kind, markup, path and identity while mixed pr
   expect(await render()).toEqual(first);
 });
 
+test("PDF paths differing only in spaces keep distinct card ids and quotes across renders", async () => {
+  const paths = ["docs/A B.pdf", "docs/A  B.pdf"];
+  const resources = new Map(paths.map((path) => [path, new Map<string, string>()]));
+  const render = (source: string) => renderDoc(source, "docs/plan.md", undefined, resources);
+  // Markdown requires angle brackets around destinations with literal spaces.
+  const cards = await render("![](<A B.pdf>)\n\n![](<A  B.pdf>)");
+  expect(cards).toMatchObject(paths.map((text) => ({ text, pdfCard: true })));
+  const [first, second] = cards;
+  if (!first || !second) throw new Error("Missing card");
+  expect(blockIdentity(first.id)).not.toBe(blockIdentity(second.id));
+  const quote = makeSpan(first, 0, first.text.length);
+  const remaining = await render("![](<A  B.pdf>)");
+  expect(remaining[0]?.id).toBe(second.id);
+  expect(placeTextSpan(remaining, quote)).toEqual({ status: "unplaced", reason: "block-gone" });
+  const renamed = await renderDoc("![](<A B.pdf>)", "docs/renamed.md", undefined, resources);
+  expect(placeTextSpan(renamed, quote)).toMatchObject({ status: "placed", block: renamed[0] });
+});
+
 test("a removed PDF card's quote does not move to a same-named PDF in another folder", async () => {
   const paths = ["a/report.pdf", "b/report.pdf"];
   const resources = new Map(paths.map((path) => [path, new Map<string, string>()]));
@@ -172,6 +192,25 @@ test("markup in a PDF card's folder stays plain text in the server fallback", as
   const [card] = await renderDoc(`![](${encodeURI(path)})`, "plan.md", undefined, new Map([[path, new Map()]]));
   expect(card?.text).toBe(path);
   expect(card?.html).not.toContain("<img");
+});
+
+test.each(["#", "##"])("a PDF image alone in a %s heading contributes no heading or title", async (marker) => {
+  const source = `${marker} ![Spec](report.pdf)\n\n![Spec](report.pdf)`;
+  const metadata = await renderMetadataBlocks(source);
+  const rendered = await renderDoc(source, "plan.md", undefined, new Map([["report.pdf", new Map()]]));
+  expect(markdownHeadings(rendered)).toEqual(markdownHeadings(metadata));
+  expect(markdownHeadings(metadata)).toEqual([]);
+  expect(markdownTitle(rendered)).toBeUndefined();
+  expect(markdownTitle(metadata)).toBeUndefined();
+  expect(rendered).toMatchObject([{ kind: "paragraph", text: "report.pdf", pdfCard: true }]);
+});
+
+test("a heading keeps its text and title without turning a nested PDF image into a card", async () => {
+  const source = "# Design **![Spec](report.pdf)**";
+  const rendered = await renderDoc(source, "plan.md", undefined, new Map([["report.pdf", new Map()]]));
+  expect(markdownTitle(rendered)).toBe("Design");
+  expect(html(rendered)).toBe(html(await renderMetadataBlocks(source)));
+  expect(html(rendered)).not.toContain("recense-pdf-card");
 });
 
 test.each(["h1", "h2"])("a PDF image sharing an id with an %s keeps the metadata heading id", async (tag) => {

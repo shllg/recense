@@ -20,9 +20,11 @@ import {
   styleOf,
   write,
 } from "./dom.ts";
+import { TEXT_VISITS_MAX } from "./headings.ts";
 import type { ParentMessage } from "./messages.ts";
 import { holdPosition } from "./position.ts";
 
+const PDF_CARD_MAX = 200;
 type Reply = ParentMessage<"recense:pdf-embed">;
 type Card = {
   source: Node;
@@ -182,25 +184,28 @@ function removeCards() {
 }
 
 function* embedSources() {
-  const pending: Node[] = [document];
-  while (pending.length) {
-    const node = pending.pop() as Node;
-    const element = nodeType(node) === 1;
-    if (element && htmlElement(node)) {
+  const pending: Iterator<Node>[] = [children(document)[Symbol.iterator]()];
+  let visits = TEXT_VISITS_MAX;
+  while (pending.length && visits) {
+    const next = (pending[pending.length - 1] as Iterator<Node>).next();
+    if (next.done) {
+      pending.pop();
+      continue;
+    }
+    visits--;
+    const node = next.value;
+    if (nodeType(node) !== 1) continue;
+    if (htmlElement(node)) {
       const name = localName(node);
       if (name === "template" || name === "noscript") continue;
       const key = pdfEmbedAttribute(name, name === "iframe" && elementCall("hasAttribute", node, "srcdoc"));
       const raw = key && elementCall("getAttribute", node, key);
       if (raw) yield { node, raw };
     }
-    const branch = children(node);
-    for (let i = branch.length - 1; i >= 0; i--) {
-      const child = branch[i];
-      if (child && nodeType(child) === 1) pending.push(child);
-    }
+    pending.push(children(node)[Symbol.iterator]());
     // Visit an open shadow tree before the host's light children. Never follow slots twice.
-    const shadow = element && elementValue("shadowRoot", node);
-    if (shadow) pending.push(shadow);
+    const shadow = elementValue("shadowRoot", node);
+    if (shadow) pending.push(children(shadow)[Symbol.iterator]());
   }
 }
 
@@ -217,12 +222,15 @@ function findEmbeds(docs: ReadonlySet<string>) {
   } catch {
     return found;
   }
+  let count = 0;
   for (const { node, raw } of embedSources()) {
     const link = resolveDocLink(path, raw, docs);
     if (!link || !isPdfPath(link.path)) continue;
     const sources = found.get(link.path);
     if (sources) sources.push(node);
     else if (found.size < FRAME_LIMITS.resourcesPerRevision) found.set(link.path, [node]);
+    else continue;
+    if (++count === PDF_CARD_MAX) break;
   }
   return found;
 }

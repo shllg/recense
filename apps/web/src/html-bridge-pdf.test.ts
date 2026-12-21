@@ -275,6 +275,26 @@ test("clobbered document, parent and source methods cannot redirect a PDF previe
   expect(replaced).not.toHaveBeenCalled();
 });
 
+test("only the first 200 copies of a PDF get cards and the bridge requests the path once", () => {
+  const b = bridge('<embed src="Garden%20guide.PDF" style="display:inline-block">'.repeat(250));
+  b.message(docs);
+  expect(b.post).toHaveBeenLastCalledWith({ type: "recense:pdf-embeds", request: 1, paths: [path] }, "*");
+  expect(b.document.querySelectorAll(marker)).toHaveLength(200);
+  const sources = b.document.querySelectorAll<HTMLElement>("embed");
+  expect(sources[199]?.style.display).toBe("none");
+  expect(sources[200]?.style.display).toBe("inline-block");
+  expect(sources[200]?.previousElementSibling).toBe(sources[199]);
+});
+
+test("the PDF scan stops after the node visit limit even when skipped nodes fill the tree", () => {
+  const filler = "<!-- skipped -->".repeat(100000);
+  const b = bridge(`<body><embed src="../other.pdf">${filler}<embed src="Garden%20guide.PDF"></body>`);
+  expect(b.document.body.childNodes.length).toBeGreaterThan(100000);
+  b.message(docs);
+  expect(b.post).toHaveBeenLastCalledWith({ type: "recense:pdf-embeds", request: 1, paths: ["other.pdf"] }, "*");
+  expect(b.document.querySelectorAll(marker)).toHaveLength(1);
+});
+
 test("the path limit still permits later copies of a listed PDF", () => {
   const paths = Array.from({ length: LIMITS.resourcesPerRevision + 1 }, (_, i) => `${i}.pdf`);
   const b = bridge([...paths, paths[0]].map((path) => `<embed src="../${path}">`).join(""));

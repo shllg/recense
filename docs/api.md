@@ -2058,6 +2058,7 @@ ones, so marks are a reading aid, not proof.
 For PDF previews the bridge scans HTML `embed[src]`, `object[data]` and `iframe[src]` without
 `srcdoc`, including open declarative shadow roots. A document `<base href>` disables previews.
 Only a relative reference resolving through the same resolver to a known PDF path gets a card.
+The bridge shows at most 200 PDF cards per doc and leaves later embeds as they are.
 The bridge hides the source in place and puts a fixed-size button in a closed shadow root before
 it. Activation sends `recense:navigate` with that path and an empty fragment to open page 1.
 
