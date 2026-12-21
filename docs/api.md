@@ -4113,6 +4113,8 @@ fields under Targets and placement with the following rules.
   one space and trims both ends. The normalized quote must have exactly one literal match in
   the normalized plain text of the named block, HTML doc or topic part. Markdown markers,
   link URLs and backslash escapes added by the item read are not part of that text.
+  Topic summaries, code and HTML page text appear in the read as they are matched.
+  A table block's text joins cells without a separator, so keep the quote within one cell.
   An empty or overlong normalized quote (over `quoteChars`) or no match gives `quote-missing`.
   Multiple matches give `quote-repeated`. The server stores the normalized quote and derives
   up to 32 characters of context on each side.

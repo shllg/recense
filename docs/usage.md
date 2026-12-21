@@ -393,8 +393,9 @@ recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111'
 
 Suppose `recense read` shows `Retry **every** request after a timeout.` in revision 2.
 The agent copies the block ID and quotes plain words that appear exactly once in that block.
-It leaves out Markdown markers, link URLs and backslash escapes, so the quote in
-`opinion.json` is `Retry every request`.
+It leaves out the Markdown markers, link URLs and backslash escapes that the read adds to
+writeup and Markdown doc text. It quotes code, HTML page text and topic summaries exactly
+as shown. In this example, the quote in `opinion.json` is `Retry every request`.
 
 ```json
 {

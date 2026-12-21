@@ -116,7 +116,10 @@ const topic = { kind: "topic", slug: "soil" };
 const part = { ...topic, part: "summary", quote: "moisture" };
 const notes = (targets: unknown[]) => targets.map((target, i) => ({ target, body: `Garden note ${i}.` }));
 
-async function garden(next = "seed\nwet\nleaf\n") {
+async function garden(
+  next = "seed\nwet\nleaf\n",
+  topicText = { title: "Soil moisture", summary: "Check moisture often." },
+) {
   const blob = (text: string) => f.deps.blobs.put(f.ownerId, Buffer.from(text), "text/plain");
   const doc = { role: "doc", oldPath: null, oldBlob: null, flag: null };
   const response = await f.request(
@@ -129,7 +132,7 @@ async function garden(next = "seed\nwet\nleaf\n") {
       branch: null,
       head: null,
       title: "Garden",
-      topics: [{ slug: topic.slug, title: "Soil moisture", summary: "Check moisture often.", importance: 10 }],
+      topics: [{ slug: topic.slug, ...topicText, importance: 10 }],
       writeup: {
         overview: "Plant **seeds** in soil. Soil needs soil.",
         tldr: "",
@@ -539,6 +542,39 @@ test("second opinions match plain words and keep markers that occur literally in
     { quote: "user_id" },
     { quote: "**raw**" },
   ]);
+});
+
+test("topic quotes keep summary backticks and omit the read's escapes in titles", async () => {
+  const text = { title: "Parse soil_data", summary: "Adds `parseSoil` to the parser." };
+  const { reviewId } = await garden(undefined, text);
+  const item = ItemRead.parse(await (await f.importRequest(`/reviews/${reviewId}/read-item`, {})).json());
+  expect(item.markdown).toContain("### Parse soil\\_data");
+  expect(item.markdown).toContain(`> ${text.summary}`);
+
+  const { code } = await issue(reviewId);
+  const title = { ...topic, part: "title", quote: text.title };
+  const summary = { ...topic, part: "summary", quote: text.summary };
+  const targets = [title, summary, { ...summary, quote: "Adds parseSoil to the parser." }];
+  const result = await contribute({ code, revision: 1, label, comments: notes(targets) }, reviewId);
+  expect(result.refused).toMatchObject([{ at: 2, reason: "quote-missing" }]);
+  expect(result.posted.map(({ at }) => at)).toEqual([0, 1]);
+  const { threads } = await view(reviewId);
+  expect(result.posted.map(({ threadId }) => threads.find((t) => t.id === threadId))).toMatchObject([
+    { target: title, placement: { status: "placed" } },
+    { target: summary, placement: { status: "placed" } },
+  ]);
+});
+
+test("second opinions place literal asterisks in fenced code", async () => {
+  const overview = "```text\n**seeds**\n```";
+  const { reviewId } = await publishReview(f, { writeup: { overview, tldr: "", decisions: null, topics: {} } });
+  const block = required((await view(reviewId)).writeup.sections[0]?.blocks[0]);
+  expect(block.kind).toBe("code");
+  const { code } = await issue(reviewId);
+  const target = { kind: "writeup-span", blockId: block.id, quote: "**seeds**" };
+  const result = await contribute({ code, revision: 1, label, comments: notes([target]) }, reviewId);
+  expect(result.refused).toEqual([]);
+  expect((await view(reviewId)).threads).toMatchObject([{ target, placement: { status: "placed" } }]);
 });
 
 test("a failed first placement refuses one target even after its quote or range checked out", async () => {
