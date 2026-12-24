@@ -442,13 +442,43 @@ test("with no agent waiting, the notice shows the fallback at once and asks the 
   expect(reviewRefetches()).toBe(2);
 });
 
-test("Sent on an approved review reports no waiting agent without offering How to resume", async () => {
-  mount({ agent: idle, approved: true });
+test("an approved review keeps How to resume after Sent expires until the agent picks up", async () => {
+  const props = { agent: idle, approved: true, lifecycle: { ...lifecycle, state: "approved" as const } };
+  const { update } = mount(props);
   await send();
   const toast = within(sentNotice());
   expect(toast.getByText("Sent")).toBeTruthy();
   expect(toast.getByText(idleText)).toBeTruthy();
-  expect(toast.queryByRole("button", { name: "How to resume" })).toBeNull();
+  expect(resumeAction()).toBeTruthy();
+  await settle(8000);
+  expect(sentNotice().textContent).toBe("");
+  expect(screen.getByRole("button", { name: "How to resume" })).toBeTruthy();
+  fireEvent.click(within(await openActions()).getByRole("menuitem", { name: "How to resume" }));
+  await settle();
+  expect(within(screen.getByRole("alertdialog", { name: "How to resume" })).getByText(command)).toBeTruthy();
+
+  update({ ...props, agent: { ...idle, pendingSend: false, pickedUpAt: pickedAt } });
+  await settle();
+  expect(toast.getByText(pickedText)).toBeTruthy();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: "How to resume" })).toBeNull();
+  expect(screen.queryByText(/No agent waiting/)).toBeNull();
+  expect(
+    within(await openActions())
+      .getByRole("menuitem", { name: "How to resume" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+});
+
+test("the phone Send sheet keeps the resume command after Sent expires on an approved review", async () => {
+  mount({ agent: idle, approved: true, phone: true });
+  await send(true);
+  await settle(8000);
+  expect(sentNotice().textContent).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const sheet = within(screen.getByRole("dialog", { name: "Send feedback" }));
+  expect(sheet.getByText(idleText)).toBeTruthy();
+  expect(sheet.getByText(command)).toBeTruthy();
 });
 
 test("Sent keeps the wait status at Send time while its resume action follows the bar", async () => {
@@ -1014,28 +1044,32 @@ test("on the phone, Sent appears during the sheet exit and leaves focus with the
 
 const lostText = "recense cannot reach its server.";
 
-test("an approved review shows the lost warning after its deadline toast expires during reconnect and refetch", async () => {
+test("an approved review offers resume at the deadline and on connection loss after the toast expires", async () => {
   const reconnect = Promise.withResolvers<boolean>();
   vi.mocked(reconnectReviewEvents).mockReturnValueOnce(reconnect.promise);
   probe.mode = "hang";
   mountProbe();
   mount({ agent: waiting, approved: true });
   await send();
+  expect(within(sentNotice()).queryByRole("button", { name: "How to resume" })).toBeNull();
   await settle(HANDOFF_WAIT_MS);
   expect(within(sentNotice()).getByText(deadlineText)).toBeTruthy();
-  await settle(3000);
+  expect(resumeAction()).toBeTruthy();
+  await settle(7800);
   await act(async () => reconnect.resolve(false));
   await settle(200);
   expect(sentNotice().textContent).toBe("");
   await settle(HANDOFF_REFETCH_MS - 200);
   expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
+  expect(resumeAction()).toBeTruthy();
 });
 
-test("an approved review keeps the deadline and lost warnings without a resume action", async () => {
+test("retirement without a release date keeps the deadline and short lost warnings without a resume action", async () => {
   probe.mode = "hang";
   mountProbe();
-  mount({ agent: waiting, approved: true });
+  const { update } = mount({ agent: waiting, lifecycle });
   await send();
+  update({ agent: idle, lifecycle: { ...lifecycle, state: "settled" } });
   const toast = within(sentNotice());
   await settle(HANDOFF_WAIT_MS);
   expect(toast.getByText(deadlineText)).toBeTruthy();

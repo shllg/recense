@@ -5,8 +5,10 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { draftKey, saveDraft } from "../../lib/drafts.ts";
 import { createLayoutStore } from "../../lib/layout-store.ts";
-import { DiffPane } from "./DiffPane.tsx";
+import { DiffPane, type DiffPaneProps } from "./DiffPane.tsx";
+import { linesTarget } from "./linesTarget.ts";
 import { parsePair } from "./parse.worker.ts";
 import type { DiffParser } from "./parse-client.ts";
 
@@ -103,6 +105,37 @@ test("a note on unchanged lines expands collapsed context on both ends of its ra
   expect(shadow?.querySelector('slot[name="annotation-additions-45"]')).toBeTruthy();
   expect(shadow?.textContent).toContain("line 40");
 });
+
+test.each([
+  { noteStart: undefined, firstLine: 90 },
+  { noteStart: 98, firstLine: 90 },
+  { noteStart: 80, firstLine: 80 },
+])(
+  "a resumed range draft reveals line $firstLine in collapsed context (note starts at $noteStart)",
+  async ({ noteStart, firstLine }) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    const lines = Array.from({ length: 110 }, (_, i) => `line ${i + 1}`);
+    const changed = lines.with(99, "changed").join("\n");
+    fetchMock.mockImplementation(
+      async (path: string) => new Response(path.endsWith("/new") ? changed : lines.join("\n")),
+    );
+    const value = file({
+      notes: noteStart ? [{ id: crypto.randomUUID(), side: "new", start: noteStart, end: 99, summary: "Context" }] : [],
+    });
+    const range = linesTarget(value, "new", 90, 99, changed);
+    if ("error" in range) throw new Error(range.error);
+    const key = draftKey(reviewId, range);
+    saveDraft(key, "Check this range");
+    await mount(revision([value], []), { resume: { key, target: range } });
+    near("new.txt");
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("Check this range").closest('[slot="annotation-additions-99"]')).toBeTruthy(),
+    );
+    const shadow = document.querySelector("diffs-container")?.shadowRoot;
+    expect(shadow?.querySelector(`[data-line="${firstLine}"]`)?.textContent).toBe(`line ${firstLine}`);
+  },
+);
+
 const hostileComment = "<script>alert(1)</script><img src=x onerror=alert(1)><svg onload=alert(1)>javascript:alert(1)";
 const file = (values: Partial<FileView> = {}): FileView => ({
   id: crypto.randomUUID(),
@@ -154,16 +187,17 @@ let client: QueryClient;
 let callbacks: Map<Element, (entries: Partial<IntersectionObserverEntry>[]) => void>;
 let fetchMock: ReturnType<typeof vi.fn>;
 const originalBounds = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect");
-function Pane({ parser = parsePair }: { parser?: DiffParser }) {
+type PaneProps = Pick<DiffPaneProps, "parser" | "resume">;
+function Pane({ parser = parsePair, resume }: PaneProps) {
   const { data } = useQuery<RevisionView>({ queryKey: ["test-revision"], staleTime: Infinity, enabled: false });
-  return data && <DiffPane reviewId={reviewId} revision={data} parser={parser} />;
+  return data && <DiffPane reviewId={reviewId} revision={data} parser={parser} resume={resume} />;
 }
-async function mount(value: RevisionView, parser?: DiffParser) {
+async function mount(value: RevisionView, props: PaneProps = {}) {
   client.setQueryData(["test-revision"], value);
   const root = createRootRoute({
     component: () => (
       <QueryClientProvider client={client}>
-        <Pane parser={parser} />
+        <Pane {...props} />
       </QueryClientProvider>
     ),
   });
@@ -642,10 +676,9 @@ test("R8 fix4 returning to an inline replacement preserves focus and text outsid
   const parser = vi.fn<DiffParser>((pair) => (pair.newFile?.name === "new.txt" ? pending.promise : parsePair(pair)));
   const value = thread("Reply in file A");
   value.comments = value.comments.map((comment) => ({ ...comment, sent: true, sentOn: 1 }));
-  await mount(
-    revision([file(), file({ path: "other.txt", oldPath: null, status: "modified", order: 1 })], [value]),
+  await mount(revision([file(), file({ path: "other.txt", oldPath: null, status: "modified", order: 1 })], [value]), {
     parser,
-  );
+  });
   near("new.txt");
   await waitFor(() => expect(parser).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByRole("button", { name: "Reply" }));

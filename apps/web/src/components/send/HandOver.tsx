@@ -262,12 +262,16 @@ export function useHandOver({
 }) {
   const entry = useHandoffNotice(reviewId);
   const stage = useHandoffStage(entry, agent);
-  const showNote = showsHandOver({ approved, retired: lifecycle?.state === "settled", releasedAt: agent.releasedAt });
+  const pending = stage === "pickedUp" ? undefined : entry?.id;
+  const showNote = showsHandOver({
+    approved: approved && pending === undefined,
+    retired: lifecycle?.state === "settled",
+    releasedAt: agent.releasedAt,
+  });
   const canResume = showNote && (!agent.agentWaiting || stage === "deadline" || stage === "lost");
   const reason = stage && canResume ? resumeText[stage] : undefined;
 
   const [resume, setResume] = useState<{ from: "bar" | "toast"; origin?: MenuOrigin; pending?: number }>();
-  const pending = stage === "pickedUp" ? undefined : entry?.id;
   const openResume = (origin?: MenuOrigin) => setResume({ from: "bar", origin, pending });
   const fromToast = useCallback(() => setResume({ from: "toast", pending }), [pending]);
   // The menu can finish closing after a layout change. A pick-up also retires

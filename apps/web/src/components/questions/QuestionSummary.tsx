@@ -60,10 +60,10 @@ function SummarySend({
   const hidden = !deck.length && !removed.length && !unsentCount && !showDrafts && !retryFeedback;
   const hadFocus = useRef(false);
   useLayoutEffect(() => {
-    if (!hidden) return;
+    if (unsentCount > 0) return;
     if (hadFocus.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
     hadFocus.current = false;
-  }, [hidden, heading]);
+  }, [unsentCount, heading]);
   if (hidden) return null;
   return (
     <div className="space-y-2">
@@ -76,7 +76,7 @@ function SummarySend({
         loading={send.sending}
         aria-describedby={reason ? id : send.olderReason ? olderId : undefined}
         onClick={(event) => {
-          // Disabling Send can blur it before the refreshed summary removes it.
+          // Disabling Send can blur it even when skipped questions keep it on screen.
           hadFocus.current = document.activeElement === event.currentTarget;
           void send.submit("go");
         }}
@@ -161,7 +161,7 @@ export function QuestionSummary(props: SummaryProps) {
     >
       {deck.length || removed.length ? (
         <>
-          <h2 className="[font:var(--type-h2)]">
+          <h2 ref={heading} tabIndex={-1} className="outline-none [font:var(--type-h2)]">
             {deck.length - later + removed.length} answered · {later} for later
           </h2>
           <ol>

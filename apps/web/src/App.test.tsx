@@ -5234,7 +5234,7 @@ function openAsk(
 const askCard = (n: number) => screen.findByRole("region", { name: `Question ${n} of 5` });
 const askButton = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
 
-test("the full-screen phone Ask omits How to resume from Sent after approval", async () => {
+test("the full-screen phone Ask opens the resume command from Sent after approval", async () => {
   width = 390;
   review = { ...item, kind: "ask", state: "approved", unsentCount: 0 };
   openingRevision({ questionSet: askFixture().set, writeup: { sections: [] } });
@@ -5242,8 +5242,10 @@ test("the full-screen phone Ask omits How to resume from Sent after approval", a
   await askCard(1);
   expect(screen.getByRole("link", { name: "Close questions" })).toBeTruthy();
   act(() => openHandoffNotice(id, { waited: false, pickedUpAt: null, newestRevision: 1 }));
-  await sentToast();
-  expect(screen.queryByRole("button", { name: "How to resume" })).toBeNull();
+  const toast = within((await sentToast()).closest('[role="status"]') as HTMLElement);
+  fireEvent.click(toast.getByRole("button", { name: "How to resume" }));
+  const dialog = screen.getByRole("alertdialog", { name: "How to resume" });
+  expect(within(dialog).getByText(`/recense:recense-feedback ${id}`)).toBeTruthy();
 });
 
 test("phone Ask fills the page, saves all four answer types and sends directly from its summary", async () => {
@@ -7550,6 +7552,27 @@ test("split mode shows Questions beside the diff at tab=diff", async () => {
   mount(`/r/${id}?tab=diff`);
   await waitFor(() => expect(document.querySelector(".em-diff-pane")).toBeTruthy());
   expect(screen.getByTestId("reading-pane").contains(await askCard(1))).toBe(true);
+});
+
+test("a full-screen phone Ask returns focus to the summary heading after Send with a question left for later", async () => {
+  openAsk(390, "", ({ set }) => {
+    set.questions = set.questions.filter((q) => q.type === "yes-no");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Yes" }));
+  await screen.findByRole("region", { name: "Question 2 of 2" });
+  fireEvent.click(askButton("Later"));
+  const send = await screen.findByRole<HTMLButtonElement>("button", { name: "Send 1 answer" });
+  act(() => send.focus());
+  act(() => {
+    fireEvent.click(send);
+    // Simulate the browser's blur before Happy DOM starts ignoring blur on the disabled button.
+    send.blur();
+  });
+  expect(send.disabled).toBe(true);
+  await sentToast();
+  const heading = await screen.findByRole("heading", { name: "0 answered · 1 for later" });
+  expect(askButton("Send answers").disabled).toBe(true);
+  expect(document.activeElement).toBe(heading);
 });
 
 test.each(["Send", "Open comments"])("an empty phone deck sends its last comment with focus on %s", async (control) => {

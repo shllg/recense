@@ -654,7 +654,8 @@ function FileBody({
   const annotations: Annotation[] = [...grouped].map(([key, group]) => ({
     side: group.side,
     lineNumber: group.lineNumber,
-    startLine: group.startLine,
+    startLine:
+      selected && key === selectedKey ? Math.min(group.startLine ?? selected.start, selected.start) : group.startLine,
     metadata: (
       <div className="em-diff-annotation">
         {slots.has(key) && (
