@@ -89,21 +89,30 @@ export function Toast({ title, description, tone = "neutral", action, onClose }:
 // Only affect the caller's own toast, and only while it is still visible.
 interface ToastHandle {
   close: () => void;
-  replace: (message: ToastMessage) => void;
+  replace: (message: ToastMessage) => boolean;
 }
 const ToastContext = createContext<{ show: (message: ToastMessage) => ToastHandle } | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const nextId = useRef(0);
+  const shown = useRef<ToastHandle | null>(null);
   const [toast, setToast] = useState<{ id: number; message: ToastMessage; close: () => void } | null>(null);
   const show = useCallback((message: ToastMessage) => {
-    const close = () => setToast((current) => (current?.close === close ? null : current));
-    const replace = (message: ToastMessage) => {
-      const id = ++nextId.current;
-      setToast((current) => (current?.close === close ? { id, message, close } : current));
+    const handle: ToastHandle = {
+      close() {
+        if (shown.current !== handle) return;
+        shown.current = null;
+        setToast(null);
+      },
+      replace(message) {
+        if (shown.current !== handle) return false;
+        setToast({ id: ++nextId.current, message, close: handle.close });
+        return true;
+      },
     };
-    setToast({ id: ++nextId.current, message, close });
-    return { close, replace };
+    shown.current = handle;
+    handle.replace(message);
+    return handle;
   }, []);
   const context = useMemo(() => ({ show }), [show]);
   return (

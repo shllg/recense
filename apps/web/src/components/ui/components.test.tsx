@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { Check, ChevronRight, Search } from "lucide-react";
 import { createRef, type ReactNode, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -1150,6 +1150,29 @@ test("Toast updates a persistent status region and expires after exactly 3.2 sec
   expect(screen.getByRole("status")).toBeTruthy();
   act(() => vi.advanceTimersByTime(1));
   expect(screen.getByRole("status")).toBe(region);
+  expect(region.textContent).toBe("");
+});
+
+test("a toast handle reports whether it replaced a visible toast and cannot revive an expired one", () => {
+  vi.useFakeTimers();
+  const { result } = renderHook(useToast, { wrapper: ToastProvider });
+  let toast: ReturnType<typeof result.current.show>;
+  act(() => {
+    const previous = result.current.show({ title: "Editing" });
+    toast = result.current.show({ title: "Saving" });
+    expect(previous.replace({ title: "Discarded" })).toBe(false);
+    previous.close();
+  });
+  act(() => {
+    expect(toast.replace({ title: "Saved" })).toBe(true);
+  });
+  const region = screen.getByRole("status");
+  expect(region.textContent).toBe("Saved");
+  act(() => vi.advanceTimersByTime(3200));
+  expect(region.textContent).toBe("");
+  act(() => {
+    expect(toast.replace({ title: "Too late" })).toBe(false);
+  });
   expect(region.textContent).toBe("");
 });
 

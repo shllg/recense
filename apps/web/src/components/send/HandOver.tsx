@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { notifyManager, type QueryCacheNotifyEvent, useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -9,6 +9,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { reconnectReviewEvents } from "../../lib/event-stream.ts";
 import {
@@ -136,7 +137,9 @@ function handoffMessage(stage: HandoffStage, waited: boolean, resume?: () => voi
     case "lost":
       return {
         title: lostText,
-        description: "A pick-up may not show here. If no agent has it yet, hand it over with How to resume.",
+        description: action
+          ? "A pick-up may not show here. If no agent has it yet, hand it over with How to resume."
+          : "A pick-up may not show here.",
         tone: "danger",
         action,
       };
@@ -175,13 +178,64 @@ function useHandoffStage(entry: HandoffNotice | undefined, agent: SendAgent): Ha
   return pickedUp ? "pickedUp" : entry.lost ? "lost" : elapsed === id ? "deadline" : "sent";
 }
 
-// Start the visit even when the review has no cached data. A failed refetch
-// leaves dataUpdatedAt unchanged, so the first successful one still counts.
+// Manual cache writes such as an approval tell us nothing about the server's latest review.
+function isReviewFetch(event: QueryCacheNotifyEvent, reviewId: string) {
+  const key = event.query.queryKey;
+  return (
+    event.type === "updated" &&
+    event.action.type === "success" &&
+    !event.action.manual &&
+    key.length === 2 &&
+    key[0] === "review" &&
+    key[1] === reviewId
+  );
+}
+
 const FetchedSinceArrival = createContext(true);
 
-export function ReviewArrival({ dataUpdatedAt, children }: { dataUpdatedAt: number; children: ReactNode }) {
-  const [mountedAt] = useState(Date.now);
-  return <FetchedSinceArrival value={dataUpdatedAt > mountedAt}>{children}</FetchedSinceArrival>;
+// A manual write and the fetch can share a timestamp. Record the fetch immediately,
+// but notify React in the same batch as useQuery so the manual data can't end the visit's quiet window.
+function createFirstReviewFetch() {
+  let fetchedAt: number | undefined;
+  let notify: (() => void) | undefined;
+  return {
+    snapshot: () => fetchedAt,
+    subscribe(listener: () => void) {
+      notify = listener;
+      return () => {
+        notify = undefined;
+      };
+    },
+    record(updatedAt: number) {
+      fetchedAt ??= updatedAt;
+      notifyManager.schedule(() => notify?.());
+    },
+  };
+}
+
+export function ReviewArrival({
+  reviewId,
+  dataUpdatedAt,
+  children,
+}: {
+  reviewId: string;
+  dataUpdatedAt: number;
+  children: ReactNode;
+}) {
+  const client = useQueryClient();
+  const [firstFetch] = useState(createFirstReviewFetch);
+  useLayoutEffect(() => {
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
+      if (!isReviewFetch(event, reviewId)) return;
+      unsubscribe();
+      firstFetch.record(event.query.state.dataUpdatedAt);
+    });
+    return unsubscribe;
+  }, [client, reviewId, firstFetch]);
+  // The cache can notify us before the route renders the fetched review.
+  const firstFetchAt = useSyncExternalStore(firstFetch.subscribe, firstFetch.snapshot);
+  const fetched = firstFetchAt !== undefined && dataUpdatedAt >= firstFetchAt;
+  return <FetchedSinceArrival value={fetched}>{children}</FetchedSinceArrival>;
 }
 
 interface HandOverProps {
@@ -266,11 +320,11 @@ function useHandoffToast(reviewId: string, entry?: HandoffNotice, stage?: Handof
       if (current?.stage !== stage || current.resume === resume) return;
     }
     const message = handoffMessage(stage, waited, resume);
-    // A deadline reached while away left no toast for a new connection warning to replace.
-    if (mode === "show" || (!current && stage === "lost")) notice.current = { stage, resume, toast: show(message) };
-    else if (current) {
-      current.toast.replace(message);
+    if (mode !== "show" && current?.toast.replace(message)) {
       notice.current = { stage, resume, toast: current.toast };
+    } else if (mode) {
+      // Only a new stage can open a toast after the previous one closed.
+      notice.current = { stage, resume, toast: show(message) };
     }
   }, [reviewId, id, waited, stage, fetched, resume, show]);
 }
@@ -287,16 +341,7 @@ function HandoffTracker({ reviewId, entry, stage }: { reviewId: string; entry: H
   useEffect(() => {
     if (!lost) return;
     return client.getQueryCache().subscribe((event) => {
-      const [name, queryReviewId] = event.query.queryKey;
-      // A manual write (setQueryData, such as the accepted-Send update) is not a fetch: it proves nothing.
-      if (
-        name === "review" &&
-        queryReviewId === reviewId &&
-        event.type === "updated" &&
-        event.action.type === "success" &&
-        !event.action.manual
-      )
-        markHandoffNotice(reviewId, id, { lost: false });
+      if (isReviewFetch(event, reviewId)) markHandoffNotice(reviewId, id, { lost: false });
     });
   }, [lost, client, reviewId, id]);
   useEffect(() => {

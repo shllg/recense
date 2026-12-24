@@ -577,7 +577,7 @@ export function ReviewPage() {
   return (
     <AppFrame review={{ linksReady, id: reviewId, questionsFullscreen }}>
       <PaneFrame inbox={<ReviewInbox collapsed={collapsed} onCollapsedChange={setCollapsed} />}>
-        <ReviewArrival key={reviewId} dataUpdatedAt={query.dataUpdatedAt}>
+        <ReviewArrival key={reviewId} reviewId={reviewId} dataUpdatedAt={query.dataUpdatedAt}>
           {content}
         </ReviewArrival>
       </PaneFrame>

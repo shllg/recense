@@ -461,6 +461,9 @@ test("Sent keeps the wait status at Send time while its resume action follows th
   update({ agent: idle });
   expect(resumeAction()).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "How to resume" })).toHaveLength(2);
+  fireEvent.click(within(sentNotice()).getByRole("button", { name: "Dismiss" }));
+  update({ agent: waiting });
+  expect(sentNotice().textContent).toBe("");
 });
 
 test("after 15 seconds without a pick-up the notice refetches once, then shows the fallback", async () => {
@@ -490,16 +493,19 @@ test("a late pick-up switches the open notice and then closes it", async () => {
   expect(sentNotice().textContent).toBe("");
 });
 
-test("a pick-up after the deadline toast expires does not open a third toast", async () => {
+test.each(["visible", "expired", "dismissed"])("a pick-up toasts when the deadline toast is %s", async (status) => {
   const { update } = mount({ agent: waiting });
   await send();
   await settle(HANDOFF_WAIT_MS);
-  expect(screen.getByText(deadlineText)).toBeTruthy();
-  await settle(8000);
-  expect(sentNotice().textContent).toBe("");
+  const notice = sentNotice();
+  expect(within(notice).getByText(deadlineText)).toBeTruthy();
+  expect(resumeAction()).toBeTruthy();
+  if (status === "expired") await settle(8000);
+  if (status === "dismissed") fireEvent.click(within(notice).getByRole("button", { name: "Dismiss" }));
+  if (status !== "visible") expect(notice.textContent).toBe("");
   update({ agent: { ...waiting, pickedUpAt: pickedAt } });
   expect(getHandoffNotice(reviewId)?.pickedUp).toBe(true);
-  expect(sentNotice().textContent).toBe("");
+  expect(notice.textContent).toBe(pickedText);
 });
 
 test("a pickedUpAt from an earlier Send never counts as a pick-up", async () => {
@@ -731,14 +737,90 @@ test("returning before the fallback deadline waits only the time left since Send
   expect(reconnectReviewEvents).toHaveBeenCalledOnce();
 });
 
+const cachedReview = { ...waiting, id: reviewId, state: "open", revisions: [{ seq: 3 }] };
+const pickedReview = { ...cachedReview, agentWaiting: false, pendingSend: false, pickedUpAt: pickedAt };
+
+function ReturningReview({ queryFn }: { queryFn: QueryFunction<typeof cachedReview> }) {
+  const { data, dataUpdatedAt } = useQuery({
+    queryKey: ["review", reviewId],
+    queryFn,
+    initialData: cachedReview,
+    initialDataUpdatedAt: 0,
+  });
+  return (
+    <ReviewArrival reviewId={reviewId} dataUpdatedAt={dataUpdatedAt}>
+      <ReviewBar agent={data} approved={data.state === "approved"} unsentCount={0} />
+    </ReviewArrival>
+  );
+}
+
+function returnToReview(queryFn: QueryFunction<typeof cachedReview>) {
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <ReturningReview queryFn={queryFn} />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+test.each(["in the same millisecond", "later"])(
+  "after a failed mount refetch, an approval leaves a pick-up fetched %s silent",
+  async (when) => {
+    openHandoffNotice(reviewId, { waited: true, pickedUpAt: null, newestRevision: 3 });
+    const retry = Promise.withResolvers<typeof cachedReview>();
+    returnToReview(vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockReturnValue(retry.promise));
+    await settle(1);
+    expect(client.getQueryState(["review", reviewId])?.status).toBe("error");
+    if (when === "in the same millisecond") vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    approve("Approve revision 3");
+    await settle(1);
+    expect(screen.getByRole("button", { name: "Approved" })).toBeTruthy();
+    expect(sentNotice().textContent).toBe("Approved revision 3");
+    await act(async () => retry.resolve({ ...pickedReview, state: "approved" }));
+    await settle(1);
+    expect(getHandoffNotice(reviewId)?.pickedUp).toBe(true);
+    expect(sentNotice().textContent).toBe("Approved revision 3");
+  },
+);
+
+test("a successful refetch in the same millisecond as mounting lets a later pick-up toast", async () => {
+  vi.setSystemTime(new Date("2026-03-05T11:59:59.000Z"));
+  const mountedAt = Date.now();
+  openHandoffNotice(reviewId, { waited: true, pickedUpAt: null, newestRevision: 3 });
+  returnToReview(vi.fn().mockResolvedValueOnce(cachedReview).mockResolvedValue(pickedReview));
+  await settle(1);
+  expect(client.getQueryState(["review", reviewId])?.dataUpdatedAt).toBe(mountedAt);
+  expect(sentNotice().textContent).toBe("");
+  await act(() => client.refetchQueries({ queryKey: ["review", reviewId] }));
+  await settle(1);
+  expect(sentNotice().textContent).toBe(pickedText);
+});
+
+test("a deadline passed while away stays silent but a pick-up after the return fetch toasts", async () => {
+  openHandoffNotice(reviewId, { waited: true, pickedUpAt: null, newestRevision: 3 });
+  await settle(HANDOFF_WAIT_MS);
+  const refetch = Promise.withResolvers<typeof cachedReview>();
+  const fetchReview = vi.fn().mockReturnValue(refetch.promise);
+  returnToReview(fetchReview);
+  await settle(1);
+  expect(sentNotice().textContent).toBe("");
+  await act(async () => refetch.resolve(cachedReview));
+  await settle(1);
+  expect(sentNotice().textContent).toBe("");
+  fetchReview.mockResolvedValue(pickedReview);
+  await act(() => client.refetchQueries({ queryKey: ["review", reviewId] }));
+  await settle(1);
+  expect(sentNotice().textContent).toBe(pickedText);
+});
+
 test.each(["before", "after"])(
   "returning %s the deadline with a stalled refetch announces only warnings reached during this visit",
   async (when) => {
     openHandoffNotice(reviewId, { waited: true, pickedUpAt: null, newestRevision: 3 });
     if (when === "after") await settle(HANDOFF_WAIT_MS);
-    probe.mode = "hang";
-    mountProbe();
-    const view = render(<ReviewArrival dataUpdatedAt={0}>{tree({ agent: waiting })}</ReviewArrival>);
+    const refetch = Promise.withResolvers<typeof cachedReview>();
+    returnToReview(() => refetch.promise);
     await settle();
     expect(sentNotice().textContent).toBe("");
     if (when === "before") {
@@ -748,9 +830,8 @@ test.each(["before", "after"])(
     await settle(HANDOFF_REFETCH_MS);
     expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
     expect(resumeAction()).toBeTruthy();
-    view.rerender(
-      <ReviewArrival dataUpdatedAt={Date.now()}>{tree({ agent: { ...waiting, pickedUpAt: pickedAt } })}</ReviewArrival>,
-    );
+    await act(async () => refetch.resolve(pickedReview));
+    await settle(1);
     expect(getHandoffNotice(reviewId)?.pickedUp).toBe(true);
     expect(sentNotice().textContent).toBe("");
   },
@@ -933,6 +1014,23 @@ test("on the phone, Sent appears during the sheet exit and leaves focus with the
 
 const lostText = "recense cannot reach its server.";
 
+test("an approved review shows the lost warning after its deadline toast expires during reconnect and refetch", async () => {
+  const reconnect = Promise.withResolvers<boolean>();
+  vi.mocked(reconnectReviewEvents).mockReturnValueOnce(reconnect.promise);
+  probe.mode = "hang";
+  mountProbe();
+  mount({ agent: waiting, approved: true });
+  await send();
+  await settle(HANDOFF_WAIT_MS);
+  expect(within(sentNotice()).getByText(deadlineText)).toBeTruthy();
+  await settle(3000);
+  await act(async () => reconnect.resolve(false));
+  await settle(200);
+  expect(sentNotice().textContent).toBe("");
+  await settle(HANDOFF_REFETCH_MS - 200);
+  expect(within(sentNotice()).getByText(lostText)).toBeTruthy();
+});
+
 test("an approved review keeps the deadline and lost warnings without a resume action", async () => {
   probe.mode = "hang";
   mountProbe();
@@ -944,6 +1042,7 @@ test("an approved review keeps the deadline and lost warnings without a resume a
   expect(toast.queryByRole("button", { name: "How to resume" })).toBeNull();
   await settle(HANDOFF_REFETCH_MS);
   expect(toast.getByText(lostText)).toBeTruthy();
+  expect(toast.getByText("A pick-up may not show here.")).toBeTruthy();
   expect(toast.queryByRole("button", { name: "How to resume" })).toBeNull();
 });
 
