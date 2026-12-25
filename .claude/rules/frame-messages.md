@@ -31,9 +31,9 @@ what an HTML doc frame sends and `HtmlDocFrame.tsx` posts to it; in the frame, t
   for a longer passage. `recense:comment` carries nothing and opens the composer only for the
   parent's offer from that frame.
   `recense:unpick` drops a pick; `recense:clear-selection` clears both. The parent posts only
-  that doc's quotes into the frame, never comment bodies; a `recense:highlight` anchor may add
-  `asked`: a revision number and whether the thread is resolved. A link to another doc arrives as
-  `recense:navigate`; the parent opens only a doc of the same revision, in that doc's own section.
+  that doc's quotes and `asked` (a revision number, resolved or not), never comment bodies. A link
+  to another doc arrives as `recense:navigate`; the parent opens only a doc of the same revision,
+  in that doc's own section.
   `recense:jump` (three bounded lengths, two hashes, exact keys, no text) goes only to its doc's
   ready frame until it navigates away. A unique match only gets a `recense-jump` highlight
   (constructed sheet, layer `recense`), its diagram source, a centring scroll, a position report
@@ -61,9 +61,8 @@ what an HTML doc frame sends and `HtmlDocFrame.tsx` posts to it; in the frame, t
   sets only `data-theme` on the root and one constructed stylesheet in layer `recense`.
 - Thread frame messages: `recense:thread-click` carries a
   thread id or `null`, and the app opens only an id it sent that frame in its latest
-  `recense:highlight`. A click on a passage sends it, and so does the bridge's own change label in
-  a closed shadow root, which first reveals the passage as `recense:show-thread` with `reveal`
-  does. `recense:show-thread` names the open thread or none; with `reveal` and a
+  `recense:highlight`. The bridge's change labels send it too, after a reveal.
+  `recense:show-thread` names the open thread or none; with `reveal` and a
   found quote, the bridge opens its `details`, scrolls it the least distance into view and sends
   `recense:position` when the position changed. `recense:thread-rect` goes only for the shown
   thread: its passage box in integers within `FRAME_LIMITS.rectPx`, or `null`, after a show or a
