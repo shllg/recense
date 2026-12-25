@@ -3,7 +3,7 @@ import { type MutationFilters, useIsMutating, useQueryClient } from "@tanstack/r
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { mutationMessage, useReviewMutation } from "../api/mutations.ts";
 import { useToast } from "../components/ui/Toast.tsx";
-import { subscribeCardFocus } from "./comment-highlights.ts";
+import { shortcutCard, subscribeCardFocus } from "./comment-highlights.ts";
 import { useLayout } from "./layout.ts";
 import { focusReadingTarget } from "./reading-focus.ts";
 import { useShortcut, useShortcutHints } from "./use-shortcut.tsx";
@@ -17,7 +17,7 @@ const surfaceSelector = '[data-thread-surface], [role="dialog"]';
 const cardSelector = "[data-thread-card]";
 
 /** Save the order before a refetch can remove the card or its entire group. */
-function afterInlineCard(card: HTMLElement) {
+function afterInlineCard(card: HTMLElement, close?: () => void) {
   const surface = card.closest<HTMLElement>(surfaceSelector);
   if (!surface) return;
   let cards = [...surface.querySelectorAll<HTMLElement>(cardSelector)];
@@ -42,11 +42,27 @@ function afterInlineCard(card: HTMLElement) {
       )
         return focusThreadCard(item);
     }
-    focusReadingTarget(surface);
+    if (close) close();
+    else focusReadingTarget(surface);
   };
 }
 
-export function useThreadResolution(reviewId: string, thread: ThreadView, enabled: boolean, onResolved?: () => void) {
+export function advanceSheet(card: HTMLElement, close: () => void) {
+  afterInlineCard(card, close)?.();
+}
+
+function requestPath(variables: unknown) {
+  return variables && typeof variables === "object" && "path" in variables && typeof variables.path === "string"
+    ? variables.path
+    : undefined;
+}
+
+export function useThreadResolution(
+  reviewId: string,
+  thread: ThreadView,
+  enabled: boolean,
+  onResolved?: (card: HTMLElement) => void,
+) {
   const button = useRef<HTMLButtonElement>(null);
   const advance = useRef(onResolved);
   useLayoutEffect(() => {
@@ -64,9 +80,8 @@ export function useThreadResolution(reviewId: string, thread: ThreadView, enable
   // The same thread can be open in two panes or remount while a write is in flight.
   const writes: MutationFilters = {
     predicate: ({ state: { variables } }) => {
-      if (!variables || typeof variables !== "object" || !("path" in variables)) return false;
-      const request = variables.path;
-      if (typeof request !== "string") return false;
+      const request = requestPath(variables);
+      if (!request) return false;
       return (
         request.startsWith(`${path}/`) ||
         (request.startsWith("/api/v1/comments/") &&
@@ -84,7 +99,10 @@ export function useThreadResolution(reviewId: string, thread: ThreadView, enable
       mutation.mutate(reopen);
       return true;
     }
-    const move = onResolved ? () => advance.current?.() : afterInlineCard(card);
+    // The open popover also accepts Resolve from the reading pane. Keep that shortcut's
+    // starting focus eligible, but never take focus from a reply outside this card.
+    const dialogFocus = card.closest('[role="dialog"]') ? document.activeElement : null;
+    const move = onResolved ? () => advance.current?.(card) : afterInlineCard(card);
     // Per-call mutation callbacks are dropped on unmount, including when Hide resolved is on.
     void mutation.mutateAsync({ path: `${path}/resolve` }).then(
       () => {
@@ -93,14 +111,22 @@ export function useThreadResolution(reviewId: string, thread: ThreadView, enable
           action: {
             label: "Reopen",
             onSelect: () => {
-              if (!client.isMutating(writes))
+              if (!client.isMutating({ predicate: ({ state }) => requestPath(state.variables) === reopen.path }))
                 void mutation
                   .mutateAsync(reopen)
                   .catch((error: Error) => toast.show({ tone: "danger", title: mutationMessage(error) }));
             },
           },
         });
-        move?.();
+        // A pending write can outlive the card or the reader's decision to work elsewhere.
+        const focus = document.activeElement;
+        if (
+          !focus ||
+          focus === document.body ||
+          card.contains(focus) ||
+          (focus === dialogFocus && !(focus instanceof HTMLTextAreaElement))
+        )
+          move?.();
       },
       // The card displays mutation.error in place.
       () => undefined,
@@ -110,7 +136,7 @@ export function useThreadResolution(reviewId: string, thread: ThreadView, enable
   const isTarget = () => {
     const card = button.current?.closest(cardSelector);
     if (!card || card.closest("[hidden], [inert]")) return false;
-    const focused = document.activeElement?.closest(cardSelector);
+    const focused = shortcutCard();
     return focused ? focused === card : !!card.closest("[data-reading-thread-popover]");
   };
   const target = useSyncExternalStore(subscribeCardFocus, isTarget);

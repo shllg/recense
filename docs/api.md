@@ -1825,8 +1825,11 @@ load or a second `recense:ready` in that generation disables the frame's bridge 
 no further messages or commands are accepted until a parent-initiated reload or navigation. Directly
 navigating to another doc under the current doc's key still returns 404 and triggers that state.
 The parent sends `{ type: "recense:highlight", anchors }`. Every anchor has exactly
-`threadId`, `quote`, `prefix` and `suffix`, plus an optional `answeredOn`, the positive safe integer
-sequence of the revision the answered comment was sent on. The thread id is a UUID. The anchor text has the
+`threadId`, `quote`, `prefix` and `suffix`, plus an optional `asked` object with exactly
+`{ on: positive safe integer, resolved: boolean }`. `on` is the highest revision among the Sends
+of the thread's user comments that precede the latest agent reply. Without such a Send the parent
+omits `asked`. `resolved` tells whether the thread is currently resolved.
+The thread id is a UUID. The anchor text has the
 limits of a stored `html-span` target, counted in characters (code points).
 One invalid anchor rejects the whole message and preserves the previous
 highlights. The parent can scroll to a highlighted thread with `{ type: "recense:scroll", threadId }`.
@@ -2056,9 +2059,12 @@ The gap below the label is 14 px inside an h2, h3 or h4 and 6 px elsewhere. A cl
 root holds the History icon, the visible `Changed in rev N` and the screen-reader text
 `Changed in revision N`. Label text stays outside quotes and heading text.
 
-In Full and Quiet, the label becomes a keyboard-accessible button for the first highlighted
-passage in document order that intersects any target of the run and has `answeredOn` less than N.
-Activating it sends `recense:thread-click` with that thread's id. Otherwise the label stays plain.
+In Full and Quiet, a highlighted passage matches when it intersects any target of the run
+and has `asked.on` less than N. With no matches the label stays plain. Otherwise it becomes a
+keyboard-accessible button that announces the count for multiple matches. It picks the first
+unresolved match in document order, or the first match if all are resolved. Activating it
+reveals the passage as for `recense:show-thread` with `reveal`, then sends `recense:thread-click`
+with that thread's id.
 In Quiet only a revealed button takes pointer input. Updating highlights or marks recomputes
 the link without moving the reading position.
 

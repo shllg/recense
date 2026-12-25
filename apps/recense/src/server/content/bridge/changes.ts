@@ -29,9 +29,15 @@ import {
 import { parts } from "./headings.ts";
 import type { ParentMessage } from "./messages.ts";
 import { holdPosition, holdTextPosition } from "./position.ts";
+import { revealThread } from "./selection.ts";
 
 type Mark = ParentMessage<"recense:changed">["marks"][number];
-export type ChangeAnchor = { threadId: string; answeredOn: number; start: number; range: Range };
+export type ChangeAnchor = {
+  threadId: string;
+  asked: NonNullable<ParentMessage<"recense:highlight">["anchors"][number]["asked"]>;
+  start: number;
+  range: Range;
+};
 type Target = {
   element: Element;
   source: Element;
@@ -42,7 +48,7 @@ type Target = {
 type Run = {
   revision: number;
   targets: Target[];
-  threadId?: string;
+  request?: { threadId: string; count: number };
   quietButton?: HTMLElement;
   label?: HTMLElement;
   descriptionSite?: Element;
@@ -81,6 +87,8 @@ let keptMarks: Mark[] = [];
 let level: ChangeLevel = "full";
 let runs: Run[] = [];
 let anchors: ChangeAnchor[] = [];
+const labelHosts = new WeakSet<EventTarget>();
+export const isChangeLabelHost = (node: EventTarget) => labelHosts.has(node);
 const quietTargets = new Map<Element, Run>();
 let activeBlock: Element | null = null;
 let touchFocus = false;
@@ -203,15 +211,21 @@ function changeRuns(computed: Computed) {
 }
 
 function threadFor(run: Run) {
-  return anchors.find(
-    ({ answeredOn, range }) =>
-      answeredOn < run.revision && run.targets.some(({ source }) => rangeCall("intersectsNode", range, source)),
-  )?.threadId;
+  const matches = anchors.filter(
+    ({ asked, range }) =>
+      asked.on < run.revision && run.targets.some(({ source }) => rangeCall("intersectsNode", range, source)),
+  );
+  const first = matches.find(({ asked }) => !asked.resolved) ?? matches[0];
+  if (first) return { threadId: first.threadId, count: matches.length };
 }
 
 export function setChangeAnchors(next: ChangeAnchor[]) {
   anchors = next;
-  if (!runs.some((run) => run.threadId !== threadFor(run))) return;
+  const changed = runs.some((run) => {
+    const request = threadFor(run);
+    return run.request?.threadId !== request?.threadId || run.request?.count !== request?.count;
+  });
+  if (!changed) return;
   const active = activeBlock;
   holdPosition(applyChanged);
   if (active) showQuietLabel(active);
@@ -258,21 +272,19 @@ function labelParent(el: Element, view: ReturnType<typeof geometry>) {
 
 const revisionText = ({ revision }: Run) => `Changed in revision ${revision}`;
 function changeLabel(run: Run) {
-  const { threadId } = run;
-  const label = createElement(threadId ? "button" : "span");
-  if (threadId) {
+  const { request } = run;
+  const label = createElement(request ? "button" : "span");
+  if (request) {
+    const { threadId, count } = request;
+    const which = count === 1 ? "the comment" : `the first of ${count} comments`;
     elementCall("setAttribute", label, "type", "button");
-    elementCall(
-      "setAttribute",
-      label,
-      "aria-label",
-      `${revisionText(run)}. Show the comment that asked for this change`,
-    );
+    elementCall("setAttribute", label, "aria-label", `${revisionText(run)}. Show ${which} that asked for this change`);
     important(label, { border: "0", appearance: "none", cursor: "pointer" });
     listen(label, "pointerup", (event) => dom(window.Event.prototype, "stopPropagation", event));
     listen(label, "click", (event) => {
       dom(window.Event.prototype, "preventDefault", event);
       dom(window.Event.prototype, "stopPropagation", event);
+      revealThread(threadId);
       post({ type: "recense:thread-click", threadId });
     });
   }
@@ -313,6 +325,14 @@ function changeLabel(run: Run) {
     "white-space": "nowrap",
   });
   dom(window.Node.prototype, "appendChild", label, accessible);
+  if (request && matchMedia.call(window, "(pointer: coarse)").matches) {
+    // Match ChangedMarker's --touch-min without adding height to the document.
+    important(label, { overflow: "visible" });
+    const hit = createElement("span");
+    elementCall("setAttribute", hit, "aria-hidden", "true");
+    important(hit, { position: "absolute", left: "0", right: "0", bottom: "-6px", height: "40px" });
+    dom(window.Node.prototype, "appendChild", label, hit);
+  }
   return label;
 }
 
@@ -345,6 +365,7 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
       continue;
     }
     const host = createElement("div");
+    if (run.request) labelHosts.add(host);
     important(host, { all: "initial", display: "block", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
     dom(window.Node.prototype, "appendChild", shadow, changeLabel(run));
@@ -361,6 +382,7 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
 
 function createOverlay() {
   const host = createElement("div");
+  labelHosts.add(host);
   important(host, {
     all: "initial",
     display: "block",
@@ -609,13 +631,13 @@ function applyChanged() {
   panes.clear();
   if (!keptMarks.length || level === "off") return setDescriptions(updates);
   runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
-  for (const run of runs) run.threadId = threadFor(run);
+  for (const run of runs) run.request = threadFor(run);
   placeLabels(runs, updates);
   setDescriptions(updates);
   overlay ??= createOverlay();
   if (level === "quiet") {
     for (const run of runs) {
-      if (!run.threadId) continue;
+      if (!run.request) continue;
       const button = changeLabel(run);
       run.quietButton = button;
       important(button, { position: "absolute" });

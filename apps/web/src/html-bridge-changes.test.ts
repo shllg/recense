@@ -14,7 +14,7 @@ import {
   Window,
 } from "happy-dom";
 import dynamicIconImports from "lucide-react/dynamicIconImports.mjs";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { HTML_PART_TAGS, htmlPartTexts } from "../../../packages/core/src/html-parts.ts";
 import { parseDocHtml } from "../../../packages/core/src/place/html.ts";
 import { normalizeText } from "../../../packages/core/src/render/normalize.ts";
@@ -52,6 +52,16 @@ function bridge(html: string, prepare?: (window: Window) => void) {
   for (const prototype of [window.Element.prototype, window.Text.prototype])
     if (!("assignedSlot" in prototype))
       Object.defineProperty(prototype, "assignedSlot", { configurable: true, get: () => null });
+  // The bridge reads geometry from Element, which happy-dom puts on HTMLElement.
+  for (const name of ["clientWidth", "clientHeight", "clientLeft", "clientTop"] as const) {
+    const metric = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, name);
+    if (metric && !(name in window.Element.prototype)) {
+      Object.defineProperty(window.Element.prototype, name, metric);
+      onTestFinished(() => {
+        Reflect.deleteProperty(window.Element.prototype, name);
+      });
+    }
+  }
   const post = vi.fn();
   const parent = { postMessage: post };
   Object.defineProperty(window, "parent", { value: parent });
@@ -472,9 +482,36 @@ test("invalid messages and non-parent sources leave the previous marks untouched
   expect(b.labels()).toEqual([label]);
 });
 
-function answered(index: number, quote: string, answeredOn = 1) {
-  return { threadId: `00000000-0000-4000-8000-00000000000${index}`, quote, prefix: "", suffix: "", answeredOn };
+function answered(index: number, quote: string, on = 1, resolved = false) {
+  return {
+    threadId: `00000000-0000-4000-8000-00000000000${index}`,
+    quote,
+    prefix: "",
+    suffix: "",
+    asked: { on, resolved },
+  };
 }
+
+test("labels count matching passages and follow the first unresolved in document order as answers change", () => {
+  const b = bridge("<p>First line</p><p>Second line</p><p>Last line</p>");
+  b.mark(3, 0, 1, 2);
+  const first = answered(1, "First", 1, true);
+  const second = answered(2, "Second");
+  const last = answered(3, "Last");
+  const click = (expected: string, count: number, ...anchors: unknown[]) => {
+    b.message({ type: "recense:highlight", anchors });
+    const button = required(b.rootOf(required(b.labels()[0]))?.querySelector("button"));
+    expect(button.getAttribute("aria-label")).toBe(
+      `Changed in revision 2. Show the first of ${count} comments that asked for this change`,
+    );
+    button.click();
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: expected }, "*");
+  };
+  click(second.threadId, 3, last, second, first);
+  click(last.threadId, 3, last, answered(2, "Second", 1, true), first);
+  click(first.threadId, 3, answered(3, "Last", 1, true), answered(2, "Second", 1, true), first);
+  click(first.threadId, 2, answered(2, "Second", 1, true), first);
+});
 
 test.each(["marks", "highlights"])(
   "linked labels use the first eligible passage in document order with %s first",
@@ -510,6 +547,106 @@ test.each(["marks", "highlights"])(
     expect(button()).toBeNull();
     expect(b.labelText(required(b.labels()[0]))).toBe("Changed in rev 2");
     expect(position()).toEqual({ scroll: 326, fraction: 0.25 });
+  },
+);
+
+test("a change label reveals the distant passage before posting the click", () => {
+  const scroll = vi.fn();
+  const b = bridge("<p>Start</p><details><summary>More</summary><p>Seeds</p></details>", (window) => {
+    vi.spyOn(window.Element.prototype, "scrollTo").mockImplementation(scroll);
+    const metrics = window.Element.prototype as typeof window.HTMLElement.prototype;
+    vi.spyOn(metrics, "clientWidth", "get").mockReturnValue(320);
+    vi.spyOn(metrics, "clientHeight", "get").mockReturnValue(400);
+    vi.spyOn(window.Range.prototype, "getBoundingClientRect").mockReturnValue(new window.DOMRect(10, 1200, 40, 20));
+  });
+  const anchor = answered(1, "Seeds");
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  b.mark(3, 0, 1, 2);
+  const button = required(b.rootOf(required(b.labels()[0]))?.querySelector("button"));
+  b.post.mockClear();
+  scroll.mockClear();
+  button.click();
+  expect(b.query("details").hasAttribute("open")).toBe(true);
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 820, behavior: "instant" });
+  expect(scroll).toHaveBeenCalledBefore(b.post);
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+});
+
+test("an unlinked label inside a doc link still navigates as anchors and marks change", () => {
+  const b = bridge('<a href="other.html"><p>Seeds</p><p>Leaves</p></a>', (window) => {
+    vi.spyOn(window.Node.prototype, "baseURI", "get").mockReturnValue(window.location.href);
+  });
+  const anchor = answered(1, "Seeds");
+  b.message({ type: "recense:docs", paths: ["docs/other.html"] });
+  const clickLabel = (linked: boolean) => {
+    const shadow = required(b.rootOf(required(b.labels()[0])));
+    const label = required(shadow.querySelector(linked ? "button" : "span"));
+    b.post.mockClear();
+    label.dispatchEvent(new b.window.MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+    expect(b.post).toHaveBeenCalledExactlyOnceWith(
+      linked
+        ? { type: "recense:thread-click", threadId: anchor.threadId }
+        : { type: "recense:navigate", path: "docs/other.html", fragment: "" },
+      "*",
+    );
+  };
+  b.mark(2, 0);
+  clickLabel(false);
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  clickLabel(true);
+  b.mark(2, 1);
+  clickLabel(false);
+  b.mark(2, 0);
+  clickLabel(true);
+  b.message({ type: "recense:highlight", anchors: [] });
+  clickLabel(false);
+});
+
+test("a label inside a link only opens its thread and cancels native navigation", () => {
+  const b = bridge('<a href="other.html"><p>Seeds</p></a>', (window) => {
+    vi.spyOn(window.Node.prototype, "baseURI", "get").mockReturnValue(window.location.href);
+  });
+  const anchor = answered(1, "Seeds");
+  b.message({ type: "recense:docs", paths: ["docs/other.html"] });
+  b.query("a").click();
+  expect(b.post).toHaveBeenCalledWith(expect.objectContaining({ type: "recense:navigate" }), "*");
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  b.mark(1, 0);
+  b.message({ type: "recense:show-thread", threadId: anchor.threadId, reveal: false });
+  const button = required(b.rootOf(required(b.labels()[0]))?.querySelector("button"));
+  b.post.mockClear();
+  const click = new b.window.MouseEvent("click", { bubbles: true, cancelable: true, composed: true });
+  button.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(true);
+  expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+  const middle = new b.window.MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true, composed: true });
+  button.dispatchEvent(middle);
+  expect(middle.defaultPrevented).toBe(true);
+  expect(b.post).toHaveBeenCalledOnce();
+});
+
+test.each(["full", "quiet"])(
+  "a linked %s label extends its coarse hit area upwards without increasing layout height",
+  (level) => {
+    const b = bridge("<p>Seeds</p>", (window) => {
+      const match = window.matchMedia.bind(window);
+      vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+        const media = match(query);
+        Object.defineProperty(media, "matches", { value: query === "(pointer: coarse)" });
+        return media;
+      });
+    });
+    b.message({ type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level });
+    const host = required(b.overlay());
+    const anchor = answered(1, "Seeds");
+    b.message({ type: "recense:highlight", anchors: [anchor] });
+    const button = required(b.rootOf(level === "quiet" ? host : required(b.labels()[0]))?.querySelector("button"));
+    if (level === "quiet") button.focus();
+    expectStyles(b, button, { height: level === "quiet" ? "16px" : "20px" });
+    const hit = required(button.querySelector<HTMLSpanElement>("span:last-child[aria-hidden]"));
+    expectStyles(b, hit, { position: "absolute", left: "0", right: "0", bottom: "-6px", height: "40px" });
+    hit.click();
+    expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
   },
 );
 
@@ -566,6 +703,7 @@ test("linked Quiet labels accept taps only when shown and reveal on keyboard foc
   expect(shadow.querySelector("button")).toBeNull();
   expect(host.getAttribute("aria-hidden")).toBe("true");
   expect(shadow.textContent).toContain("Changed in rev 2");
+  expectStyles(b, required(shadow.querySelector("span")), { "pointer-events": "none" });
   b.message({ ...marks, level: "off" });
   expect(shadow.childNodes).toHaveLength(0);
   expect(b.query("p").getAttribute("aria-description")).toBe("Original");

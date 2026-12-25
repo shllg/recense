@@ -342,6 +342,36 @@ test("a failed Resolve leaves the open thread and its inline error in place", as
   expect(screen.queryByText("Thread resolved")).toBeNull();
 });
 
+test("a phone Resolve starts the next thread at the top of the sheet body", async () => {
+  phone = true;
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
+  mount([thread, second]);
+  fireEvent.click(chip(2));
+  const body = dialog().querySelector("[data-reading-thread-sheet]")?.parentElement;
+  if (!body) throw new Error("Missing sheet body");
+  body.scrollTop = 500;
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`));
+  expect(body.scrollTop).toBe(0);
+});
+
+test.each([false, true])("a late Resolve keeps a textarea outside the card focused (phone=%s)", async (small) => {
+  phone = small;
+  const pending = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", () => pending.promise);
+  mount([thread, second]);
+  if (!small) render(<textarea aria-label="Other reply" />);
+  fireEvent.click(chip(2));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Resolve" }));
+  const field = screen.getByRole("textbox");
+  act(() => field.focus());
+  fireEvent.change(field, { target: { value: "Still typing" } });
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  await screen.findByText("Thread resolved");
+  expect(document.activeElement).toBe(field);
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${second.id}`);
+});
+
 test.each(["Next", "Close"])("a pending Resolve cannot override %s", async (action) => {
   const pending = Promise.withResolvers<Response>();
   vi.stubGlobal(

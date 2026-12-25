@@ -2194,7 +2194,7 @@ function threadLayout(phone: boolean) {
   }));
 }
 
-test("highlight sends only the newest Send before the latest agent reply, omitting answeredOn otherwise", () => {
+test("highlight sends the highest Send before the latest agent reply and refreshes resolved alone", () => {
   const view = mount();
   view.message({ type: "recense:ready" });
   const reply = { id: "agent", author: "agent", body: "Updated", sent: false, sentOn: null } as const;
@@ -2211,12 +2211,14 @@ test("highlight sends only the newest Send before the latest agent reply, omitti
     {
       type: "recense:highlight",
       anchors: [
-        { threadId: id, ...anchor, answeredOn: 4 },
+        { threadId: id, ...anchor, asked: { on: 4, resolved: false } },
         { threadId: laterThread.id, ...anchor },
       ],
     },
     "*",
   );
+  view.update([laterThread, { ...answered, state: "resolved" }]);
+  expect(view.post.mock.calls.at(-1)?.[0].anchors[0].asked).toEqual({ on: 4, resolved: true });
   view.update([{ ...answered, comments: [reply, send(2)] }]);
   expect(view.post.mock.calls.at(-1)?.[0].anchors).toStrictEqual([{ threadId: id, ...anchor }]);
 });
@@ -2256,7 +2258,7 @@ test.each([false, true])(
   },
 );
 
-test("r follows the HTML Comments sheet order and works in the open desktop thread", async () => {
+test("r follows the HTML Comments sheet order, closes at the end and works in the desktop thread", async () => {
   threadLayout(false);
   render(
     <QueryClientProvider client={client}>
@@ -2279,8 +2281,7 @@ test("r follows the HTML Comments sheet order and works in the open desktop thre
   expect(fireEvent.keyDown(first, { key: "r" })).toBe(false);
   await waitFor(() => expect(document.activeElement).toBe(last));
   expect(fireEvent.keyDown(last, { key: "r" })).toBe(false);
-  await waitFor(() => expect(document.activeElement).toBe(sheet));
-  fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(sheet.isConnected).toBe(false));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Open panel")));
   message(clickThread(id));
   message({ type: "recense:thread-rect", threadId: id, rect: null });

@@ -43,6 +43,7 @@ export function ThreadPopover({
   const phone = useLayout() === "phone";
   const [position, setPosition] = useState({ top: 0, maxHeight: 400 });
   const navigation = useRef<HTMLElement>(null);
+  const sheetBody = useRef<HTMLDivElement>(null);
   const sequenceInside = useRef(false);
   const openId = thread.id;
   useLayoutEffect(() => {
@@ -64,7 +65,8 @@ export function ThreadPopover({
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each new thread starts at the top.
   useLayoutEffect(() => {
-    if (!phone && popover.current) popover.current.scrollTop = 0;
+    const scroller = phone ? sheetBody.current : popover.current;
+    if (scroller) scroller.scrollTop = 0;
   }, [openId, phone, popover]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each user open returns focus to the dialog.
   useLayoutEffect(() => {
@@ -156,6 +158,7 @@ export function ThreadPopover({
   );
   return phone ? (
     <Sheet
+      bodyRef={sheetBody}
       portalContainer={document.body}
       side="bottom"
       title="Comment thread"

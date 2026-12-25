@@ -400,6 +400,18 @@ test.each([
   },
 );
 
+test("a late source Resolve keeps focus on a different line control", async () => {
+  const pending = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", () => pending.promise);
+  mount([placedThread(1), placedThread(2)], { lines: lines.slice(0, 3) });
+  fireEvent.click(screen.getAllByRole("button", { name: "Resolve" })[0] as HTMLElement);
+  const control = screen.getByRole("button", { name: "Comment on line 3" });
+  act(() => control.focus());
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  await screen.findByText("Thread resolved");
+  expect(document.activeElement).toBe(control);
+});
+
 test("Full keeps a label above each run and the bar alongside commented and selected lines", () => {
   const changes = [
     { start: 2, end: 3, revision: 2 },

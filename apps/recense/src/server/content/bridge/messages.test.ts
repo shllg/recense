@@ -122,7 +122,7 @@ const toFrame: Examples<ParentToFrame>[] = [
     message: { type: "recense:highlight", anchors: [anchor] },
     valid: [
       { anchors: [] },
-      { anchors: [{ ...anchor, answeredOn: 1 }] },
+      { anchors: [{ ...anchor, asked: { on: 1, resolved: false } }] },
       { anchors: [{ ...anchor, prefix: sprout.repeat(17) }] },
       { anchors: [{ ...anchor, suffix: sprout.repeat(LIMITS.prefixSuffixChars) }] },
       { anchors: [{ ...anchor, quote: sprout.repeat(LIMITS.quoteChars) }] },
@@ -133,7 +133,16 @@ const toFrame: Examples<ParentToFrame>[] = [
       { prefix: sprout.repeat(LIMITS.prefixSuffixChars + 1) },
       { suffix: sprout.repeat(LIMITS.prefixSuffixChars + 1) },
       { threadId: `${threadId}a` },
-      ...[null, "1", undefined].map((answeredOn) => ({ answeredOn })),
+      ...[
+        null,
+        1,
+        undefined,
+        { on: 1 },
+        { resolved: true },
+        { on: "1", resolved: false },
+        { on: 1, resolved: "true" },
+        { on: 1, resolved: false, extra: true },
+      ].map((asked) => ({ asked })),
       { extra: true },
     ].map((patch) => ({ anchors: [anchor, { ...anchor, ...patch }] })),
   },
@@ -401,9 +410,9 @@ test("bridge and schema agree at numeric boundaries for every parent message fie
     url: "https://example.org/o/r",
     issues: [entry],
   }));
-  sweep(anchor, { answeredOn: [1, Number.MAX_SAFE_INTEGER] }, (entry) => ({
+  sweep({ on: 1, resolved: true }, { on: [1, Number.MAX_SAFE_INTEGER] }, (asked) => ({
     type: "recense:highlight",
-    anchors: [anchor, entry],
+    anchors: [anchor, { ...anchor, asked }],
   }));
   const changed = { type: "recense:changed", parts: LIMITS.htmlPartsPerDoc, marks: [] };
   sweep(changed, { parts: [0, LIMITS.htmlPartsPerDoc] });

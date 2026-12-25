@@ -13,7 +13,7 @@ import {
 import { cleanDocTitle, isPdfPath } from "@recense/contract/rules";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { focusEndsCommentOffer, useCommentSurface } from "../../lib/comment-offer.tsx";
-import { answeredOn } from "../../lib/comments.ts";
+import { changeAsked } from "../../lib/comments.ts";
 import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
 import { declaredHeading } from "../../lib/doc-navigation.ts";
 import { draftKey, listDrafts, subscribeDrafts } from "../../lib/drafts.ts";
@@ -27,6 +27,7 @@ import { pickedTheme, themeColors, useResolvedTheme, useThemeState } from "../..
 import type { PassageJump } from "../../lib/use-link-landing.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { useShortcutKeys } from "../../lib/use-shortcut.tsx";
+import { advanceSheet } from "../../lib/use-thread-resolution.ts";
 import { Composer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -209,7 +210,7 @@ export function HtmlDocFrame({
               quote: thread.target.quote,
               prefix: thread.target.prefix,
               suffix: thread.target.suffix,
-              answeredOn: answeredOn(thread),
+              asked: changeAsked(thread),
             },
           ]
         : [],
@@ -658,6 +659,7 @@ export function HtmlDocFrame({
               revision={revision}
               changedBlocks={changedBlocks}
               thread={thread}
+              onResolved={(card) => advanceSheet(card, () => onCommentsOpenChange(false))}
               topics={topics}
             />
           </div>

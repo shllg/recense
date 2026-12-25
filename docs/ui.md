@@ -443,7 +443,7 @@ States. A part that can be in one of these states shows it:
 - Changes defaults to Full. Changes since an earlier revision show as `ChangedMarker` ("Changed in rev N", "revision N" for
   screen readers) with a violet line. A run's label opens the comment that asked for the change.
   With several matches it announces the count and opens the first unresolved one in reading order,
-  or the first if all are resolved. HTML docs open the first matching passage.
+  or the first if all are resolved.
   A closed Details or glossary fold whose block changed shows
   the marker in its summary until it opens. HTML docs draw the same 2 px violet line 12 px left
   of the text, with one unbroken bar per run. A box counts as one widget only when the doc marks

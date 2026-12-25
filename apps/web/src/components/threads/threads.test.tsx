@@ -910,6 +910,29 @@ test.each([1280, 390])(
   },
 );
 
+test.each(["comments", "diff"] as const)("a late Resolve leaves a new reply focused in %s", async (surface) => {
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  mount(
+    <div data-thread-surface tabIndex={-1} className={surface === "diff" ? "em-diff-pane" : undefined}>
+      {[base, { ...base, id: "next" }].map((thread) => (
+        <ThreadCard key={thread.id} reviewId={id} revision={2} thread={thread} changedBlocks={[]} surface={surface} />
+      ))}
+    </div>,
+  );
+  const [first, next] = screen.getAllByRole("article");
+  if (!first || !next) throw new Error("Missing cards");
+  act(() => first.focus());
+  fireEvent.click(within(first).getByRole("button", { name: "Resolve" }));
+  fireEvent.click(within(next).getByRole("button", { name: "Reply" }));
+  const field = within(next).getByRole("textbox");
+  fireEvent.change(field, { target: { value: "A follow-up" } });
+  expect(document.activeElement).toBe(field);
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  await screen.findByText("Thread resolved");
+  expect(document.activeElement).toBe(field);
+});
+
 test("a pending Resolve also disables the other pane's copy of that thread and its key", async () => {
   client.setQueryDefaults(["settings"], { enabled: false });
   const pending = Promise.withResolvers<Response>();
@@ -993,6 +1016,31 @@ test("a focused question inside a sheet gets only Resolve, and no key while lock
   act(() => resolve.focus());
   expect(fireEvent.keyDown(resolve, { key: "r" })).toBe(false);
   await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+});
+
+test.each(["reply", "reopen"])("toast Reopen skips only a duplicate while a %s is pending", async (action) => {
+  mount(card());
+  fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+  await screen.findByText("Thread resolved");
+  const pending = Promise.withResolvers<void>();
+  const path = `/api/v1/threads/${id}`;
+  const write = client.getMutationCache().build(client, { mutationFn: (_: { path: string }) => pending.promise });
+  const running = write.execute({ path: `${path}/${action === "reply" ? "comments" : "reopen"}` });
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ error: { code: "not_found", message: "Could not reopen." } }, { status: 404 }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+  await act(async () => {
+    pending.resolve();
+    await running;
+  });
+  expect(fetchMock).toHaveBeenCalledTimes(action === "reply" ? 2 : 1);
+  if (action === "reply") {
+    expect(fetchMock).toHaveBeenLastCalledWith(`${path}/reopen`, expect.objectContaining({ method: "POST" }));
+    const toast = screen.getByRole("status");
+    await within(toast).findByText("Could not reopen.");
+    expect(toast.querySelector("svg")?.classList.contains("text-(--red-400)")).toBe(true);
+  }
 });
 
 test("Reopen from a toast reports a failed write, while Reopen on a card stays put without a toast", async () => {

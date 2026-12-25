@@ -4,13 +4,14 @@ import { type ComponentProps, type ReactNode, type RefObject, useCallback, useRe
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { useVisualViewportInset } from "../../lib/visual-viewport.ts";
 import { IconButton } from "./IconButton.tsx";
-import { isToastInteraction, overlayClass } from "./overlay.ts";
+import { inToast, isToastInteraction, overlayClass, tabBetweenSheetAndToast } from "./overlay.ts";
 import { cn } from "./utils.ts";
 import "./Sheet.css";
 
 export interface SheetProps {
   side?: "right" | "left" | "bottom" | "full";
   bodyClassName?: string;
+  bodyRef?: RefObject<HTMLDivElement | null>;
   "data-diff-scroll"?: boolean;
   "data-inbox-keys"?: boolean;
   title: ReactNode;
@@ -41,6 +42,7 @@ const sides = {
 export function Sheet({
   side = "right",
   bodyClassName,
+  bodyRef,
   "data-diff-scroll": diffScroll,
   "data-inbox-keys": inboxKeys,
   title,
@@ -71,6 +73,12 @@ export function Sheet({
         <Dialog.Overlay className={overlayClass} />
         <Dialog.Content
           ref={attach}
+          data-recense-sheet
+          onKeyDown={tabBetweenSheetAndToast}
+          onBlur={(event) => {
+            // Radix traps focusout on document before the toast receives focus.
+            if (inToast(event.relatedTarget)) event.stopPropagation();
+          }}
           data-inbox-keys={inboxKeys || undefined}
           onEscapeKeyDown={(event) => {
             // A dismissible inline editor handles Escape before its containing sheet closes.
@@ -124,6 +132,7 @@ export function Sheet({
           {/* The body yields all its height before the footer shrinks, so the footer scrolls only
               when the header and footer alone do not fit. */}
           <div
+            ref={bodyRef}
             data-diff-scroll={diffScroll || undefined}
             className={cn("relative min-h-0 flex-[1_1000000_0%] space-y-4 overflow-auto p-4", bodyClassName)}
           >

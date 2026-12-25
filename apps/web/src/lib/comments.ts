@@ -6,19 +6,19 @@ export function isUnsentComment(comment: ThreadView["comments"][number]) {
 }
 
 /** A later Send only counts once the agent has answered it. */
-export function answeredOn(thread: ThreadView) {
+export function changeAsked(thread: ThreadView) {
   let newestSent = 0;
   let revision: number | undefined;
   for (const comment of thread.comments) {
     if (comment.author === "user" && comment.sentOn !== null) newestSent = Math.max(newestSent, comment.sentOn);
     if (comment.author === "agent") revision = newestSent || undefined;
   }
-  return revision;
+  if (revision !== undefined) return { on: revision, resolved: thread.state === "resolved" };
 }
 
 export function answeredBefore(thread: ThreadView, revision: number) {
-  const sent = answeredOn(thread);
-  return sent !== undefined && sent < revision;
+  const asked = changeAsked(thread);
+  return asked !== undefined && asked.on < revision;
 }
 
 /** The caller supplies placements in reading order, once per thread in the run. */

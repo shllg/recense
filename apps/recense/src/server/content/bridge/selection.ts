@@ -266,7 +266,7 @@ function passageDelta(start: number, end: number, size: number, align: "center" 
   if (start < 0 || end > size) return Math.abs(start) < Math.abs(end - size) ? start : end - size;
   return 0;
 }
-export function scrollPassage(range: Range, align: "center" | "nearest") {
+function scrollPassage(range: Range, align: "center" | "nearest") {
   const root = scroller();
   const start = read(window.Range.prototype, "startContainer", range);
   const end = read(window.Range.prototype, "endContainer", range);
@@ -309,6 +309,13 @@ export function scrollPassage(range: Range, align: "center" | "nearest") {
       behavior: "instant",
     });
 }
+export function revealThread(threadId: string) {
+  const range = ranges.get(threadId);
+  if (!range) return;
+  scrollPassage(range, "nearest");
+  releasePin();
+  schedulePosition();
+}
 export function jump(data: ParentMessage<"recense:jump">) {
   const value = model();
   const start = findPassage(value.text, data);
@@ -332,9 +339,9 @@ export function highlight(anchors: Anchor[]) {
     const passage = passageRange(value, anchor);
     if (!passage?.range) continue;
     const { start, range } = passage;
-    const { threadId, answeredOn } = anchor;
+    const { threadId, asked } = anchor;
     ranges.set(threadId, range);
-    if (answeredOn !== undefined) answered.push({ threadId, answeredOn, start, range });
+    if (asked) answered.push({ threadId, asked, start, range });
   }
   setChangeAnchors(answered.sort((a, b) => a.start - b.start));
   paint("recense-quotes", "::highlight(recense-quotes) { background-color: #fde68a; color: #171717; }", [

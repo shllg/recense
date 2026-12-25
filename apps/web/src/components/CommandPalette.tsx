@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { inboxQuery, itemSearchQuery, serverNow } from "../api/queries.ts";
+import { rememberPaletteCard } from "../lib/comment-highlights.ts";
 import { plural } from "../lib/count.ts";
 import { matchPaletteItems } from "../lib/inbox-list.ts";
 import {
@@ -214,6 +215,7 @@ export function CommandPalette() {
             event.preventDefault();
             opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
             region.current = opener.current?.closest<HTMLElement>("[data-thread-card], main") ?? null;
+            if (event.target instanceof Element) rememberPaletteCard(event.target, opener.current);
             input.current?.focus();
           }}
           onCloseAutoFocus={(event) => {

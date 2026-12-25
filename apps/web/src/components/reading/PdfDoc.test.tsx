@@ -304,7 +304,7 @@ test("the viewer marks a missing page unplaced when the server had no page count
   expect(jumps()).toEqual([]);
 });
 
-test.each([1280, 390])("Resolve follows page order and ends on the PDF Comments sheet at %i px", async (width) => {
+test.each([1280, 390])("Resolve follows page order and closes the PDF Comments sheet at %i px", async (width) => {
   const first = { ...target, page: 1 };
   const comments: ThreadView["comments"] = [{ id, author: "user", body: "Check the table", sent: true, sentOn: 1 }];
   const { load } = mount({
@@ -312,6 +312,14 @@ test.each([1280, 390])("Resolve follows page order and ends on the PDF Comments 
     threads: [
       { ...thread, comments },
       { ...thread, id: "first", target: first, placement: { status: "placed", location: first }, comments },
+      {
+        ...thread,
+        id: "done",
+        target: first,
+        placement: { status: "placed", location: first },
+        comments,
+        state: "resolved",
+      },
     ],
   });
   await load();
@@ -325,7 +333,8 @@ test.each([1280, 390])("Resolve follows page order and ends on the PDF Comments 
   fireEvent.click(resolve[0] as HTMLElement);
   await waitFor(() => expect(document.activeElement?.id).toBe(`thread-${id}`));
   fireEvent.click(resolve[1] as HTMLElement);
-  await waitFor(() => expect(document.activeElement).toBe(sheet));
+  await waitFor(() => expect(sheet.isConnected).toBe(false));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Open comments")));
   expect(screen.getByText("Thread resolved")).toBeTruthy();
 });
 

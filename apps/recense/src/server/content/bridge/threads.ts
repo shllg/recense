@@ -17,8 +17,7 @@ import {
 } from "./dom.ts";
 import { termMarks } from "./glossary.ts";
 import type { ParentMessage } from "./messages.ts";
-import { releasePin, schedulePosition } from "./position.ts";
-import { hasSelection, lastAnchors, paintsHighlights, ranges, scrollPassage } from "./selection.ts";
+import { hasSelection, lastAnchors, paintsHighlights, ranges, revealThread } from "./selection.ts";
 
 let shown: string | null = null;
 let scheduled = false;
@@ -138,7 +137,6 @@ export function scheduleThreadRect() {
 
 export function showThread(data: ParentMessage<"recense:show-thread">) {
   const { threadId, reveal } = data;
-  const range = threadId === null ? undefined : ranges.get(threadId);
   shown = threadId !== null && lastAnchors?.some((anchor) => anchor?.threadId === threadId) ? threadId : null;
   if (shown !== null && !observer && typeof ResizeObserverClass === "function") {
     observer = new ResizeObserverClass(scheduleThreadRect);
@@ -147,10 +145,6 @@ export function showThread(data: ParentMessage<"recense:show-thread">) {
     dom(ResizeObserverClass.prototype, "disconnect", observer);
     observer = undefined;
   }
-  if (reveal && range) {
-    scrollPassage(range, "nearest");
-    releasePin();
-    schedulePosition();
-  }
+  if (reveal && shown !== null) revealThread(shown);
   postThreadRect();
 }

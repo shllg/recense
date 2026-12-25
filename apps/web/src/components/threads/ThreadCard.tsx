@@ -72,7 +72,7 @@ export type ThreadProps = {
   showInPlace?: string;
   expandLinked?: boolean;
   note?: string;
-  onResolved?: () => void;
+  onResolved?: (card: HTMLElement) => void;
 };
 export function blockLink(reviewId: string, revision: number, blockId: string, doc?: string) {
   return `/r/${encodeURIComponent(reviewId)}?rev=${revision}&tab=${doc ? `docs&doc=${encodeURIComponent(doc)}` : "writeup"}#block-${encodeURIComponent(blockId)}`;

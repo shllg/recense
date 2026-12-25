@@ -4,6 +4,22 @@ const readers = new Set<Reader>();
 const cards = new Map<HTMLElement, Card>();
 const focusListeners = new Set<() => void>();
 let focusedCard: HTMLElement | undefined;
+// Only the palette that took focus from this exact card can still target it.
+const paletteCards = new WeakMap<Element, HTMLElement>();
+
+export function rememberPaletteCard(palette: Element, opener: HTMLElement | null) {
+  const card = opener?.closest<HTMLElement>("[data-thread-card]");
+  if (card) paletteCards.set(palette, card);
+  else paletteCards.delete(palette);
+}
+
+export function shortcutCard() {
+  const active = document.activeElement;
+  const card = active?.closest<HTMLElement>("[data-thread-card]");
+  if (card) return card;
+  const dialog = active?.closest('[role="dialog"]');
+  return dialog ? paletteCards.get(dialog) : undefined;
+}
 
 export function subscribeCardFocus(listener: () => void) {
   focusListeners.add(listener);
@@ -27,10 +43,10 @@ export function supportsCommentHighlights() {
 
 function reconcileCards() {
   const next = new Set<string>();
-  let current: HTMLElement | undefined;
+  const target = shortcutCard();
+  const current = target && cards.has(target) ? target : undefined;
   for (const [card, state] of cards) {
     const focused = card.contains(card.ownerDocument.activeElement);
-    if (focused && card.hasAttribute("data-thread-card")) current = card;
     // Chromium can lose :focus-within on slotted ancestors when Pierre replaces
     // the slot, even though the light-DOM descendant retains actual focus.
     if (card.classList.contains("em-card")) card.toggleAttribute("data-focus-within", focused);
