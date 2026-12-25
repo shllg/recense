@@ -147,7 +147,8 @@
     }
   }
   @media (any-pointer: coarse) {
-    .em-thread__head :is(button, a[aria-label]) {
+    .em-thread__head :is(button, a[aria-label]),
+    .em-comment__head :is(button, a[aria-label]) {
       min-width: var(--touch-min);
       min-height: var(--touch-min);
     }

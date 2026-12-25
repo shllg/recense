@@ -11,7 +11,13 @@ import { cn } from "../ui/utils.ts";
 
 function Discard({ draft, className }: { draft: SavedDraft; className?: string }) {
   return (
-    <Button variant="ghost" size="sm" icon={Trash2} className={className} onClick={() => clearDraft(draft.key)}>
+    <Button
+      variant="ghost"
+      size="sm"
+      icon={Trash2}
+      className={cn("any-pointer-coarse:min-h-(--touch-min) any-pointer-coarse:min-w-(--touch-min)", className)}
+      onClick={() => clearDraft(draft.key)}
+    >
       Discard
     </Button>
   );
@@ -33,7 +39,7 @@ function UnavailableEdit({ draft, reason }: { draft: SavedDraft; reason: "sent" 
         <Button size="sm" icon={Copy} className="any-pointer-coarse:min-h-(--touch-min)" onClick={copy}>
           {result === "copied" ? "Copied" : "Copy text"}
         </Button>
-        <Discard draft={draft} className="any-pointer-coarse:min-h-(--touch-min)" />
+        <Discard draft={draft} />
         <span role="status" className={cn("text-fg-3 [font:var(--type-meta)]", result !== "failed" && "sr-only")}>
           {status}
         </span>
@@ -102,7 +108,12 @@ export function DraftList({
                 </p>
                 <div className="flex gap-2">
                   {(draft.target || draft.commentId) && (
-                    <Button variant="ghost" size="sm" onClick={() => onResume(draft)}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="any-pointer-coarse:min-h-(--touch-min) any-pointer-coarse:min-w-(--touch-min)"
+                      onClick={() => onResume(draft)}
+                    >
                       Resume
                     </Button>
                   )}
