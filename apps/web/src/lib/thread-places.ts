@@ -128,7 +128,7 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
   const groups = new Map<string, { thread: ThreadView; position: number[] }[]>();
   for (const thread of threads) {
     const location = thread.placement.status === "placed" ? thread.placement.location : null;
-    const key = location ? placeKey(location) : "unplaced";
+    const key = location ? placeKey(location) : thread.addressedIn ? "addressed" : "unplaced";
     const group = groups.get(key) ?? [];
     group.push({ thread, position: location ? position(location) : [] });
     groups.set(key, group);
@@ -144,11 +144,13 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
     for (const file of group.files) order.add(`file:${file.path}`);
   }
   for (const key of groups.keys()) if (key.startsWith("file:")) order.add(key);
+  order.add("addressed");
   order.add("unplaced");
 
   const label = (key: string) => {
     if (key === "questions") return "Questions";
     if (key === "review") return "Whole review";
+    if (key === "addressed") return "Addressed";
     if (key === "unplaced") return "Unplaced";
     if (key.startsWith("topic:")) return topicLabel(key.slice(6), topics);
     if (key.startsWith("writeup:")) {

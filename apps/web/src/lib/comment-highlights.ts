@@ -2,6 +2,15 @@ type Reader = { blocks: Map<string, Range>[]; activeThreadId?: string; openThrea
 type Card = { threadId: string | null; hovered: boolean; active: boolean; onActivity?: (active: boolean) => void };
 const readers = new Set<Reader>();
 const cards = new Map<HTMLElement, Card>();
+const focusListeners = new Set<() => void>();
+let focusedCard: HTMLElement | undefined;
+
+export function subscribeCardFocus(listener: () => void) {
+  focusListeners.add(listener);
+  return () => {
+    focusListeners.delete(listener);
+  };
+}
 let activeCardThreads = new Set<string>();
 const normalName = "recense-comment";
 const activeName = "recense-comment-active";
@@ -18,8 +27,10 @@ export function supportsCommentHighlights() {
 
 function reconcileCards() {
   const next = new Set<string>();
+  let current: HTMLElement | undefined;
   for (const [card, state] of cards) {
     const focused = card.contains(card.ownerDocument.activeElement);
+    if (focused && card.hasAttribute("data-thread-card")) current = card;
     // Chromium can lose :focus-within on slotted ancestors when Pierre replaces
     // the slot, even though the light-DOM descendant retains actual focus.
     if (card.classList.contains("em-card")) card.toggleAttribute("data-focus-within", focused);
@@ -31,6 +42,10 @@ function reconcileCards() {
     }
   }
   activeCardThreads = next;
+  if (current !== focusedCard) {
+    focusedCard = current;
+    for (const listener of focusListeners) listener();
+  }
 }
 
 function activeThreadIds() {

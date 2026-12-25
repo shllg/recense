@@ -6907,8 +6907,9 @@ test("Comments resolves and reopens a question thread", async () => {
   });
   fireEvent.click(resolve);
   await waitFor(() => expect(cachedAsk()?.threads[0]?.state).toBe("resolved"));
-  await waitFor(() => expect(askButton("Reopen").disabled).toBe(false));
-  fireEvent.click(askButton("Reopen"));
+  const toast = await screen.findByText("Thread resolved");
+  expect(toast.closest("[data-recense-toast]")).toBeTruthy();
+  fireEvent.click(within(toast.closest("[role=status]") as HTMLElement).getByRole("button", { name: "Reopen" }));
   await screen.findByRole("button", { name: "Resolve" });
   expect(actions).toEqual(["resolve", "reopen"].map((action) => `/api/v1/threads/${thread.id}/${action}`));
 });

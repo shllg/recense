@@ -1,6 +1,7 @@
 import { LIMITS } from "@recense/contract";
 import { createContext, useCallback, useContext, useLayoutEffect } from "react";
 import { refreshCommentCards, trackCommentCard } from "../../lib/comment-highlights.ts";
+import { focusThreadCard } from "../../lib/use-thread-resolution.ts";
 import type { DiffPostRender } from "./FileDiff.tsx";
 
 type Lines = { side: "deletions" | "additions"; start: number; end: number };
@@ -85,11 +86,23 @@ export function useCommentCard(threadId: string | null, location?: Location | nu
         end - start < LIMITS.targetLines
           ? { side: side === "old" ? "deletions" : "additions", start, end }
           : null;
-      return trackCommentCard(
+      const stop = trackCommentCard(
         card,
         threadId,
         lines && range ? (active) => lines.setActive(card, active ? range : null) : undefined,
       );
+      return () => {
+        stop?.();
+        // Scrolling to a fallback after Resolve can itself load the file and move this card into a slot.
+        if (!threadId || document.activeElement !== card || !card.closest("[data-slot-pending]")) return;
+        const pane = card.closest(".em-diff-pane");
+        queueMicrotask(() => {
+          if (!pane?.isConnected || card.isConnected || document.activeElement !== document.body) return;
+          const replacement = document.getElementById(card.id);
+          if (replacement && pane.contains(replacement) && !replacement.closest("[hidden], [inert]"))
+            focusThreadCard(replacement);
+        });
+      };
     },
     [threadId, lines, kind, side, start, end],
   );

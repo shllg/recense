@@ -515,7 +515,7 @@ export function Writeup({
         heading: "Comments on hidden text",
         blocks: [],
         content: (
-          <div className="space-y-3">
+          <div data-thread-surface tabIndex={-1} className="space-y-3">
             {hiddenThreads.map((thread) => (
               <ThreadCard
                 key={thread.id}

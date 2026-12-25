@@ -7,6 +7,7 @@ import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { draftKey, saveDraft } from "../../lib/drafts.ts";
 import { createLayoutStore } from "../../lib/layout-store.ts";
+import { ToastProvider } from "../ui/Toast.tsx";
 import { DiffPane, type DiffPaneProps } from "./DiffPane.tsx";
 import { linesTarget } from "./linesTarget.ts";
 import { parsePair } from "./parse.worker.ts";
@@ -202,7 +203,7 @@ async function mount(value: RevisionView, props: PaneProps = {}) {
     ),
   });
   const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
-  render(<RouterProvider router={router} />);
+  render(<RouterProvider router={router} />, { wrapper: ToastProvider });
   await screen.findByRole("heading", { name: "Diff" });
 }
 function near(path: string, value = true) {
@@ -239,6 +240,56 @@ beforeEach(() => {
   );
   fetchMock = vi.fn(async () => new Response("one\ntwo\n"));
   vi.stubGlobal("fetch", fetchMock);
+});
+
+test.each(["before", "after"])("Resolve keeps focus on a line moved into its slot %s the response", async (when) => {
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockImplementation(async (path: string, init?: RequestInit) =>
+    init?.method === "POST" ? pending.promise : new Response(path.endsWith("/old") ? "one\nold\n" : "one\ntwo\n"),
+  );
+  const first = thread("Check the file", { kind: "file", path: "new.txt" });
+  first.comments = first.comments.map((comment) => ({ ...comment, sent: true, sentOn: 1 }));
+  const next = thread("Check the line");
+  await mount(revision([file()], [first, next]));
+  const destination = () => screen.getByText("Check the line").closest("article");
+  expect(destination()?.closest(".em-diff-discussion")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+  const finish = async () => {
+    await act(async () => pending.resolve(new Response(null, { status: 204 })));
+    await screen.findByText("Thread resolved");
+  };
+  if (when === "after") {
+    await finish();
+    expect(document.activeElement).toBe(destination());
+  }
+  near("new.txt");
+  await waitFor(() => expect(destination()?.closest("[slot]")).toBeTruthy());
+  if (when === "before") await finish();
+  expect(document.activeElement).toBe(destination());
+});
+
+test("Resolve follows displayed diff slots even when the light DOM has the opposite order", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  fetchMock.mockImplementation(async (path: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? new Response(null, { status: 204 })
+      : new Response(path.endsWith("/old") ? "old\nold\n" : "one\ntwo\n"),
+  );
+  const sent = (line: number) => {
+    const item = thread(`Line ${line}`, { ...target, start: line, end: line });
+    return { ...item, comments: item.comments.map((comment) => ({ ...comment, sent: true, sentOn: 1 })) };
+  };
+  await mount(revision([file()], [sent(2), sent(1)]));
+  near("new.txt");
+  await waitFor(() => expect(screen.getByText("Line 1").closest("[slot]")).toBeTruthy());
+  const first = screen.getByText("Line 1").closest("article") as HTMLElement;
+  const second = screen.getByText("Line 2").closest("article") as HTMLElement;
+  vi.spyOn(first, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 300, 120));
+  vi.spyOn(second, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 250, 300, 120));
+  fireEvent.click(within(first).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => expect(document.activeElement).toBe(second));
+  fireEvent.click(within(second).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => expect(document.activeElement).toBe(second.closest(".em-diff-pane")));
 });
 
 test.each(["deletions", "additions"] as const)(

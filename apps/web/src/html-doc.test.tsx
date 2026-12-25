@@ -2194,6 +2194,126 @@ function threadLayout(phone: boolean) {
   }));
 }
 
+test("highlight sends only the newest Send before the latest agent reply, omitting answeredOn otherwise", () => {
+  const view = mount();
+  view.message({ type: "recense:ready" });
+  const reply = { id: "agent", author: "agent", body: "Updated", sent: false, sentOn: null } as const;
+  const send = (sentOn: number) => ({
+    id: String(sentOn),
+    author: "user" as const,
+    body: "Please revise",
+    sent: true,
+    sentOn,
+  });
+  const answered: ThreadView = { ...thread, comments: [...thread.comments, reply, send(4), send(3), reply, send(5)] };
+  view.update([laterThread, answered]);
+  expect(view.post).toHaveBeenCalledWith(
+    {
+      type: "recense:highlight",
+      anchors: [
+        { threadId: id, ...anchor, answeredOn: 4 },
+        { threadId: laterThread.id, ...anchor },
+      ],
+    },
+    "*",
+  );
+  view.update([{ ...answered, comments: [reply, send(2)] }]);
+  expect(view.post.mock.calls.at(-1)?.[0].anchors).toStrictEqual([{ threadId: id, ...anchor }]);
+});
+
+test.each([false, true])(
+  "HTML Resolve advances, skips resolved passages and closes at the end (phone=%s)",
+  async (phone) => {
+    threadLayout(phone);
+    const view = mount();
+    const done: ThreadView = {
+      ...thread,
+      id: "33333333-3333-4333-8333-333333333333",
+      state: "resolved",
+      placement: { status: "placed", location: { kind: "html-span", path, start: 20, end: 25 } },
+    };
+    view.update([laterThread, done, thread]);
+    view.message({ type: "recense:ready" });
+    view.message(clickThread(id));
+    const resolve = (threadId: string) => {
+      if (!phone) view.message({ type: "recense:thread-rect", threadId, rect: null });
+      const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+      expect(within(dialog).getByRole("article").id).toBe(`thread-${threadId}`);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Resolve" }));
+    };
+    resolve(id);
+    await waitFor(() =>
+      expect(view.post).toHaveBeenCalledWith(
+        { type: "recense:show-thread", threadId: laterThread.id, reveal: true },
+        "*",
+      ),
+    );
+    resolve(laterThread.id);
+    await waitFor(() => expect(threadDialog()).toBeNull());
+    expect(view.post).toHaveBeenCalledWith({ type: "recense:show-thread", threadId: null, reveal: false }, "*");
+    await waitFor(() => expect(document.activeElement).toBe(view.frame.closest(".em-html-doc")));
+    expect(screen.getByText("Thread resolved")).toBeTruthy();
+  },
+);
+
+test("r follows the HTML Comments sheet order and works in the open desktop thread", async () => {
+  threadLayout(false);
+  render(
+    <QueryClientProvider client={client}>
+      <CommentSurface>
+        <ShortcutProvider>
+          <FrameContent values={[laterThread, thread]} />
+        </ShortcutProvider>
+      </CommentSurface>
+    </QueryClientProvider>,
+  );
+  const frame = frameByTitle();
+  Object.defineProperty(frame, "contentWindow", { value: { postMessage: vi.fn() } });
+  const message = (data: unknown) =>
+    fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data }));
+  message({ type: "recense:ready" });
+  const sheet = screen.getByRole("dialog", { name: "Comments" });
+  const [first, last] = within(sheet).getAllByRole("article");
+  if (!first || !last) throw new Error("Missing comments");
+  act(() => first.focus());
+  expect(fireEvent.keyDown(first, { key: "r" })).toBe(false);
+  await waitFor(() => expect(document.activeElement).toBe(last));
+  expect(fireEvent.keyDown(last, { key: "r" })).toBe(false);
+  await waitFor(() => expect(document.activeElement).toBe(sheet));
+  fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Open panel")));
+  message(clickThread(id));
+  message({ type: "recense:thread-rect", threadId: id, rect: null });
+  const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+  expect(within(dialog).getByRole("button", { name: "Resolve" }).getAttribute("aria-keyshortcuts")).toBe("R");
+  expect(fireEvent.keyDown(dialog, { key: "r" })).toBe(false);
+  await waitFor(() => expect(threadDialog()).toBeNull());
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(
+    [id, laterThread.id, id].map((threadId) => `/api/v1/threads/${threadId}/resolve`),
+  );
+});
+
+test("a late HTML Resolve keeps the new thread selected and posts no further reveal", async () => {
+  threadLayout(false);
+  const view = mount();
+  view.update([laterThread, thread]);
+  view.message({ type: "recense:ready" });
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  const select = (threadId: string) => {
+    view.message(clickThread(threadId));
+    view.message({ type: "recense:thread-rect", threadId, rect: null });
+  };
+  select(id);
+  fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+  select(laterThread.id);
+  view.post.mockClear();
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  expect(screen.getByRole("article").id).toBe(`thread-${laterThread.id}`);
+  expect(view.post).not.toHaveBeenCalledWith(expect.objectContaining({ type: "recense:show-thread" }), "*");
+  expect(screen.getByText("Thread resolved")).toBeTruthy();
+});
+
 test("the desktop thread waits for its first rect and anchors a missing box at the visible frame top", () => {
   threadLayout(false);
   const view = mount();
@@ -2410,6 +2530,8 @@ test("in a read-only HTML doc the thread buttons and keys step in placement orde
     message({ type: "recense:thread-rect", threadId, rect: null });
     const dialog = within(screen.getByRole("dialog", { name: "Comment thread" }));
     expect(dialog.getByRole("article").id).toBe(`thread-${threadId}`);
+    expect(dialog.queryByRole("button", { name: /^(Resolve|Reopen)$/ })).toBeNull();
+    expect(step("r")).toBe(true);
     expect(dialog.getByRole("status").textContent).toBe(count);
     post.mockClear();
   };

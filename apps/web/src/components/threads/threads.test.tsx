@@ -13,14 +13,18 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { AnswerControls } from "../../api/use-answer-write.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { plural } from "../../lib/count.ts";
 import { canResumeEdit, draftKey, editDraftKey, hasDraft, loadDraft, saveDraft } from "../../lib/drafts.ts";
 import { createLayoutStore, layoutKey } from "../../lib/layout-store.ts";
 import { unsentFeedback } from "../../lib/questions.ts";
 import { cancelThreadActionFocus, useThreadActionFocus } from "../../lib/thread-action-focus.ts";
+import { ShortcutProvider } from "../../lib/use-shortcut.tsx";
+import { CommentSurface } from "../../test/comment-surface.tsx";
 import { OutcomeBadge } from "../status/OutcomeBadge.tsx";
-import { shownThreadState, ThreadStateBadge, threadCounts } from "../status/ThreadStateBadge.tsx";
+import { shownThreadState, ThreadStateBadge, threadCounts, threadListGroup } from "../status/ThreadStateBadge.tsx";
+import { ToastProvider } from "../ui/Toast.tsx";
 import { AnchoredComposer, Composer } from "./Composer.tsx";
 import { DraftList } from "./DraftList.tsx";
 import { ThreadCard, threadPlaceLink } from "./ThreadCard.tsx";
@@ -61,7 +65,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 function mount(children: ReactNode) {
-  return render(<QueryClientProvider client={client}>{children}</QueryClientProvider>);
+  return render(<QueryClientProvider client={client}>{children}</QueryClientProvider>, { wrapper: ToastProvider });
 }
 function card(thread = base) {
   return <ThreadCard reviewId={id} revision={2} thread={thread} changedBlocks={[]} />;
@@ -453,7 +457,7 @@ test("router hash replacement transfers the persistent jump marker between card 
     routeTree: root,
     history: createMemoryHistory({ initialEntries: [`/#thread-${id}`] }),
   });
-  const view = render(<RouterProvider router={router} />);
+  const view = render(<RouterProvider router={router} />, { wrapper: ToastProvider });
   await waitFor(() => expect(view.container.querySelector("[data-jump]")?.id).toBe(`thread-${id}`));
   const reading = document.getElementById(`thread-${id}`);
   fireEvent.pointerLeave(reading as HTMLElement);
@@ -562,6 +566,107 @@ test("resolved cards expose only Reopen and the Comments copy starts collapsed",
   expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
 });
+const addressed: ThreadView = {
+  ...base,
+  state: "answered",
+  addressedIn: 2,
+  placement: { status: "unplaced", reason: "block-gone" },
+  comments: [
+    ...base.comments,
+    { id: "fixed", author: "agent", body: "Rewrote this paragraph.", outcome: "fixed", sent: false, sentOn: null },
+  ],
+};
+
+test.each([1280, 390])(
+  "Addressed precedes Unplaced and keeps the original exchange without a warning at %i px",
+  (size) => {
+    width = size;
+    const lost: ThreadView = { ...base, id: "lost", placement: addressed.placement };
+    mount(<ThreadList reviewId={id} revision={2} threads={[lost, addressed]} changedBlocks={[]} onResume={vi.fn()} />);
+    expect(screen.getAllByRole("heading").map((node) => node.textContent)).toEqual(["Addressed1", "Unplaced1"]);
+    expect(threadListGroup(addressed)).toBe("addressed");
+    expect(threadCounts([lost, addressed])).toEqual({ unsent: 0, open: 2, all: 2 });
+    const group = screen.getByRole("region", { name: "Addressed" });
+    const fixed = within(group);
+    expect(fixed.getByText("Addressed in rev 2").getAttribute("aria-hidden")).toBe("true");
+    expect(fixed.getByText("Addressed in revision 2").className).toBe("sr-only");
+    expect(group.querySelector('[class*="warning"], .lucide-unlink')).toBeNull();
+    expect(group.querySelector(".lucide-check")).toBeTruthy();
+    expect(fixed.getByRole("link", { name: "revision 1" }).getAttribute("href")).toBe(
+      `/r/${id}?rev=1&tab=comments&thread=${id}#thread-${id}`,
+    );
+    for (const text of ["Seed", "A synthetic comment", "Fixed", "Rewrote this paragraph."])
+      expect(fixed.getByText(text)).toBeTruthy();
+    const warning = screen.getByText(/^The block this comment was on is gone/);
+    expect(warning.closest(".bg-warning-bg")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Unplaced" }).contains(warning)).toBe(true);
+  },
+);
+
+test("the revision's placement alone decides Addressed, even with a Fixed reply visible", () => {
+  const { addressedIn: _, ...late } = addressed;
+  const declining: ThreadView = {
+    ...late,
+    id: "declined",
+    comments: [
+      ...late.comments,
+      { id: "later", author: "agent", body: "Leaving this alone.", outcome: "declined", sent: false, sentOn: null },
+    ],
+  };
+  const ambiguous: ThreadView = { ...late, id: "ambiguous", placement: { status: "unplaced", reason: "ambiguous" } };
+  const list = (revision: number, threads: ThreadView[]) => (
+    <ThreadList reviewId={id} revision={revision} threads={threads} changedBlocks={[]} onResume={vi.fn()} />
+  );
+  const view = mount(list(2, [late, declining, ambiguous]));
+  expect(screen.queryByRole("region", { name: "Addressed" })).toBeNull();
+  expect(screen.getAllByText(/^The block this comment was on is gone/)).toHaveLength(2);
+  expect(screen.getByText(/^The quoted text now appears more than once/)).toBeTruthy();
+  view.rerender(
+    <QueryClientProvider client={client}>
+      {list(3, [{ ...late, addressedIn: 3 }, declining, ambiguous])}
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("Addressed in rev 3")).toBeTruthy();
+  expect(within(screen.getByRole("region", { name: "Unplaced" })).getAllByRole("article")).toHaveLength(2);
+  view.rerender(
+    <QueryClientProvider client={client}>{list(1, [{ ...late, placement: base.placement }])}</QueryClientProvider>,
+  );
+  expect(screen.queryByText(/Addressed in/)).toBeNull();
+  expect(screen.getByText("Fixed")).toBeTruthy();
+});
+
+test.each(["lines", "source-lines"] as const)(
+  "addressed %s show the old lines as text on all card surfaces",
+  (kind) => {
+    const old = '<img src=x onerror="evil()">';
+    const target: Target = {
+      kind,
+      path: "garden.ts",
+      side: "new",
+      start: 1,
+      end: 1,
+      lines: [old],
+      before: [],
+      after: [],
+    };
+    const { container } = mount(
+      (["reading", "comments", "diff"] as const).map((surface) => (
+        <ThreadCard
+          key={surface}
+          surface={surface}
+          reviewId={id}
+          revision={3}
+          changedBlocks={[]}
+          thread={{ ...addressed, id: surface, target }}
+        />
+      )),
+    );
+    expect(screen.getAllByText("Addressed in rev 2")).toHaveLength(3);
+    expect(screen.getAllByText(old, { selector: "pre" })).toHaveLength(3);
+    expect(container.querySelector("img")).toBeNull();
+  },
+);
+
 const reasons: [UnplacedReason, string][] = [
   ["block-gone", "The block this comment was on is gone."],
   ["ambiguous", "The quoted text now appears more than once."],
@@ -750,6 +855,179 @@ test("Hide resolved persists and keeps unsent and directly linked resolved threa
   expect(screen.getAllByRole("article")).toHaveLength(5);
   expect(screen.queryByText("2 hidden")).toBeNull();
 });
+test.each([1280, 390])(
+  "Resolve follows Comments order across groups even if Hide resolved removes the whole group at %i px",
+  async (size) => {
+    width = size;
+    const whole: ThreadView = {
+      ...base,
+      id: "whole",
+      target: { kind: "review" },
+      placement: { status: "placed", location: { kind: "review" } },
+    };
+    const question: ThreadView = {
+      ...base,
+      id: "question",
+      target: { kind: "question", path: "garden.json", questionId: "season" },
+      placement: { status: "placed", location: { kind: "question", path: "garden.json", questionId: "season" } },
+    };
+    const items = (threads: ThreadView[]) => (
+      <ThreadList reviewId={id} revision={2} threads={threads} changedBlocks={[]} onResume={vi.fn()} />
+    );
+    const view = mount(items([addressed, question, whole]));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Hide resolved" }));
+    const pending = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    const resolve = (label: string) =>
+      within(screen.getByRole("region", { name: label })).getByRole("button", { name: "Resolve" });
+    fireEvent.click(resolve("Whole review"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    view.rerender(
+      <QueryClientProvider client={client}>
+        {items([addressed, question, { ...whole, state: "resolved" }])}
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole("region", { name: "Whole review" })).toBeNull();
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+    await act(async () => pending.resolve(new Response(null, { status: 204 })));
+    expect(document.activeElement?.id).toBe("thread-question");
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    expect(screen.getByText("Thread resolved")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/threads/whole/reopen",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    expect(screen.queryByText("Thread resolved")).toBeNull();
+    expect(document.activeElement?.id).toBe("thread-question");
+    fireEvent.click(resolve("Questions"));
+    await waitFor(() => expect(document.activeElement?.id).toBe(`thread-${id}`));
+    const surface = resolve("Addressed").closest("[data-thread-surface]");
+    fireEvent.click(resolve("Addressed"));
+    await waitFor(() => expect(document.activeElement).toBe(surface));
+  },
+);
+
+test("a pending Resolve also disables the other pane's copy of that thread and its key", async () => {
+  client.setQueryDefaults(["settings"], { enabled: false });
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  mount(
+    <CommentSurface>
+      <ShortcutProvider>
+        <ThreadCard reviewId={id} revision={2} thread={base} changedBlocks={[]} surface="diff" />
+        <ThreadCard reviewId={id} revision={2} thread={base} changedBlocks={[]} surface="comments" />
+      </ShortcutProvider>
+    </CommentSurface>,
+  );
+  const [first, second] = screen.getAllByRole("button", { name: "Resolve" });
+  if (!first || !second) throw new Error("Missing thread copies");
+  fireEvent.click(first);
+  const other = second.closest("article");
+  if (!other) throw new Error("Missing card");
+  act(() => other.focus());
+  await waitFor(() => expect(second.hasAttribute("disabled")).toBe(true));
+  expect(second.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(fireEvent.keyDown(other, { key: "r" })).toBe(true);
+  expect(fetchMock).toHaveBeenCalledOnce();
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  await waitFor(() => expect(second.hasAttribute("disabled")).toBe(false));
+});
+
+test.each(["Edit", "Reply"])("Resolve waits for a pending %s on that thread", async (action) => {
+  client.setQueryDefaults(["settings"], { enabled: false });
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  const draft = { id: "draft", author: "user", body: "First draft", sent: false, sentOn: null } as const;
+  mount(
+    <CommentSurface>
+      <ShortcutProvider>{card({ ...base, comments: [...base.comments, draft] })}</ShortcutProvider>
+    </CommentSurface>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: action }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "A new question" } });
+  fireEvent.click(screen.getByRole("button", { name: action === "Edit" ? "Save changes" : "Save comment" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  const article = screen.getByRole("article");
+  act(() => article.focus());
+  expect(fireEvent.keyDown(article, { key: "r" })).toBe(true);
+  const resolve = screen.getByRole("button", { name: "Resolve" });
+  expect(resolve.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(resolve.hasAttribute("disabled")).toBe(true);
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  await waitFor(() => expect(resolve.hasAttribute("disabled")).toBe(false));
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+test("a focused question inside a sheet gets only Resolve, and no key while locked or editing", async () => {
+  client.setQueryDefaults(["settings"], { enabled: false });
+  const question: ThreadView = { ...base, target: { kind: "question", path: "garden.json", questionId: "season" } };
+  const content = (waiting: boolean) => (
+    <QueryClientProvider client={client}>
+      <CommentSurface>
+        <ShortcutProvider>
+          <AnswerControls value={{ waiting }}>
+            <div role="dialog" aria-label="Comments" tabIndex={-1}>
+              {card(question)}
+            </div>
+          </AnswerControls>
+        </ShortcutProvider>
+      </CommentSurface>
+    </QueryClientProvider>
+  );
+  const view = render(content(true));
+  const article = screen.getByRole("article");
+  const resolve = screen.getByRole("button", { name: "Resolve" });
+  act(() => article.focus());
+  expect(resolve.hasAttribute("disabled")).toBe(true);
+  expect(resolve.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(fireEvent.keyDown(article, { key: "r" })).toBe(true);
+  view.rerender(content(false));
+  expect(resolve.getAttribute("aria-keyshortcuts")).toBe("R");
+  expect(fireEvent.keyDown(article, { key: "?", shiftKey: true })).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+  const field = screen.getByRole("textbox");
+  expect(fireEvent.keyDown(field, { key: "r" })).toBe(true);
+  act(() => resolve.focus());
+  expect(fireEvent.keyDown(resolve, { key: "r" })).toBe(false);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+});
+
+test("Reopen from a toast reports a failed write, while Reopen on a card stays put without a toast", async () => {
+  mount(
+    <ThreadList
+      reviewId={id}
+      revision={2}
+      threads={[base, { ...base, id: "done", state: "resolved" }, { ...addressed, id: "fixed" }]}
+      changedBlocks={[]}
+      onResume={vi.fn()}
+    />,
+  );
+  const first = screen.getAllByRole("article")[0] as HTMLElement;
+  act(() => first.focus());
+  fireEvent.click(within(first).getByRole("button", { name: "Resolve" }));
+  await screen.findByText("Thread resolved");
+  expect(document.activeElement).toBe(screen.getAllByRole("article")[2]);
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ error: { code: "stale_revision", message: "stale" } }, { status: 409 }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+  const toast = within(screen.getByRole("status"));
+  await toast.findByText("This page is out of date. Reload to see the newest revision.");
+  fireEvent.click(toast.getByRole("button", { name: "Dismiss" }));
+  fireEvent.click(screen.getByRole("button", { name: "Expand thread" }));
+  const done = screen.getAllByRole("article")[1] as HTMLElement;
+  act(() => done.focus());
+  fireEvent.click(within(done).getByRole("button", { name: "Reopen" }));
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/threads/done/reopen", expect.objectContaining({ method: "POST" })),
+  );
+  expect(document.activeElement).toBe(done);
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
 test("hiding every thread keeps the toolbar and distinguishes resolved threads from an empty review", () => {
   mount(
     <ThreadList

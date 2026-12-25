@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as commentHighlights from "../../lib/comment-highlights.ts";
 import { Composer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
+import { ToastProvider } from "../ui/Toast.tsx";
 import { DiffView, type ParsedDiff } from "./FileDiff.tsx";
 import { parsePair } from "./parse.worker.ts";
 import { diffShadowCSS } from "./shadow.ts";
@@ -100,7 +101,7 @@ function mount(
       />
     </QueryClientProvider>
   );
-  const view = render(ui(threads));
+  const view = render(ui(threads), { wrapper: ToastProvider });
   const root = view.container.querySelector("diffs-container")?.shadowRoot;
   if (!root) throw new Error("Missing shadow root");
   return {

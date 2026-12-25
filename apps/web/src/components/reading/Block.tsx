@@ -2,7 +2,7 @@ import type { RenderedBlock } from "@recense/contract";
 import { Ellipsis, Link, MessageSquarePlus } from "lucide-react";
 import type { ReactNode } from "react";
 import { useChangeLevel } from "../../lib/layout-store.ts";
-import { ChangedMarker } from "../status/ChangedMarker.tsx";
+import { ChangedMarker, type ChangeRequest } from "../status/ChangedMarker.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { Menu } from "../ui/Menu.tsx";
 import { BlockView } from "./BlockView.tsx";
@@ -10,7 +10,15 @@ import { QuietChangeLabel } from "./QuietChangeLabel.tsx";
 
 const gutterButton = "h-[24px] w-[20px] md:w-[24px]";
 
-function BlockChange({ revision, continues }: { revision: number; continues: boolean }) {
+function BlockChange({
+  revision,
+  continues,
+  request,
+}: {
+  revision: number;
+  continues: boolean;
+  request?: ChangeRequest;
+}) {
   const level = useChangeLevel();
   if (level === "off") return null;
   return (
@@ -20,11 +28,11 @@ function BlockChange({ revision, continues }: { revision: number; continues: boo
         className={`em-reading-block__change absolute bg-changed-line ${level === "quiet" ? "w-px opacity-55" : "w-0.5"}`}
       />
       {level === "quiet" ? (
-        <QuietChangeLabel revision={revision} />
+        <QuietChangeLabel revision={revision} request={request} />
       ) : (
         !continues && (
           <div className="em-reading-block__marker mb-1.5 flex">
-            <ChangedMarker revision={revision} />
+            <ChangedMarker revision={revision} request={request} />
           </div>
         )
       )}
@@ -38,6 +46,7 @@ export function Block({
   jump,
   changedIn,
   continuesChange,
+  request,
   commenting,
   picked,
   actions,
@@ -48,6 +57,7 @@ export function Block({
   jump: boolean;
   changedIn?: number;
   continuesChange: boolean;
+  request?: ChangeRequest;
   commenting: boolean;
   picked: boolean;
   actions?: { comment: () => void; copy?: () => void };
@@ -66,7 +76,7 @@ export function Block({
       data-commenting={commenting ? "" : undefined}
       data-change-continuation={changedIn !== undefined && continuesChange ? "" : undefined}
     >
-      {changedIn !== undefined && <BlockChange revision={changedIn} continues={continuesChange} />}
+      {changedIn !== undefined && <BlockChange revision={changedIn} continues={continuesChange} request={request} />}
       {actions && (
         <span className="em-reading-block__comment">
           <IconButton

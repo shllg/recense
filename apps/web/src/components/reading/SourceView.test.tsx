@@ -1,6 +1,6 @@
 import type { RevisionView, SourceToken, ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { draftKey, editDraftKey, loadDraft } from "../../lib/drafts.ts";
@@ -331,6 +331,74 @@ test.each([false, true])("empty and unrendered files are distinct (unrendered: %
   mount([], { lines: [], ...(unrendered ? { unrendered: true } : {}) });
   expect(screen.getByText(unrendered ? "This file could not be shown." : "This file is empty.")).toBeTruthy();
 });
+
+test.each([
+  { level: "full", phone: false },
+  { level: "full", phone: true },
+  { level: "quiet", phone: false },
+  { level: "quiet", phone: true },
+] as const)(
+  "$level links a source run once per overlapping thread, then Resolve mounts the next card (phone=$phone)",
+  async ({ level, phone }) => {
+    if (phone) vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const answer = (end: number, start = end): ThreadView => {
+      const thread = placedThread(end, start);
+      return {
+        ...thread,
+        comments: [...thread.comments, { id: "reply", author: "agent", body: "Updated", sent: false, sentOn: null }],
+      };
+    };
+    const changes = [
+      { start: 1, end: 3, revision: 2 },
+      { start: 200, end: 600, revision: 3 },
+    ];
+    const first = answer(5, 2);
+    const next = answer(601, 550);
+    const earlier: ThreadView = { ...answer(3, 1), state: "resolved" };
+    act(() => setChangeLevel(level));
+    const { container } = mount(
+      [next, placedThread(600), first, earlier],
+      { lines: lines.slice(0, 650), changes },
+      { revision: 3 },
+    );
+    const marker = screen.getByRole("button", {
+      name: "Changed in revision 2. Show the first of 2 comments that asked for this change",
+    });
+    const cross = screen.getByRole("button", {
+      name: "Changed in revision 3. Show the comment that asked for this change",
+    });
+    if (level === "quiet") {
+      if (phone) {
+        fireEvent.pointerUp(screen.getByText("line 1"), { pointerType: "touch" });
+        expect(marker.closest("[data-tapped]")).toBeTruthy();
+      } else {
+        act(() => marker.focus());
+        expect(marker.closest("[data-focused]")).toBeTruthy();
+      }
+    }
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+    fireEvent.click(marker);
+    const card = screen.getByText("Comment at 5").closest("article") as HTMLElement;
+    expect(document.activeElement).toBe(card);
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+    expect(screen.queryByText("Comment at 601")).toBeNull();
+    fireEvent.click(cross);
+    expect(document.activeElement).toBe(screen.getByText("Comment at 601").closest("article"));
+    fireEvent.click(marker);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 204 })),
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "Resolve" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Comment at 600").closest("article")));
+    fireEvent.click(within(document.activeElement as HTMLElement).getByRole("button", { name: "Resolve" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Comment at 601").closest("article")));
+    fireEvent.click(within(document.activeElement as HTMLElement).getByRole("button", { name: "Resolve" }));
+    await waitFor(() => expect(document.activeElement).toBe(container.querySelector(".em-source")));
+    act(() => setChangeLevel("off"));
+    expect(screen.queryByRole("button", { name: /^Changed in revision/ })).toBeNull();
+  },
+);
 
 test("Full keeps a label above each run and the bar alongside commented and selected lines", () => {
   const changes = [

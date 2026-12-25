@@ -304,6 +304,31 @@ test("the viewer marks a missing page unplaced when the server had no page count
   expect(jumps()).toEqual([]);
 });
 
+test.each([1280, 390])("Resolve follows page order and ends on the PDF Comments sheet at %i px", async (width) => {
+  const first = { ...target, page: 1 };
+  const comments: ThreadView["comments"] = [{ id, author: "user", body: "Check the table", sent: true, sentOn: 1 }];
+  const { load } = mount({
+    width,
+    threads: [
+      { ...thread, comments },
+      { ...thread, id: "first", target: first, placement: { status: "placed", location: first }, comments },
+    ],
+  });
+  await load();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(null, { status: 204 })),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open comments" }));
+  const sheet = await screen.findByRole("dialog", { name: "Comments" });
+  const resolve = within(sheet).getAllByRole("button", { name: "Resolve" });
+  fireEvent.click(resolve[0] as HTMLElement);
+  await waitFor(() => expect(document.activeElement?.id).toBe(`thread-${id}`));
+  fireEvent.click(resolve[1] as HTMLElement);
+  await waitFor(() => expect(document.activeElement).toBe(sheet));
+  expect(screen.getByText("Thread resolved")).toBeTruthy();
+});
+
 test("read-only PDFs still open marks, sorted and focused on the first thread for the page", async () => {
   const first = { ...target, page: 1 };
   const { message, load, state } = mount({

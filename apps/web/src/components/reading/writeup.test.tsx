@@ -1790,6 +1790,40 @@ test.each(["sent", "resolved"] as const)("comments on hidden writeup text stay v
   expect(screen.queryByRole("region", { name: "Comments on hidden text" })).toBeNull();
 });
 
+test.each([false, true])(
+  "Resolve advances only within Comments on hidden text and leaves focus on the list (phone=%s)",
+  async (phone) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: !phone, addEventListener() {}, removeEventListener() {} }));
+    const hidden = { ...block, id: "review-12345678", section: "review" as const };
+    const thread: ThreadView = {
+      id: reviewId,
+      createdOn: 1,
+      state: "sent",
+      target: { kind: "writeup-span", ...blockAnchor(hidden) },
+      placement: { status: "placed", location: { kind: "writeup-span", blockId: hidden.id, start: 0, end: 4 } },
+      comments: [{ id: reviewId, author: "user", body: "Check the seed", sent: true, sentOn: 1 }],
+    };
+    mount(
+      <Writeup
+        {...props}
+        threads={[thread, { ...thread, id: "last" }]}
+        writeup={{
+          sections: [
+            { ...plain("overview", "Overview"), blocks: [block] },
+            { key: "review", label: "Review", topic: null, blocks: [hidden] },
+          ],
+        }}
+      />,
+    );
+    const list = within(screen.getByRole("region", { name: "Comments on hidden text" }));
+    const buttons = list.getAllByRole("button", { name: "Resolve" });
+    fireEvent.click(buttons[0] as HTMLElement);
+    await waitFor(() => expect(document.activeElement?.id).toBe("thread-last"));
+    fireEvent.click(buttons[1] as HTMLElement);
+    await waitFor(() => expect(document.activeElement).toBe(buttons[1]?.closest("[data-thread-surface]")));
+  },
+);
+
 test.each([false, true])("changed comments on hidden writeup text link to their card (read-only=%s)", (readOnly) => {
   const review: RenderedBlock = {
     ...block,

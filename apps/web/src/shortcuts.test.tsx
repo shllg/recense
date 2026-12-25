@@ -1404,6 +1404,36 @@ test("settings source, config errors and clashes use the shared labels", async (
   expect(row("inbox.search").getByText("Its key is used by Next review or pub.")).toBeTruthy();
   expect(screen.getByText("Some keys in the config file can't be used, so they are ignored.")).toBeTruthy();
 });
+test("Settings remaps Resolve comment and the focused card uses the new key and hint", async () => {
+  const target = { kind: "review" } as const;
+  revision.threads = [
+    {
+      id: ids[1],
+      state: "sent",
+      target,
+      createdOn: 1,
+      placement: { status: "placed", location: target },
+      comments: [{ id: ids[2], body: "Check the seed", author: "user", sent: true, sentOn: 1 }],
+    },
+  ];
+  const history = mount("/settings");
+  await screen.findByRole("heading", { name: "Keyboard shortcuts" });
+  const button = change("thread.resolve");
+  press("x", {}, button);
+  await row("thread.resolve").findByText("Set here.");
+  expect(JSON.parse(String(writes("PATCH")[0]?.[1]?.body))).toEqual({ keys: { "thread.resolve": { key: "x" } } });
+  act(() => history.push(`/r/${ids[0]}?tab=comments`));
+  const resolve = await screen.findByRole("button", { name: "Resolve" });
+  expect(press("x").defaultPrevented).toBe(false);
+  tabTo(resolve);
+  expect(resolve.getAttribute("aria-keyshortcuts")).toBe("X");
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Resolve commentX");
+  expect(press("r").defaultPrevented).toBe(false);
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  expect(press("x").defaultPrevented).toBe(true);
+  await waitFor(() => expect(writes("POST")[0]?.[0]).toBe(`/api/v1/threads/${ids[1]}/resolve`));
+  await screen.findByText("Thread resolved");
+});
 test("Change captures, saves, updates cache, and the changed key works without reloading", async () => {
   await openSettings();
   const button = change("shortcuts.show");

@@ -16,6 +16,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { inboxQuery, reviewQuery } from "./api/queries.ts";
 import { ThreadCard } from "./components/threads/ThreadCard.tsx";
+import { ToastProvider } from "./components/ui/Toast.tsx";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { jumpCommands, keyLabel, shortcutGroups, shortcutLabels } from "./lib/shortcuts.ts";
@@ -303,6 +304,7 @@ test.each(["Show in place", "Reply", "card"] as const)(
           />
         </ReadOnlyReview>
       </QueryClientProvider>,
+      { wrapper: ToastProvider },
     );
     const card = within(container).getByRole("article");
     const change = within(card).getByRole("link", { name: "Changed in revision 2" });

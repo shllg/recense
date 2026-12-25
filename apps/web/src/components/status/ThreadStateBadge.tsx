@@ -7,8 +7,9 @@ export function shownThreadState(thread: ThreadView): ShownThreadState {
   return thread.comments.some(isUnsentComment) ? "unsent" : thread.state;
 }
 
-export function threadListGroup(thread: ThreadView): ShownThreadState | "unplaced" {
-  return thread.placement.status === "unplaced" ? "unplaced" : shownThreadState(thread);
+export function threadListGroup(thread: ThreadView): ShownThreadState | "addressed" | "unplaced" {
+  if (thread.placement.status === "unplaced") return thread.addressedIn ? "addressed" : "unplaced";
+  return shownThreadState(thread);
 }
 
 export interface ThreadCounts {

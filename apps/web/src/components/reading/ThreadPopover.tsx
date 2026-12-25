@@ -141,7 +141,19 @@ export function ThreadPopover({
       )}
     </nav>
   );
-  const card = <ThreadCard key={thread.id} {...props} thread={thread} surface="reading" replyInFooter={phone} />;
+  const card = (
+    <ThreadCard
+      key={thread.id}
+      {...props}
+      thread={thread}
+      surface="reading"
+      replyInFooter={phone}
+      onResolved={() => {
+        if (index + 1 < total) step(1);
+        else close(!phone);
+      }}
+    />
+  );
   return phone ? (
     <Sheet
       portalContainer={document.body}

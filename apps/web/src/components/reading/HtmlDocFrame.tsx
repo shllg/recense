@@ -13,6 +13,7 @@ import {
 import { cleanDocTitle, isPdfPath } from "@recense/contract/rules";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { focusEndsCommentOffer, useCommentSurface } from "../../lib/comment-offer.tsx";
+import { answeredOn } from "../../lib/comments.ts";
 import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
 import { declaredHeading } from "../../lib/doc-navigation.ts";
 import { draftKey, listDrafts, subscribeDrafts } from "../../lib/drafts.ts";
@@ -208,6 +209,7 @@ export function HtmlDocFrame({
               quote: thread.target.quote,
               prefix: thread.target.prefix,
               suffix: thread.target.suffix,
+              answeredOn: answeredOn(thread),
             },
           ]
         : [],

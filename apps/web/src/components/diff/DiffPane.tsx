@@ -379,10 +379,14 @@ export function DiffPane({
   };
   const hasSection = (target: { kind: string; slug?: string; path?: string; side?: string }) =>
     target.kind === "topic" ? groups.has(target.slug ?? "") : !!fileForTarget(target);
-  const unplaced = revision.threads.filter(
+  const outside = revision.threads.filter(
     (thread) =>
       isDiffTarget(thread.target) && (thread.placement.status === "unplaced" || !hasSection(thread.placement.location)),
   );
+  const outsideGroups = [
+    { heading: "Addressed comments", threads: outside.filter((thread) => thread.addressedIn) },
+    { heading: "Unplaced comments", threads: outside.filter((thread) => !thread.addressedIn) },
+  ];
   const topicThreads =
     shownOrder === "path"
       ? [...groups.keys()]
@@ -436,17 +440,27 @@ export function DiffPane({
   );
   return (
     <DiffNavigation value={navigateDiff}>
-      <div ref={root} className="em-diff-pane" data-toolbar={(layout !== "phone" && !slot) || undefined}>
+      <div
+        ref={root}
+        data-thread-surface
+        tabIndex={-1}
+        className="em-diff-pane"
+        data-toolbar={(layout !== "phone" && !slot) || undefined}
+      >
         <h2 className="sr-only">Diff</h2>
         {slot && toolbar ? createPortal(toolbar, slot) : toolbar}
-        {!phoneFocus && unplaced.length > 0 && (
-          <section hidden={!!focus} aria-label="Unplaced comments" className="mb-5 space-y-3">
-            <h3 className="font-semibold">Unplaced comments</h3>
-            {unplaced.map((thread) => (
-              <ThreadCard key={thread.id} surface="diff" {...context} thread={thread} />
-            ))}
-          </section>
-        )}
+        {!phoneFocus &&
+          outsideGroups.map(
+            ({ heading, threads }) =>
+              threads.length > 0 && (
+                <section key={heading} hidden={!!focus} aria-label={heading} className="mb-5 space-y-3">
+                  <h3 className="font-semibold">{heading}</h3>
+                  {threads.map((thread) => (
+                    <ThreadCard key={thread.id} surface="diff" {...context} thread={thread} />
+                  ))}
+                </section>
+              ),
+          )}
         {shownOrder === "path" && (topicThreads.length > 0 || activeTopic) && (
           <section
             hidden={focus?.kind === "file"}

@@ -17,10 +17,10 @@ import {
   User,
 } from "lucide-react";
 import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
+import { mutationMessage } from "../../api/mutations.ts";
 import { AnswerControls, useAnswerLocked, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { useCommentOffers } from "../../lib/comment-offer.tsx";
-import { isUnsentComment } from "../../lib/comments.ts";
+import { answeredBefore, isUnsentComment } from "../../lib/comments.ts";
 import { claimDraft, useDraftClaim, useEditComposer, useReplyComposer } from "../../lib/composer-owner.ts";
 import { plural } from "../../lib/count.ts";
 import {
@@ -42,6 +42,7 @@ import { ReviewIssues } from "../../lib/review-issues.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
 import { useThreadJump } from "../../lib/thread-jump.ts";
 import { type ThreadPlaceOptions, threadPlaceDestination } from "../../lib/thread-places.ts";
+import { useThreadResolution } from "../../lib/use-thread-resolution.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { useCommentCard } from "../diff/comment-lines.ts";
 import { targetLabel } from "../diff/targets.ts";
@@ -56,6 +57,8 @@ import { Dialog } from "../ui/Dialog.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { Menu } from "../ui/Menu.tsx";
+import { Tooltip } from "../ui/Tooltip.tsx";
+import { cn } from "../ui/utils.ts";
 import { Composer } from "./Composer.tsx";
 
 export type ThreadProps = {
@@ -69,6 +72,7 @@ export type ThreadProps = {
   showInPlace?: string;
   expandLinked?: boolean;
   note?: string;
+  onResolved?: () => void;
 };
 export function blockLink(reviewId: string, revision: number, blockId: string, doc?: string) {
   return `/r/${encodeURIComponent(reviewId)}?rev=${revision}&tab=${doc ? `docs&doc=${encodeURIComponent(doc)}` : "writeup"}#block-${encodeURIComponent(blockId)}`;
@@ -76,15 +80,6 @@ export function blockLink(reviewId: string, revision: number, blockId: string, d
 export function threadCommentsLink(reviewId: string, revision: number, threadId: string, reply = false) {
   const id = encodeURIComponent(threadId);
   return `/r/${encodeURIComponent(reviewId)}?rev=${revision}&tab=comments${reply ? `&thread=${id}` : ""}#thread-${id}`;
-}
-function answeredBefore(thread: ThreadView, revision: number) {
-  let newestSent = 0;
-  let answeredOn = 0;
-  for (const comment of thread.comments) {
-    if (comment.author === "user" && comment.sentOn !== null) newestSent = Math.max(newestSent, comment.sentOn);
-    if (comment.author === "agent") answeredOn = newestSent;
-  }
-  return answeredOn > 0 && answeredOn < revision;
 }
 
 export function threadPlaceLink(
@@ -138,6 +133,7 @@ export function ThreadCard({
   showInPlace,
   expandLinked,
   note,
+  onResolved,
   surface = "reading",
   replyInFooter = false,
 }: ThreadProps) {
@@ -148,7 +144,6 @@ export function ThreadCard({
   const highlightCard = useCommentCard(thread.id, surface === "diff" ? location : null);
   const cardId = `${surface === "diff" ? "diff-thread" : "thread"}-${thread.id}`;
   const jump = useThreadJump(cardId);
-  const mutation = useReviewMutation(reviewId);
   const question = thread.target.kind === "question" ? thread.target : undefined;
   const { openQuestion } = use(AnswerControls);
   const locked = useAnswerLocked(!!question);
@@ -176,11 +171,13 @@ export function ThreadCard({
   const collapsed = collapse && resolved;
   const hiddenLocation = location?.kind === "writeup-span" && hidesWriteupBlock(location.blockId);
   const hideQuote = hidesThreadQuote(thread.target, thread.placement);
+  const addressed = thread.placement.status === "unplaced" && thread.addressedIn !== undefined;
   const quote = hideQuote ? null : "quote" in thread.target ? (
     <p className={`em-thread-quote${replyInFooter ? " line-clamp-2" : ""}`}>
       <mark>{thread.target.quote}</mark>
     </p>
-  ) : surface === "comments" && (thread.target.kind === "lines" || thread.target.kind === "source-lines") ? (
+  ) : (surface === "comments" || addressed) &&
+    (thread.target.kind === "lines" || thread.target.kind === "source-lines") ? (
     <pre className="em-thread-quote em-thread-quote--code">
       {thread.target.lines.slice(0, 3).join("\n")}
       {thread.target.lines.length > 3 &&
@@ -189,11 +186,13 @@ export function ThreadCard({
   ) : null;
   useThreadComposer(replyOpen && !collapsed);
   const canReply = canReplyToThread(thread);
+  const resolution = useThreadResolution(reviewId, thread, !readOnly && !locked && (canReply || resolved), onResolved);
   const answerLink = !!question && !!openQuestion && thread.placement.status === "placed";
   return (
     <article
       ref={highlightCard}
       data-thread-card
+      tabIndex={-1}
       id={cardId}
       className="em-card em-thread"
       data-state={shownThreadState(thread)}
@@ -256,10 +255,22 @@ export function ThreadCard({
       {!collapsed && (
         <>
           {thread.placement.status === "unplaced" && (
-            <div className="flex items-start gap-2 border-b border-line-1 bg-warning-bg px-3 py-2 text-warning-fg [font:var(--type-meta)]">
-              <Icon icon={Unlink} size={14} className="mt-px" />
+            <div
+              className={cn(
+                "flex items-start gap-2 border-b border-line-1 px-3 py-2 [font:var(--type-meta)]",
+                addressed ? "bg-sunken text-fg-2" : "bg-warning-bg text-warning-fg",
+              )}
+            >
+              <Icon icon={addressed ? Check : Unlink} size={14} className="mt-px" />
               <span>
-                {unplacedReason(thread.target.kind, thread.placement.reason)}
+                {addressed ? (
+                  <>
+                    <span aria-hidden="true">Addressed in rev {thread.addressedIn}</span>
+                    <span className="sr-only">Addressed in revision {thread.addressedIn}</span>.
+                  </>
+                ) : (
+                  unplacedReason(thread.target.kind, thread.placement.reason)
+                )}
                 {!readOnly && thread.createdOn !== revision && (
                   <>
                     {" "}
@@ -290,7 +301,7 @@ export function ThreadCard({
               ))}
             </ol>
             {issues && <IssueCards root={commentsRoot} scope="comments" {...issues} />}
-            {mutation.error && <p role="alert">{mutationMessage(mutation.error)}</p>}
+            {resolution.error && <p role="alert">{mutationMessage(resolution.error)}</p>}
           </div>
           {!readOnly && (canReply || resolved || replyOpen || answerLink) && (
             <footer className="em-card__foot" data-reply-open={replyOpen ? "" : undefined}>
@@ -321,19 +332,19 @@ export function ThreadCard({
                       Reply
                     </Button>
                   )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={resolved ? RotateCcw : Check}
-                    disabled={mutation.isPending || locked}
-                    onClick={() =>
-                      mutation.mutate({
-                        path: `/api/v1/threads/${encodeURIComponent(thread.id)}/${resolved ? "reopen" : "resolve"}`,
-                      })
-                    }
-                  >
-                    {resolved ? "Reopen" : "Resolve"}
-                  </Button>
+                  <Tooltip content={resolution.tooltip} kbd={resolution.shortcut.kbd}>
+                    <Button
+                      ref={resolution.button}
+                      variant="ghost"
+                      size="sm"
+                      icon={resolved ? RotateCcw : Check}
+                      disabled={resolution.disabled}
+                      onClick={resolution.activate}
+                      aria-keyshortcuts={resolution.shortcut["aria-keyshortcuts"]}
+                    >
+                      {resolved ? "Reopen" : "Resolve"}
+                    </Button>
+                  </Tooltip>
                 </div>
               )}
               {replyOpen && (
