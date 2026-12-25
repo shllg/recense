@@ -334,7 +334,8 @@ export function DiffPane({
     const anchor = element && root.current?.contains(element) ? element : id ? document.getElementById(id) : undefined;
     if (!anchor || !root.current?.contains(anchor) || anchor.closest("[hidden], [data-slot-pending]")) return false;
     cancelHold.current?.();
-    cancelHold.current = holdDiffTarget(anchor);
+    const lines = target?.kind === "lines" && !thread && anchor.matches(".em-composer") ? target : undefined;
+    cancelHold.current = lines ? holdDiffTarget(anchor, lines) : holdDiffTarget(anchor);
     lastReachedFile.current = file?.id ?? null;
     viewedShortcut.refresh();
     return true;

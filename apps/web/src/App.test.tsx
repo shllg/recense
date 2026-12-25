@@ -30,7 +30,7 @@ import {
   listDrafts,
   saveDraft,
 } from "./lib/drafts.ts";
-import { openHandoffNotice } from "./lib/handoff-notices.ts";
+import { getHandoffNotice, openHandoffNotice } from "./lib/handoff-notices.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import * as questionsLoader from "./lib/load-questions.ts";
 import { rememberPairingSecret, takePairingSecret } from "./lib/pairing-secret.ts";
@@ -1451,9 +1451,8 @@ test("review route saves a selected doc span, refreshes its thread, sends it, th
   await screen.findByText("1 unsent comment");
   expect((screen.getByRole("button", { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  await screen.findByText(/No agent has picked this up yet/);
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  await waitFor(() => expect(screen.queryByText(/No agent has picked this up yet/)).toBeNull());
+  await screen.findByText(/No agent is waiting. recense keeps this until one picks it up/);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   fireEvent.click(screen.getByRole("button", { name: "1 comment" }));
   expect(within(screen.getByRole("dialog", { name: "Comment thread" })).getByText("Sent")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
@@ -3755,8 +3754,7 @@ test.each([1280, 390])("Comments tab counts threads and updates before the Send 
   expect(reading.getAllByRole("article")).toHaveLength(9);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   if (size === 390) fireEvent.click(screen.getByRole("button", { name: "Send 2 comments on revision 1" }));
-  const notice = await screen.findByRole("dialog", { name: "Sent" });
-  fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+  await sentToast();
   const afterName = "Comments 0 unsent, 5 not resolved, 9 threads in all";
   const updated = await screen.findByRole(role, { name: afterName });
   const neutral = within(updated).getByText("0 / 5 / 9");
@@ -4970,81 +4968,80 @@ test("viewed events update boxes without changing folds; focus alone does not re
   }
 });
 
-test.each([1280, 390])("the Sent notice stays with its review while the reader navigates at %s px", async (size) => {
-  width = size;
-  withInboxNavigation();
-  const fallback = fetchMock.getMockImplementation();
-  fetchMock.mockImplementation(async (path, init) =>
-    path === `/api/v1/reviews/${id}/sends` && init?.method === "POST"
-      ? new Response(null, { status: 201 })
-      : (fallback?.(path, init) as Promise<Response>),
-  );
-  const { history } = mount(`/r/${id}`);
-  await screen.findByText("Overview");
-  const send = screen.getByRole("button", { name: "Send" });
-  const main = screen.getByRole("main");
-  const tabs =
-    size === 390
-      ? screen.getByRole("navigation", { name: "Review tabs" })
-      : screen.getByRole("tablist", { name: "Reading tabs" });
-  fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  if (size === 390) fireEvent.click(screen.getByRole("button", { name: "Send 2 comments on revision 1" }));
-  const notice = await within(main).findByRole("dialog", { name: "Sent" });
-  expect(main.lastElementChild?.contains(notice)).toBe(true);
-  expect(main.classList.contains("relative")).toBe(true);
-  expect(notice.parentElement?.classList).toContain("absolute");
-  expect(notice.parentElement?.classList).toContain("inset-0");
-  expect(notice.parentElement?.classList).toContain("items-end");
-  expect(notice.parentElement?.classList).toContain("md:items-start");
-  expect(notice.classList).toContain("md:mt-4");
-  expect(notice.closest("[inert]")).toBeNull();
-  expect(tabs.closest("[inert]")).not.toBeNull();
-  expect(send.closest("[inert]")).not.toBeNull();
-  expect(document.body.style.pointerEvents).not.toBe("none");
-  if (size === 390) {
-    const more = screen.getByRole("button", { name: "More" });
-    expect(more.closest("[inert]")).toBeNull();
-    fireEvent.keyDown(more, { key: "ArrowDown" });
-    const menu = await screen.findByRole("menu", { name: "More" });
-    for (const name of ["Refresh", "Search reviews and commands", "Copy link"])
-      expect(within(menu).getByRole("menuitem", { name })).toBeTruthy();
-    fireEvent.keyDown(menu, { key: "Escape" });
-    fireEvent.click(await screen.findByRole("link", { name: "Inbox" }));
-    await screen.findByRole("heading", { name: "Inbox", level: 1 });
-    expect(history.location.pathname).toBe("/");
-  } else {
-    const sidebar = within(screen.getByRole("complementary", { name: "Inbox" }));
-    const nextReview = sidebar.getByRole("link", { name: /Another proposal/ });
-    expect(nextReview.closest("[inert]")).toBeNull();
-    fireEvent.click(nextReview, { button: 0 });
-    await screen.findByRole("heading", { name: secondItem.title, level: 1 });
-    expect(history.location.pathname).toBe(`/r/${secondItem.id}`);
-  }
-  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
-  fireEvent.click(await screen.findByRole("link", { name: /Synthetic review/ }), { button: 0 });
-  const returned = await screen.findByRole("dialog", { name: "Sent" });
-  expect(history.location.pathname).toBe(`/r/${id}`);
-  fireEvent.click(within(returned).getByRole("button", { name: "Close" }));
-  expect(screen.getByRole("main").querySelector("[inert]")).toBeNull();
-  const returnTarget =
-    size === 390 ? screen.getByRole("button", { name: "Send" }) : screen.getByRole("textbox", { name: "Instructions" });
-  expect(document.activeElement).toBe(returnTarget);
-});
+function sentToast() {
+  return screen.findByText("Sent", { selector: "[data-recense-toast] span" });
+}
+
+test.each([1280, 390])(
+  "the Sent toast disappears when leaving its review and stays gone on return at %s px",
+  async (size) => {
+    width = size;
+    withInboxNavigation();
+    const fallback = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (path, init) =>
+      path === `/api/v1/reviews/${id}/sends` && init?.method === "POST"
+        ? new Response(null, { status: 201 })
+        : (fallback?.(path, init) as Promise<Response>),
+    );
+    const { history } = mount(`/r/${id}`);
+    await screen.findByText("Overview");
+    const send = screen.getByRole("button", { name: "Send" });
+    const main = screen.getByRole("main");
+    const tabs =
+      size === 390
+        ? screen.getByRole("navigation", { name: "Review tabs" })
+        : screen.getByRole("tablist", { name: "Reading tabs" });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    if (size === 390) fireEvent.click(screen.getByRole("button", { name: "Send 2 comments on revision 1" }));
+    const notice = await sentToast();
+    expect(notice.closest('[role="status"]')).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+    expect(main.querySelector("[inert]")).toBeNull();
+    expect(tabs.closest("[inert]")).toBeNull();
+    expect(send.closest("[inert]")).toBeNull();
+    expect(document.body.style.pointerEvents).not.toBe("none");
+    if (size === 390) {
+      const more = screen.getByRole("button", { name: "More" });
+      expect(more.closest("[inert]")).toBeNull();
+      fireEvent.keyDown(more, { key: "ArrowDown" });
+      const menu = await screen.findByRole("menu", { name: "More" });
+      for (const name of ["Refresh", "Search reviews and commands", "Copy link"])
+        expect(within(menu).getByRole("menuitem", { name })).toBeTruthy();
+      fireEvent.keyDown(menu, { key: "Escape" });
+      fireEvent.click(await screen.findByRole("link", { name: "Inbox" }));
+      await screen.findByRole("heading", { name: "Inbox", level: 1 });
+      expect(history.location.pathname).toBe("/");
+    } else {
+      const sidebar = within(screen.getByRole("complementary", { name: "Inbox" }));
+      const nextReview = sidebar.getByRole("link", { name: /Another proposal/ });
+      expect(nextReview.closest("[inert]")).toBeNull();
+      fireEvent.click(nextReview, { button: 0 });
+      await screen.findByRole("heading", { name: secondItem.title, level: 1 });
+      expect(history.location.pathname).toBe(`/r/${secondItem.id}`);
+    }
+    expect(notice.isConnected).toBe(false);
+    fireEvent.click(await screen.findByRole("link", { name: /Synthetic review/ }), { button: 0 });
+    await screen.findByText("Overview");
+    expect(history.location.pathname).toBe(`/r/${id}`);
+    expect(document.querySelector("[data-recense-toast]")?.textContent).toBe("");
+    expect(screen.getByRole("main").querySelector("[inert]")).toBeNull();
+  },
+);
 
 test.each(["palette review", "palette command", "j"])("Sent allows inbox navigation with %s", async (via) => {
   withInboxNavigation();
   const { history } = mount(`/r/${id}?tab=writeup`);
   await screen.findByText("Overview");
   act(() => openHandoffNotice(id, { waited: true, pickedUpAt: null, newestRevision: 1 }));
-  const close = within(await screen.findByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" });
-  expect(fireEvent.keyDown(close, { key: "4" })).toBe(true);
-  expect(history.location.search).toContain("tab=writeup");
+  const toast = await sentToast();
+  expect(fireEvent.keyDown(toast, { key: "4" })).toBe(false);
+  await waitFor(() => expect(history.location.search).toContain("tab=comments"));
   if (via === "j") {
-    fireEvent.keyDown(close, { key: "j" });
+    fireEvent.keyDown(toast, { key: "j" });
   } else {
-    fireEvent.keyDown(close, { key: "P", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(toast, { key: "P", ctrlKey: true, shiftKey: true });
     const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
-    expect(palette.getByRole("option", { name: /Comments tab/ }).getAttribute("aria-disabled")).toBe("true");
+    expect(palette.getByRole("option", { name: /Comments tab/ }).getAttribute("aria-disabled")).not.toBe("true");
     if (via === "palette review") {
       fireEvent.change(palette.getByRole("combobox"), { target: { value: secondItem.title } });
       fireEvent.click(await palette.findByRole("option", { name: /Another proposal/ }));
@@ -5056,7 +5053,7 @@ test.each(["palette review", "palette command", "j"])("Sent allows inbox navigat
   expect(history.location.pathname).toBe(`/r/${secondItem.id}`);
 });
 
-test.each([390, 1280])("the top bar keeps view settings while Sent blocks review actions at %s px", async (size) => {
+test.each([390, 1280])("the top bar keeps view settings and review actions after Send at %s px", async (size) => {
   width = size;
   mount(`/r/${id}?tab=diff`);
   await screen.findByRole("region", { name: "File new.txt" });
@@ -5071,23 +5068,25 @@ test.each([390, 1280])("the top bar keeps view settings while Sent blocks review
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   }
   act(() => openHandoffNotice(id, { waited: true, pickedUpAt: null, newestRevision: 1 }));
-  await screen.findByRole("dialog", { name: "Sent" });
+  await sentToast();
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   const menu = within(await screen.findByRole("menu", { name }));
   expect(menu.getByRole("group", { name: "Writeup and docs" })).toBeTruthy();
   if (size === 390) expect(menu.getByRole("group", { name: "Agent notes" })).toBeTruthy();
-  expect(menu.queryByRole("menuitem", { name: "Comment on review" })).toBeNull();
-  expect(menu.queryByRole("menuitem", { name: "Download" })).toBeNull();
-  expect(menu.queryByRole("group", { name: "File order" })).toBeNull();
+  if (size === 390) {
+    expect(menu.getByRole("menuitem", { name: "Comment on review" })).toBeTruthy();
+    expect(menu.getByRole("menuitem", { name: /Download/ })).toBeTruthy();
+    expect(menu.getByRole("group", { name: "File order" })).toBeTruthy();
+  }
 });
 
-test("returning through the tablet inbox sheet leaves focus on the Sent dialog's Close", async () => {
+test("returning through the tablet inbox sheet focuses the review without replaying Sent", async () => {
   width = 820;
   withInboxNavigation();
   mount(`/r/${id}`);
   await screen.findByText("Overview");
   act(() => openHandoffNotice(id, { waited: true, pickedUpAt: null, newestRevision: 1 }));
-  await screen.findByRole("dialog", { name: "Sent" });
+  await sentToast();
   fireEvent.click(await screen.findByRole("link", { name: /Another proposal/ }), { button: 0 });
   await screen.findByRole("heading", { name: secondItem.title, level: 1 });
   fireEvent.click(screen.getByRole("button", { name: "Show inbox" }));
@@ -5101,12 +5100,51 @@ test("returning through the tablet inbox sheet leaves focus on the Sent dialog's
     });
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
-    const notice = screen.getByRole("dialog", { name: "Sent" });
-    expect(document.activeElement).toBe(within(notice).getByRole("button", { name: "Close" }));
+    expect(document.querySelector("[data-recense-toast]")?.textContent).toBe("");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Synthetic review", level: 1 }));
   } finally {
     vi.useRealTimers();
   }
 });
+
+test.each(["on return", "on retry", "later"])(
+  "the first successful fetch after returning with a cached review distinguishes a pick-up %s",
+  async (when) => {
+    review = { ...item, agentWaiting: true };
+    await client.fetchQuery(reviewQuery(id));
+    openHandoffNotice(id, { waited: true, pickedUpAt: null, newestRevision: 1 });
+    const refreshed = { ...review, title: "Refetched review" };
+    const pickedUp = { ...refreshed, agentWaiting: false, pendingSend: false, pickedUpAt: "2026-03-05T12:00:00.000Z" };
+    const refetch = Promise.withResolvers<void>();
+    const fallback = fetchMock.getMockImplementation();
+    let fail = when === "on retry";
+    fetchMock.mockImplementation(async (path, init) => {
+      if (path === `/api/v1/reviews/${id}`) {
+        await refetch.promise;
+        if (fail) throw new TypeError("Failed to fetch");
+      }
+      return fallback?.(path, init) as Promise<Response>;
+    });
+    mount(`/r/${id}`);
+    await screen.findByText("Overview");
+    const toast = document.querySelector("[data-recense-toast]");
+    expect(toast?.textContent).toBe("");
+    review = when === "later" ? refreshed : pickedUp;
+    await act(async () => refetch.resolve());
+    if (fail) {
+      await waitFor(() => expect(client.getQueryState(["review", id])?.status).toBe("error"));
+      fail = false;
+      await act(async () => client.invalidateQueries({ queryKey: ["review", id] }));
+    }
+    await screen.findByRole("heading", { name: refreshed.title, level: 1 });
+    if (when === "later") {
+      review = pickedUp;
+      await act(async () => client.invalidateQueries({ queryKey: ["review", id] }));
+    }
+    await waitFor(() => expect(getHandoffNotice(id)?.pickedUp).toBe(true));
+    expect(toast?.textContent).toBe(when === "later" ? "The agent picked up your feedback." : "");
+  },
+);
 
 test("a confirmed live event refetches the review and the Sent notice shows the pick-up", async () => {
   let pickedUpAt: string | null = null;
@@ -5130,8 +5168,8 @@ test("a confirmed live event refetches the review and the Sent notice shows the 
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Carry on" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  const notice = within(await screen.findByRole("dialog", { name: "Sent" }));
-  expect((await notice.findByText("Waiting for the agent to pick this up…")).getAttribute("role")).toBe("status");
+  const notice = within((await sentToast()).closest('[role="status"]') as HTMLElement);
+  expect(notice.getByText("Waiting for the agent to pick this up.")).toBeTruthy();
   pickedUpAt = "2026-03-05T12:00:00.000Z";
   act(() => {
     Events.opened[0]?.emit("confirmed", {
@@ -5196,6 +5234,20 @@ function openAsk(
 const askCard = (n: number) => screen.findByRole("region", { name: `Question ${n} of 5` });
 const askButton = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
 
+test("the full-screen phone Ask opens the resume command from Sent after approval", async () => {
+  width = 390;
+  review = { ...item, kind: "ask", state: "approved", unsentCount: 0 };
+  openingRevision({ questionSet: askFixture().set, writeup: { sections: [] } });
+  mount(`/r/${id}`);
+  await askCard(1);
+  expect(screen.getByRole("link", { name: "Close questions" })).toBeTruthy();
+  act(() => openHandoffNotice(id, { waited: false, pickedUpAt: null, newestRevision: 1 }));
+  const toast = within((await sentToast()).closest('[role="status"]') as HTMLElement);
+  fireEvent.click(toast.getByRole("button", { name: "How to resume" }));
+  const dialog = screen.getByRole("alertdialog", { name: "How to resume" });
+  expect(within(dialog).getByText(`/recense:recense-feedback ${id}`)).toBeTruthy();
+});
+
 test("phone Ask fills the page, saves all four answer types and sends directly from its summary", async () => {
   saveDraft(instructionKey(id), "Only from Send feedback");
   const { writes } = openAsk(390);
@@ -5231,13 +5283,19 @@ test("phone Ask fills the page, saves all four answer types and sends directly f
   await askCard(5);
   fireEvent.click(askButton("Later"));
   fireEvent.click(await screen.findByRole("button", { name: "Send 4 answers" }));
-  await screen.findByRole("dialog", { name: "Sent" });
+  await sentToast();
   expect(writes.at(-1)).toEqual({
     path: `/api/v1/reviews/${id}/sends`,
     method: "POST",
     payload: { revision: 1, kind: "go" },
   });
   expect(localStorage.getItem(instructionKey(id))).toBe("Only from Send feedback");
+  fireEvent.click(askButton("How to resume"));
+  const dialog = screen.getByRole("alertdialog", { name: "How to resume" });
+  expect(within(dialog).getByText(`/recense:recense-feedback ${id}`)).toBeTruthy();
+  review = { ...review, pickedUpAt: "2026-03-05T12:00:00.000Z", pendingSend: false };
+  await act(async () => client.invalidateQueries({ queryKey: ["review", id] }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 });
 
 test.each([
@@ -5778,16 +5836,13 @@ test("a question still present on a review resumes as an answer note", async () 
   });
 });
 
-test("the Sent notice defers the first text question's sheet until Close", async () => {
+test("returning after Send opens the first text question's sheet immediately", async () => {
   openHandoffNotice(id, { waited: false, pickedUpAt: null, newestRevision: 1 });
   openAsk(390, "", ({ set }) => {
     set.questions = set.questions.filter((q) => q.type === "text");
   });
   await screen.findByText("When should we plant?");
-  const notice = await screen.findByRole("dialog", { name: "Sent" });
-  expect(screen.queryByRole("dialog", { name: "Note", hidden: true })).toBeNull();
-  expect(screen.queryByPlaceholderText("Add a note")).toBeNull();
-  fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+  expect(document.querySelector("[data-recense-toast]")?.textContent).toBe("");
   const note = await screen.findByRole("dialog", { name: "Note" });
   expect(within(note).getByRole("textbox")).toBeTruthy();
 });
@@ -5980,7 +6035,7 @@ test("Send locks the card actions but keeps new note text before the hand-off ar
     hold.write.resolve();
     hold.read.resolve();
   });
-  await screen.findByRole("dialog", { name: "Sent" });
+  await sentToast();
   expect(writes).toMatchObject([{ path: `/api/v1/reviews/${id}/sends` }]);
   expect(localStorage.getItem(draftKey(id, thread.target))).toBe("One more thing");
 });
@@ -7454,7 +7509,7 @@ test.each([390, 1280])("a failed comment refresh blocks Ask Send until Retry at 
   }
   await waitFor(() => expect(askButton("Send 1 comment and 1 answer").disabled).toBe(false));
   fireEvent.click(askButton("Send 1 comment and 1 answer"));
-  await screen.findByRole("dialog", { name: "Sent" });
+  await sentToast();
   expect(threads.flatMap((t) => t.comments.map((c) => c.sent))).toEqual([true, true]);
 });
 
@@ -7499,7 +7554,28 @@ test("split mode shows Questions beside the diff at tab=diff", async () => {
   expect(screen.getByTestId("reading-pane").contains(await askCard(1))).toBe(true);
 });
 
-test("an empty phone deck can show and send the remaining comment", async () => {
+test("a full-screen phone Ask returns focus to the summary heading after Send with a question left for later", async () => {
+  openAsk(390, "", ({ set }) => {
+    set.questions = set.questions.filter((q) => q.type === "yes-no");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Yes" }));
+  await screen.findByRole("region", { name: "Question 2 of 2" });
+  fireEvent.click(askButton("Later"));
+  const send = await screen.findByRole<HTMLButtonElement>("button", { name: "Send 1 answer" });
+  act(() => send.focus());
+  act(() => {
+    fireEvent.click(send);
+    // Simulate the browser's blur before Happy DOM starts ignoring blur on the disabled button.
+    send.blur();
+  });
+  expect(send.disabled).toBe(true);
+  await sentToast();
+  const heading = await screen.findByRole("heading", { name: "0 answered · 1 for later" });
+  expect(askButton("Send answers").disabled).toBe(true);
+  expect(document.activeElement).toBe(heading);
+});
+
+test.each(["Send", "Open comments"])("an empty phone deck sends its last comment with focus on %s", async (control) => {
   const { threads } = openAsk(390, "", (fixture) => {
     onlyStart(fixture);
     for (const q of fixture.set.questions) q.open = false;
@@ -7510,9 +7586,16 @@ test("an empty phone deck can show and send the remaining comment", async () => 
   fireEvent.click(askButton("Show"));
   await screen.findByText("Check again");
   fireEvent.click(screen.getByRole("link", { name: "Questions" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Send 1 comment" }));
-  await screen.findByRole("dialog", { name: "Sent" });
+  const send = await screen.findByRole("button", { name: "Send 1 comment" });
+  const other = askButton("Open comments");
+  act(() => (control === "Send" ? send : other).focus());
+  fireEvent.click(send);
+  await sentToast();
   expect(threads[1]?.comments[0]?.sent).toBe(true);
+  await waitFor(() => expect(send.isConnected).toBe(false));
+  expect(document.activeElement).toBe(
+    control === "Send" ? screen.getByRole("heading", { name: "No open questions." }) : other,
+  );
 });
 
 test("a locked card claims shortcuts through the write and read", async () => {

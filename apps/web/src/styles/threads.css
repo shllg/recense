@@ -373,9 +373,27 @@
     resize: none;
     outline: none;
   }
+  .em-composer--inline[data-anchored] {
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+  }
+  .em-composer--inline[data-anchored]:focus-within {
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 3px var(--accent-tint-2);
+  }
+  .em-composer--inline[data-anchored] .em-composer__input {
+    field-sizing: content;
+    min-height: 2lh;
+    max-height: 24lh;
+    overflow-y: auto;
+  }
   .em-composer__input::placeholder {
     color: var(--fg-3);
   }
+  [data-anchored] .em-composer__input:focus-visible,
   .em-card .em-composer__input:focus-visible {
     box-shadow: none;
   }

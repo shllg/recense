@@ -287,14 +287,14 @@ test("an inbox menu shows shortcut keys only on the open review's row", async ()
   }
 });
 
-test("the open review's row menu hides shortcuts while the hand-off notice blocks the review", async () => {
+test("the open review's row menu keeps shortcuts during a Sent toast", async () => {
   mount(`/r/${id}`);
   await screen.findByRole("heading", { name: "Open review", level: 1 });
   act(() => openHandoffNotice(id, { waited: false, pickedUpAt: null, newestRevision: 1 }));
-  await screen.findByRole("dialog", { name: "Sent" });
+  await screen.findByText("Sent", { selector: "[data-recense-toast] span" });
   const menu = await rowMenu("Open review");
   for (const name of ["Snooze", "Pin"])
-    expect(within(menu).getByRole("menuitem", { name }).querySelector("kbd")).toBeNull();
+    expect(within(menu).getByRole("menuitem", { name }).querySelector("kbd")).toBeTruthy();
 });
 
 test("snoozing another row keeps the open review and uses its shared dialog", async () => {

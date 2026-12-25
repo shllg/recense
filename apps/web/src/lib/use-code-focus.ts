@@ -13,7 +13,6 @@ export function useCodeFocus(
   search: ReviewSearch,
   layout: ReturnType<typeof useLayout>,
   paneMode: ReturnType<typeof usePaneMode>,
-  blocked: boolean,
 ) {
   const [codeFocus, setCodeFocus] = useState<CodeFocus>();
   const codeOpener = useRef<HTMLElement>(null);
@@ -54,7 +53,7 @@ export function useCodeFocus(
     setCodeFocus((current) => (sameCodeFocus(current, focus) ? undefined : focus));
   }, []);
   useEffect(() => {
-    if (!panelOpen || blocked) return;
+    if (!panelOpen) return;
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || ignoreShortcut(event)) return;
       event.preventDefault();
@@ -62,7 +61,7 @@ export function useCodeFocus(
     };
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
-  }, [panelOpen, blocked, closeCode]);
+  }, [panelOpen, closeCode]);
   const code = useMemo(
     () => (codeMode ? { current: openCode, onOpen: onOpenCode } : undefined),
     [codeMode, openCode, onOpenCode],

@@ -97,6 +97,7 @@
     margin-top: 12px;
     scroll-margin-top: calc(var(--diff-toolbar-height) + var(--em-topic-height, 0px));
   }
+  .em-diff-file .em-composer[data-anchored],
   .em-diff-file [data-thread-card],
   .em-diff-file .em-diff-discussion {
     scroll-margin-top: calc(var(--diff-toolbar-height) + var(--em-topic-height, 0px) + var(--em-file-height, 0px));

@@ -1,8 +1,10 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { Check, ChevronRight, Search } from "lucide-react";
 import { createRef, type ReactNode, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
+import { tabTo } from "../../test/tab-to.ts";
 import { Banner } from "./Banner.tsx";
 import { Button } from "./Button.tsx";
 import { Checkbox } from "./Checkbox.tsx";
@@ -150,10 +152,88 @@ test("Tooltip shows its content and key cap on keyboard focus", async () => {
       <Button>Next</Button>
     </Tooltip>,
   );
-  act(() => screen.getByRole("button", { name: "Next" }).focus());
+  tabTo(screen.getByRole("button", { name: "Next" }));
   const tooltip = await screen.findByRole("tooltip");
   expect(tooltip.textContent).toBe("Next fileJ");
 });
+
+test("Escape returns focus from a comment thread without a tooltip, then Tab shows it", async () => {
+  mount(
+    <Sheet title="Comment thread" trigger={<IconButton label="Open comment" icon={Check} />}>
+      One comment
+    </Sheet>,
+  );
+  const button = screen.getByRole("button", { name: "Open comment" });
+  fireEvent.click(button);
+  const thread = await screen.findByRole("dialog", { name: "Comment thread" });
+  fireEvent.keyDown(thread, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(button));
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  act(() => button.blur());
+  tabTo(button);
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Open comment");
+});
+
+test("releasing Tab after Escape closes a Dialog keeps the opener's tooltip closed", async () => {
+  mount(<ControlledModalExample kind="dialog" />);
+  const opener = screen.getByRole("button", { name: "Open modal" });
+  act(() => opener.focus());
+  fireEvent.click(opener);
+  const dialog = screen.getByRole("alertdialog");
+  fireEvent.keyDown(dialog, { key: "Tab" });
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  fireEvent.keyUp(opener, { key: "Tab" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+test.each([false, true])("a pointer press during Tab keeps the tooltip closed (from a frame %s)", (fromFrame) => {
+  mount(
+    <>
+      <iframe title="Document" />
+      <IconButton icon={Check} label="Next" />
+    </>,
+  );
+  const button = screen.getByRole("button", { name: "Next" });
+  fireEvent.keyDown(document, { key: "Tab" });
+  if (fromFrame) act(() => screen.getByTitle("Document").focus());
+  fireEvent.pointerDown(button);
+  act(() => button.focus());
+  fireEvent.pointerUp(button);
+  fireEvent.keyUp(button, { key: "Tab" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+test.each(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "Tab"])(
+  "%s permits keyboard focus until the end of the key press",
+  (key) => {
+    mount(<IconButton icon={Check} label="Next" />);
+    const button = screen.getByRole("button", { name: "Next" });
+    fireEvent.keyDown(document, { key, shiftKey: key === "Tab" });
+    act(() => button.focus());
+    expect(screen.getByRole("tooltip").textContent).toBe("Next");
+    fireEvent.keyUp(button, { key });
+    act(() => button.blur());
+    act(() => button.focus());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  },
+);
+
+test.each(["pointer", "task", "blur", "Escape", "Enter"])(
+  "%s clears keyboard navigation before a returned focus",
+  (end) => {
+    vi.useFakeTimers();
+    mount(<IconButton icon={Check} label="Next" />);
+    const button = screen.getByRole("button", { name: "Next" });
+    fireEvent.keyDown(document, { key: "Tab" });
+    if (end === "pointer") fireEvent.pointerDown(document);
+    else if (end === "task") act(() => vi.advanceTimersByTime(0));
+    else if (end === "blur") fireEvent.blur(window);
+    else fireEvent.keyDown(document, { key: end });
+    act(() => button.focus());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  },
+);
 
 test("Tooltip keeps its button across disabled changes and shows only the action on disabled hover", async () => {
   const control = (disabled: boolean) => (
@@ -165,7 +245,7 @@ test("Tooltip keeps its button across disabled changes and shows only the action
   const button = screen.getByRole<HTMLButtonElement>("button", { name: "Next" });
   rerender(control(false));
   expect(screen.getByRole("button", { name: "Next" })).toBe(button);
-  act(() => button.focus());
+  tabTo(button);
   const enabled = await screen.findByRole("tooltip");
   expect(button.getAttribute("aria-describedby")).toBe(enabled.id);
   expect(enabled.textContent).toBe("Next fileN");
@@ -190,7 +270,7 @@ test("Escape closes a Tooltip inside a Sheet before the Sheet or the app can act
   fireEvent.click(screen.getByRole("button", { name: "Open inbox" }));
   const sheet = await screen.findByRole("dialog", { name: "Inbox" });
   const trigger = within(sheet).getByRole("button", { name: "Review" });
-  act(() => trigger.focus());
+  tabTo(trigger);
   expect((await screen.findByRole("tooltip", { hidden: true })).textContent).toBe("Open this review");
 
   const dismissOffer = vi.fn();
@@ -218,7 +298,7 @@ test("Tooltip content is hidden for a trigger with no box and visible for a trig
   );
   const trigger = screen.getByRole("button", { name: "Viewed" });
   const bounds = vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect());
-  act(() => trigger.focus());
+  tabTo(trigger);
   const tooltip = await screen.findByRole("tooltip", { hidden: true });
   const wrapper = tooltip.closest<HTMLElement>("[data-radix-popper-content-wrapper]");
   await waitFor(() => expect(wrapper?.style.visibility).toBe("hidden"));
@@ -232,7 +312,7 @@ test("IconButton works without a TooltipProvider", async () => {
   const onClick = vi.fn();
   render(<IconButton icon={Check} label="Approve" onClick={onClick} />);
   const button = screen.getByRole("button", { name: "Approve" });
-  act(() => button.focus());
+  tabTo(button);
   expect((await screen.findByRole("tooltip")).textContent).toBe("Approve");
   fireEvent.click(button);
   expect(onClick).toHaveBeenCalledOnce();
@@ -979,7 +1059,7 @@ function ControlledModalExample({
   const remove = removeOpener && <Button onClick={() => setShowOpener(false)}>Remove opener</Button>;
   return (
     <>
-      {showOpener && <Button onClick={() => setOpen(true)}>Open modal</Button>}
+      {showOpener && <IconButton label="Open modal" icon={Check} onClick={() => setOpen(true)} />}
       {kind === "sheet" ? (
         <Sheet open={open} onOpenChange={setOpen} title="Inbox">
           Reviews
@@ -1062,7 +1142,7 @@ test("Toast updates a persistent status region and expires after exactly 3.2 sec
   );
   const region = screen.getByRole("status");
   expect(region.textContent).toBe("");
-  expect(region.classList.contains("pointer-events-auto")).toBe(true);
+  expect(region.classList.contains("pointer-events-none")).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Notify" }));
   expect(screen.getByRole("status")).toBe(region);
   expect(region.textContent).toContain("Link copied");
@@ -1070,6 +1150,29 @@ test("Toast updates a persistent status region and expires after exactly 3.2 sec
   expect(screen.getByRole("status")).toBeTruthy();
   act(() => vi.advanceTimersByTime(1));
   expect(screen.getByRole("status")).toBe(region);
+  expect(region.textContent).toBe("");
+});
+
+test("a toast handle reports whether it replaced a visible toast and cannot revive an expired one", () => {
+  vi.useFakeTimers();
+  const { result } = renderHook(useToast, { wrapper: ToastProvider });
+  let toast: ReturnType<typeof result.current.show>;
+  act(() => {
+    const previous = result.current.show({ title: "Editing" });
+    toast = result.current.show({ title: "Saving" });
+    expect(previous.replace({ title: "Discarded" })).toBe(false);
+    previous.close();
+  });
+  act(() => {
+    expect(toast.replace({ title: "Saved" })).toBe(true);
+  });
+  const region = screen.getByRole("status");
+  expect(region.textContent).toBe("Saved");
+  act(() => vi.advanceTimersByTime(3200));
+  expect(region.textContent).toBe("");
+  act(() => {
+    expect(toast.replace({ title: "Too late" })).toBe(false);
+  });
   expect(region.textContent).toBe("");
 });
 
@@ -1090,6 +1193,77 @@ test("Toast replaces the previous toast, restarts expiry, and can be dismissed",
   expect(screen.getByRole("status").textContent).toBe("");
 });
 
+function ActionToast({ onSelect }: { onSelect: () => void }) {
+  const { show } = useToast();
+  return (
+    <Button onClick={() => show({ title: "Resolved", action: { label: "Reopen", onSelect } })}>Show action</Button>
+  );
+}
+
+test("a toast action closes before invoking its handler, restoring focus even after moving between buttons", () => {
+  const select = vi.fn(() => expect(screen.queryByText("Resolved")).toBeNull());
+  mount(
+    <ToastProvider>
+      <ActionToast onSelect={select} />
+    </ToastProvider>,
+  );
+  const trigger = screen.getByRole("button", { name: "Show action" });
+  act(() => trigger.focus());
+  fireEvent.click(trigger);
+  const action = screen.getByRole("button", { name: "Reopen" });
+  expect(action.className).toContain("[@media(pointer:coarse)]:min-h-(--touch-min)");
+  tabTo(screen.getByRole("button", { name: "Dismiss" }));
+  tabTo(action);
+  fireEvent.click(action);
+  expect(select).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(trigger);
+});
+
+test.each(["focus", "hover"])("an action toast restarts its full eight seconds when %s leaves last", (last) => {
+  vi.useFakeTimers();
+  mount(
+    <ToastProvider>
+      <ActionToast onSelect={vi.fn()} />
+    </ToastProvider>,
+  );
+  const trigger = screen.getByRole("button", { name: "Show action" });
+  fireEvent.click(trigger);
+  const action = screen.getByRole("button", { name: "Reopen" });
+  act(() => vi.advanceTimersByTime(7999));
+  fireEvent.pointerEnter(action);
+  act(() => action.focus());
+  const leave = () => fireEvent.pointerLeave(action);
+  const blur = () => act(() => trigger.focus());
+  if (last === "focus") leave();
+  else blur();
+  act(() => vi.advanceTimersByTime(9000));
+  expect(action.isConnected).toBe(true);
+  if (last === "focus") blur();
+  else leave();
+  act(() => vi.advanceTimersByTime(7999));
+  expect(action.isConnected).toBe(true);
+  act(() => vi.advanceTimersByTime(1));
+  expect(action.isConnected).toBe(false);
+});
+
+test.each(["Dismiss", "Replace"])("%s returns focus from a paused plain toast", (name) => {
+  vi.useFakeTimers();
+  mount(
+    <ToastProvider>
+      <ToastExample />
+    </ToastProvider>,
+  );
+  const trigger = screen.getByRole("button", { name: "Notify" });
+  act(() => trigger.focus());
+  fireEvent.click(trigger);
+  tabTo(screen.getByRole("button", { name: "Dismiss" }));
+  act(() => vi.advanceTimersByTime(5000));
+  expect(screen.getByText("Link copied")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name }));
+  expect(screen.queryByText("Link copied")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+
 function ToastModalExample({
   kind,
   onInteractOutside,
@@ -1098,9 +1272,15 @@ function ToastModalExample({
   onInteractOutside?: (event: Event) => void;
 }) {
   const [open, setOpen] = useState(true);
+  const content = (
+    <>
+      <ToastExample />
+      <ActionToast onSelect={() => {}} />
+    </>
+  );
   return kind === "sheet" ? (
     <Sheet open={open} onOpenChange={setOpen} onInteractOutside={onInteractOutside} title="Inbox">
-      <ToastExample />
+      {content}
     </Sheet>
   ) : (
     <Dialog
@@ -1111,12 +1291,18 @@ function ToastModalExample({
       description="It will need a new code."
       actions={<Button>Cancel</Button>}
     >
-      <ToastExample />
+      {content}
     </Dialog>
   );
 }
 
-test.each(["sheet", "dialog"] as const)("Toast Dismiss pointer sequence leaves the modal %s open", async (kind) => {
+test.each(
+  (["sheet", "dialog"] as const).flatMap((kind) =>
+    ["mouse", "pen", "touch"].flatMap((pointerType) =>
+      ["Dismiss", "Reopen"].map((name) => ({ kind, pointerType, name })),
+    ),
+  ),
+)("Toast $name with $pointerType leaves the modal $kind open", async ({ kind, pointerType, name }) => {
   const onInteractOutside = vi.fn();
   mount(
     <ToastProvider>
@@ -1127,15 +1313,23 @@ test.each(["sheet", "dialog"] as const)("Toast Dismiss pointer sequence leaves t
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  fireEvent.click(screen.getByRole("button", { name: "Notify" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show action" }));
   const region = screen.getByRole("status");
-  expect(region.textContent).toContain("Link copied");
+  expect(region.textContent).toContain("Resolved");
   expect(document.body.style.pointerEvents).toBe("none");
-  expect(region.classList.contains("pointer-events-auto")).toBe(true);
-  const dismiss = screen.getByRole("button", { name: "Dismiss" });
-  fireEvent.pointerDown(dismiss, { button: 0, pointerType: "mouse" });
-  fireEvent.pointerUp(dismiss, { button: 0, pointerType: "mouse" });
-  fireEvent.click(dismiss);
+  expect(region.firstElementChild?.classList.contains("pointer-events-auto")).toBe(true);
+  const button = screen.getByRole("button", { name });
+  fireEvent.pointerDown(button, { button: 0, pointerType });
+  fireEvent.pointerUp(button, { button: 0, pointerType });
+  // A browser can commit Dismiss between React's body listener and Radix's
+  // document listener. Testing Library otherwise batches it until after click.
+  const beforeDocument = vi.fn(() => {
+    flushSync(() => {});
+    return button.isConnected;
+  });
+  document.body.addEventListener("click", beforeDocument, { once: true });
+  fireEvent.click(button);
+  expect(beforeDocument).toHaveReturnedWith(false);
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
@@ -1145,8 +1339,8 @@ test.each(["sheet", "dialog"] as const)("Toast Dismiss pointer sequence leaves t
   const overlay = document.querySelector(".bg-overlay");
   expect(overlay).toBeTruthy();
   if (overlay) {
-    fireEvent.pointerDown(overlay, { button: 0, pointerType: "mouse" });
-    fireEvent.pointerUp(overlay, { button: 0, pointerType: "mouse" });
+    fireEvent.pointerDown(overlay, { button: 0, pointerType });
+    fireEvent.pointerUp(overlay, { button: 0, pointerType });
     fireEvent.click(overlay);
   }
   await waitFor(() => expect(screen.queryByRole(kind === "sheet" ? "dialog" : "alertdialog")).toBeNull());

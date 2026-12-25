@@ -37,7 +37,7 @@ test.each(["bar", "summary"] as const)("shared Send handles refusal and acceptan
   expect(loadDraft(instructionKey(reviewId))).toBe(instruction);
   await act(async () => result.current.submit("go", settled));
   expect(settled).toHaveBeenLastCalledWith(true);
-  expect(getHandoffNotice(reviewId)).toBeTruthy();
+  expect(getHandoffNotice(reviewId)).toMatchObject({ baseline: { waited: false }, stages: [] });
   expect(loadDraft(instructionKey(reviewId))).toBe(surface === "summary" ? instruction : "");
   for (const [, init] of fetch.mock.calls) {
     expect(JSON.parse(init.body)).toEqual({

@@ -492,14 +492,22 @@ test("selection maps deletions/additions, refuses mixed sides, and shows range e
   await screen.findByTestId("rendered-diff");
   const select = (range: Selection | null) => act(() => renderer.props.at(-1)?.options.onLineSelectionEnd(range));
   select({ side: "additions", start: 10, end: 12 });
-  expect(screen.getByText("source.ts · lines 10–12")).toBeTruthy();
+  expect(screen.getByLabelText("Comment").closest("form")?.querySelector("header")?.textContent).toContain(
+    "source.ts · lines 10–12",
+  );
   fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "New selection" } });
   fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
   await waitFor(() =>
-    expect(fetchMock.mock.calls.some(([, init]) => init?.body?.toString().includes('"side":"new"'))).toBe(true),
+    expect(
+      fetchMock.mock.calls.some(([, init]) => {
+        if (!init?.body) return false;
+        const target = JSON.parse(String(init.body)).target;
+        return target?.side === "new" && target.path === "source.ts" && target.start === 10 && target.end === 12;
+      }),
+    ).toBe(true),
   );
   select({ side: "deletions", start: 12, end: 10 });
-  expect(screen.getByText("old.ts · lines 10–12 (old)")).toBeTruthy();
+  expect(renderer.props.at(-1)?.lineAnnotations).toMatchObject([{ side: "deletions", lineNumber: 12 }]);
   select({ side: "deletions", endSide: "additions", start: 1, end: 2 });
   expect(screen.getByRole("alert").textContent).toBe("Select lines on one side.");
   expect(screen.queryByLabelText("Comment")).toBeNull();
@@ -870,10 +878,12 @@ test("A to Z keeps placed topic threads in topic order between unplaced comments
 test.each(["save", "cancel"])("a topic composer moves to A to Z once and closes on %s", async (action) => {
   await mount(revision([file("source.ts", { flag: "binary" })]));
   fireEvent.click(screen.getByRole("button", { name: "Comment on topic" }));
+  expect(screen.getByLabelText("Comment").closest("form")?.hasAttribute("data-anchored")).toBe(true);
   fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "Topic draft" } });
   act(() => layoutStore.update({ fileOrder: "path" }));
   const comments = screen.getByRole("region", { name: "Topic comments" });
   expect(screen.getAllByRole("textbox", { name: "Comment" })).toHaveLength(1);
+  expect(within(comments).getByText("Topic 01 · First").closest("header")).toBeTruthy();
   expect((within(comments).getByRole("textbox", { name: "Comment" }) as HTMLTextAreaElement).value).toBe("Topic draft");
   fireEvent.click(within(comments).getByRole("button", { name: action === "save" ? "Save comment" : "Cancel" }));
   if (action === "save") {
@@ -1082,6 +1092,7 @@ test("an A to Z topic draft without a section uses only the fallback composer", 
   });
   expect(screen.getAllByRole("textbox", { name: "Comment" })).toHaveLength(1);
   expect(screen.queryByRole("region", { name: "Topic comments" })).toBeNull();
+  expect(screen.getByText("Topic · missing").closest("header")).toBeTruthy();
 });
 
 test("the phone renders saved A to Z order without topic sections or a toolbar", async () => {
@@ -1256,7 +1267,7 @@ test("gutter comment opens and saves the same old-side line target as number sel
   expect(button.tabIndex).toBe(-1);
   fireEvent.pointerEnter(button);
   fireEvent.click(button);
-  expect(screen.getByText("old.ts · line 2 (old)")).toBeTruthy();
+  expect(screen.getByText("old.ts · line 2 (old)").closest("header")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "One line" } });
   fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
   await waitFor(() =>

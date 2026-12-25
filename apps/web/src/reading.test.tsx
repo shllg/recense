@@ -933,7 +933,7 @@ test("thread groups are ordered, unplaced quotes link to their original revision
   expect(within(unplaced).getByRole("link", { name: "revision 1" }).getAttribute("href")).toContain("rev=1");
 });
 test("Send counts review-wide unsent comments, defaults mode, limits instruction input and posts the revision on screen", async () => {
-  mount(<SendBar reviewId={id} revision={2} newestRevision={2} unsentCount={7} noticeContainer={document.body} />);
+  mount(<SendBar reviewId={id} revision={2} newestRevision={2} unsentCount={7} />);
   expect(screen.getByText("7 unsent comments")).toBeTruthy();
   expect((screen.getByLabelText("Mode") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
     "Fix what's clear, ask about the rest",
@@ -953,7 +953,7 @@ test("Send counts review-wide unsent comments, defaults mode, limits instruction
       }),
     ),
   );
-  await screen.findByText(/No agent has picked this up yet/);
+  await screen.findByText(/No agent is waiting. recense keeps this until one picks it up/);
 });
 test.each([
   ["stale_revision", 409, "This page is out of date. Reload to see the newest revision."],

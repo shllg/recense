@@ -112,7 +112,10 @@ export function Dialog({
             else onInteractOutside?.(event);
           }}
           onOpenAutoFocus={(event) => {
-            opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            opener.current =
+              document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+                ? document.activeElement
+                : null;
             const initial =
               event.target instanceof HTMLElement && event.target.querySelector<HTMLElement>("[data-autofocus]");
             if (initial) {

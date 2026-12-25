@@ -15,13 +15,12 @@ import { inputClass, inputSizes } from "../ui/field.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import type { MenuItem } from "../ui/Menu.tsx";
-import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { Sheet } from "../ui/Sheet.tsx";
 import { Textarea } from "../ui/Textarea.tsx";
 import { useToast } from "../ui/Toast.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
 import { cn, focusRing } from "../ui/utils.ts";
-import { agentStatusText, HandOverNote, ResumeDialog, type SendAgent, SentNotice, showsHandOver } from "./HandOver.tsx";
+import { agentStatusText, HandOverNote, type SendAgent, useHandOver } from "./HandOver.tsx";
 import { ModePicker } from "./ModePicker.tsx";
 import { ReviewActions, type ReviewLifecycle } from "./ReviewActions.tsx";
 
@@ -41,7 +40,6 @@ export function SendBar({
   lifecycle,
   agent,
   phone = false,
-  noticeContainer,
   headerActions,
   leadingItems,
   revokeItem,
@@ -66,7 +64,6 @@ export function SendBar({
   revokeItem?: MenuItem;
   onActionsOpenChange?: (open: boolean) => void;
   actionsTrigger?: RefObject<HTMLButtonElement | null>;
-  noticeContainer?: HTMLElement | null;
   onShowDrafts?: () => void;
 }) {
   const retired = lifecycle?.state === "settled";
@@ -100,10 +97,7 @@ export function SendBar({
     retryFeedback,
   } = send;
   const shortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵";
-  // The Sent dialog takes focus after the phone sheet releases it, including its exit animation.
-  const [sheetState, setSheetState] = useState<"open" | "closing" | "closed">("closed");
-  const sheetOpen = sheetState === "open";
-  const [resume, setResume] = useState<{ origin?: MenuOrigin } | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -113,10 +107,6 @@ export function SendBar({
   }, []);
   const approveTrigger = useRef<HTMLButtonElement>(null);
   const [confirmApprove, setConfirmApprove] = useState(false);
-  const phoneNow = useRef(phone);
-  useLayoutEffect(() => {
-    phoneNow.current = phone;
-  });
   const sendTrigger = useRef<HTMLButtonElement>(null);
   const slot = !phone && headerActions;
   const [opened, setOpened] = useState(false);
@@ -131,13 +121,14 @@ export function SendBar({
     const border = (Number.parseFloat(styles.borderTopWidth) || 0) + (Number.parseFloat(styles.borderBottomWidth) || 0);
     field.style.height = `${field.scrollHeight + border}px`;
   }, [instruction, phone]);
-  const focusDesktop = useRef(false);
+  const focusDesktop = useRef<HTMLElement | null>(null);
   const formRef = useCallback((node: HTMLFormElement | null) => {
     if (!node) return;
     const surface = node.closest('[role="dialog"]') ?? node;
     // Capture focus before the sheet or bar unmounts, while its control is still active.
     return () => {
-      focusDesktop.current = surface.contains(document.activeElement);
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && surface.contains(active)) focusDesktop.current = active;
     };
   }, []);
   const {
@@ -148,16 +139,20 @@ export function SendBar({
   const canClose = !!slot && empty && (opened || !!mutation.error);
   useEffect(() => {
     if (phone) {
-      focusDesktop.current = false;
+      focusDesktop.current = null;
       return;
     }
-    if (sheetState !== "closed") setSheetState("closed");
+    if (sheetOpen) setSheetOpen(false);
     const control = showBar ? desktopInstructions.current : sendTrigger.current;
-    if (focusDesktop.current && control && !sending) {
-      focusDesktop.current = false;
+    const previous = focusDesktop.current;
+    if (previous && control && !sending) {
+      focusDesktop.current = null;
+      if (document.activeElement !== document.body) return;
+      if (previous.isConnected && !previous.matches(":disabled") && !previous.closest("[hidden]"))
+        previous.focus({ preventScroll: true });
       if (document.activeElement === document.body) (control.disabled ? actionsTrigger?.current : control)?.focus();
     }
-  }, [phone, sheetState, sending, showBar, actionsTrigger]);
+  }, [phone, sheetOpen, sending, showBar, actionsTrigger]);
   const toast = useToast();
   const formId = useId();
   const blocked = useId();
@@ -165,13 +160,6 @@ export function SendBar({
   const sendCountId = useId();
   const revisionStatus = useId();
   const olderReasonId = useId();
-  const showNote = showsHandOver({ approved, retired, releasedAt: agent?.releasedAt ?? null });
-  const canResume = !phone && showNote && !!agent && !agent.agentWaiting;
-  // A menu item runs its handler after the menu closes, and the bar can stop offering
-  // "How to resume" while the dialog is open.
-  useEffect(() => {
-    if (resume && !canResume) setResume(null);
-  }, [resume, canResume]);
   const approveDisabled = disabled || unsentCount > 0 || approved;
   const instructionsDisabled = readOnly || sending;
   const focusOnOpen = useRef(false);
@@ -223,10 +211,6 @@ export function SendBar({
     setConfirmApprove(false);
   }, [confirmApprove, cannotApprove, sending, approved]);
   const statusRef = useRef<HTMLDivElement>(null);
-  const noticeReturnFocus = useCallback(() => {
-    const control = desktopInstructions.current ?? sendTrigger.current;
-    return control && !control.disabled ? control : (statusRef.current ?? actionsTrigger?.current ?? null);
-  }, [actionsTrigger]);
   // After approval, return to the status or header Send. The cached approval may arrive after the dialog closes.
   const [approvedHere, setApprovedHere] = useState(false);
   const showBarReason =
@@ -243,20 +227,23 @@ export function SendBar({
     if (!submitting.current) mutation.reset();
     setMode(value);
   };
-  const submit = (kind: "go" | "approve") =>
-    send.submit(kind, (accepted) => {
-      // Arm focus before the Send store notifies the newly enabled desktop form.
-      if (kind === "go" && !phoneNow.current) focusDesktop.current = true;
+  const submit = (kind: "go" | "approve") => {
+    // Disabling the submitting control can blur it before the request settles.
+    const active = document.activeElement;
+    const fromBar = active === sendTrigger.current || active?.closest("[data-bottom-bar]");
+    return send.submit(kind, (accepted) => {
+      if (kind === "go" && (phone || fromBar) && active instanceof HTMLElement) focusDesktop.current = active;
       if (!accepted || !mounted.current) return;
       if (kind === "go") {
         setOpened(false);
-        setSheetState((state) => (state === "open" ? "closing" : state));
+        setSheetOpen(false);
       } else {
         setApprovedHere(true);
         setConfirmApprove(false);
         toast.show({ tone: "success", title: `Approved revision ${revision}` });
       }
     });
+  };
   const feedback = mutation.error && (
     <p role="alert" className="m-0 text-13 text-danger-fg">
       {mutationMessage(mutation.error)}
@@ -317,6 +304,16 @@ export function SendBar({
       </Button>
     </Tooltip>
   );
+  const barVisible = showBar && !offer;
+  const handOver = useHandOver({
+    reviewId,
+    agent: agent ?? { agentWaiting: false, pendingSend: true, pickedUpAt: null, releasedAt: null, newestRevision },
+    approved,
+    lifecycle,
+    returnFocus: barVisible ? statusRef : (actionsTrigger ?? sendTrigger),
+    barFocus: phone ? undefined : (actionsTrigger ?? statusRef),
+  });
+  const { showNote, canResume, openResume } = handOver;
   const actions = !readOnly && lifecycle && (
     <ReviewActions
       reviewId={reviewId}
@@ -327,9 +324,7 @@ export function SendBar({
       revokeItem={revokeItem}
       onOpenChange={onActionsOpenChange}
       triggerRef={actionsTrigger}
-      howToResume={
-        !phone && agent ? { disabled: !canResume || sending, onSelect: (origin) => setResume({ origin }) } : undefined
-      }
+      howToResume={!phone && agent ? { disabled: !canResume || sending, onSelect: openResume } : undefined}
     />
   );
   const status = (
@@ -373,7 +368,7 @@ export function SendBar({
             {canResume && (
               <>
                 {" · "}
-                <button type="button" disabled={sending} className={linkButtonClass} onClick={() => setResume({})}>
+                <button type="button" disabled={sending} className={linkButtonClass} onClick={() => openResume()}>
                   How to resume
                 </button>
               </>
@@ -385,7 +380,6 @@ export function SendBar({
   );
   const opensInstructions = !!slot && (!showBar || !!sendReason);
   const showInstructionsTooltip = opensInstructions && !disabled && !retryFeedback;
-  const barVisible = showBar && !offer;
   // The field carries the key while visible. A comment offer can hide an open bar.
   const sendHint = showInstructionsTooltip && !barVisible && !instructionsDisabled ? hint("review.instructions") : {};
   const sendDescription = [unavailable, sendReason, olderReason].filter(Boolean).join(" ") || undefined;
@@ -455,9 +449,8 @@ export function SendBar({
               open={sheetOpen}
               onOpenChange={(open) => {
                 if (open && !submitting.current) mutation.reset();
-                setSheetState(open ? "open" : "closing");
+                setSheetOpen(open);
               }}
-              onClosed={() => setSheetState((state) => (state === "closing" ? "closed" : state))}
               trigger={
                 <Button
                   ref={sendTrigger}
@@ -539,7 +532,9 @@ export function SendBar({
                   value={instruction}
                   onChange={(event) => changeInstruction(event.target.value)}
                 />
-                {showNote && agent && <HandOverNote reviewId={reviewId} agent={agent} lifecycle={lifecycle} />}
+                {showNote && agent && (
+                  <HandOverNote text={handOver.text} commandFor={canResume ? reviewId : undefined} />
+                )}
               </form>
             </Sheet>
           </div>
@@ -645,31 +640,8 @@ export function SendBar({
   return (
     <>
       {slot && createPortal(desktopActions, slot)}
-      {noticeContainer &&
-        (!phone || sheetState === "closed") &&
-        createPortal(
-          <SentNotice
-            reviewId={reviewId}
-            agent={
-              agent ?? { agentWaiting: false, pendingSend: true, pickedUpAt: null, releasedAt: null, newestRevision: 0 }
-            }
-            phone={phone}
-            returnFocus={noticeReturnFocus}
-          />,
-          noticeContainer,
-        )}
+      {handOver.notice}
       {bar}
-      {!phone && agent && (
-        <ResumeDialog
-          reviewId={reviewId}
-          agent={agent}
-          lifecycle={lifecycle}
-          open={!!resume}
-          origin={resume?.origin}
-          onOpenChange={(open) => !open && setResume(null)}
-          returnFocus={actionsTrigger ?? statusRef}
-        />
-      )}
       <Dialog
         open={confirmApprove}
         returnFocus={approvedHere ? (showBar ? statusRef : sendTrigger) : approveTrigger}

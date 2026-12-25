@@ -7,12 +7,14 @@ export interface SendBaseline {
   readonly newestRevision: number;
 }
 
+export type HandoffStage = "sent" | "deadline" | "lost" | "pickedUp";
+
 export interface HandoffNotice {
   readonly id: number;
   readonly baseline: SendBaseline;
   readonly sentAt: number;
   readonly pickedUp: boolean;
-  readonly held: boolean;
+  readonly stages: readonly HandoffStage[];
   readonly asked: boolean;
   readonly lost: boolean;
 }
@@ -40,17 +42,13 @@ export function useHandoffNotice(reviewId: string) {
   return useSyncExternalStore(subscribe, () => getHandoffNotice(reviewId));
 }
 
-export function useHasHandoffNotice(reviewId: string) {
-  return useSyncExternalStore(subscribe, () => notices.has(reviewId));
-}
-
 export function openHandoffNotice(reviewId: string, baseline: SendBaseline) {
   notices.set(reviewId, {
     id: ++nextId,
     baseline,
     sentAt: performance.now(),
     pickedUp: false,
-    held: false,
+    stages: [],
     asked: false,
     lost: false,
   });
@@ -60,23 +58,28 @@ export function openHandoffNotice(reviewId: string, baseline: SendBaseline) {
 export function markHandoffNotice(
   reviewId: string,
   id: number,
-  patch: { pickedUp?: true; held?: true; asked?: boolean; lost?: boolean },
+  patch: { pickedUp?: true; asked?: boolean; lost?: boolean },
 ) {
   const entry = notices.get(reviewId);
   if (entry?.id !== id) return;
   const pickedUp = patch.pickedUp ?? entry.pickedUp;
-  const held = patch.held ?? entry.held;
   const asked = patch.asked ?? entry.asked;
   const lost = patch.lost ?? entry.lost;
-  if (pickedUp === entry.pickedUp && held === entry.held && asked === entry.asked && lost === entry.lost) return;
-  notices.set(reviewId, { ...entry, pickedUp, held, asked, lost });
+  if (pickedUp === entry.pickedUp && asked === entry.asked && lost === entry.lost) return;
+  notices.set(reviewId, { ...entry, pickedUp, asked, lost });
   notify();
 }
 
-export function closeHandoffNotice(reviewId: string, id: number) {
-  if (notices.get(reviewId)?.id !== id) return;
-  notices.delete(reviewId);
+/** Consume each stage once, even when it was first observed on a return to the review. */
+export function takeHandoffStage(reviewId: string, id: number, stage: HandoffStage) {
+  const entry = notices.get(reviewId);
+  if (entry?.id !== id || entry.stages.includes(stage)) return;
+  // Recovery from a lost connection must not replay the earlier fallback.
+  if (entry.stages.includes("lost") && stage !== "pickedUp") return;
+  notices.set(reviewId, { ...entry, stages: [...entry.stages, stage] });
   notify();
+  // There is one follow-up to Sent. A later result can correct it while it is visible.
+  return entry.stages.some((previous) => previous !== "sent") ? "replace" : "show";
 }
 
 export function resetHandoffNoticesForTests() {

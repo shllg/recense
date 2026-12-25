@@ -759,6 +759,7 @@ test.each(["Enter", "ArrowDown"])("%s opens Links and Escape returns focus to it
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });
 

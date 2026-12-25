@@ -19,7 +19,6 @@ interface ReviewSendBarProps {
   ready: number;
   query: ReviewAddress["query"];
   feedback?: ReturnType<typeof unsentFeedback>;
-  noticeSlot: HTMLElement | null;
   headerActions: HTMLElement | null;
   actionsTrigger: RefObject<HTMLButtonElement | null>;
   opinions?: SecondOpinionMenu;
@@ -39,7 +38,6 @@ export function ReviewSendBar({
   ready,
   query,
   feedback,
-  noticeSlot,
   headerActions,
   actionsTrigger,
   opinions,
@@ -55,7 +53,6 @@ export function ReviewSendBar({
     <SendBar
       key={review.id}
       onShowDrafts={onShowDrafts}
-      noticeContainer={noticeSlot}
       headerActions={layout !== "phone" ? headerActions : undefined}
       actionsTrigger={layout !== "phone" ? actionsTrigger : undefined}
       onActionsOpenChange={layout !== "phone" ? opinions?.onOpenChange : undefined}

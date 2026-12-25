@@ -18,6 +18,7 @@ import { selectCustomTheme, setThemePick } from "./lib/theme.ts";
 import { wakeTime } from "./lib/time.ts";
 import { Events } from "./test/events.ts";
 import { selectReviewAction } from "./test/review-actions.ts";
+import { tabTo } from "./test/tab-to.ts";
 import { customTheme } from "./test/themes.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -1072,7 +1073,7 @@ test("a delete event for the open review shows the deleted page with a link to t
   expect(screen.queryByText("Could not load this review.")).toBeNull();
   const back = screen.getByRole("link", { name: "Back to the inbox" });
   expect(back.getAttribute("aria-keyshortcuts")).toBe("U");
-  act(() => back.focus());
+  tabTo(back);
   expect((await screen.findByRole("tooltip")).textContent).toBe("Back to the inboxU");
   fireEvent.click(back);
   await waitFor(() => expect(history.location.pathname).toBe("/"));
@@ -1086,7 +1087,7 @@ test("a review in the bin shows a notice, and Restore loads the review again", a
   expect(screen.getByRole("link", { name: "Open the bin" }).getAttribute("href")).toBe("/settings");
   const back = screen.getByRole("link", { name: "Back to the inbox" });
   expect(back.getAttribute("aria-keyshortcuts")).toBe("U");
-  act(() => back.focus());
+  tabTo(back);
   expect((await screen.findByRole("tooltip")).textContent).toBe("Back to the inboxU");
   fireEvent.click(screen.getByRole("button", { name: "Restore" }));
   await screen.findByRole("heading", { name: "Synthetic review", level: 1 });

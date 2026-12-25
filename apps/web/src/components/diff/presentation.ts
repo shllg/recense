@@ -1,3 +1,4 @@
+import type { LinesTarget } from "@recense/contract";
 import { type RefObject, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { isAnyDraftSaving, subscribeDrafts } from "../../lib/drafts.ts";
 import { type FileOrder, layoutStore, useLayoutPreferences } from "../../lib/layout-store.ts";
@@ -107,7 +108,40 @@ export const diffHoldQuietMs = 2000;
 export const diffHoldMaxMs = 10000;
 const diffHolds = new WeakMap<HTMLElement, () => void>();
 
-export function holdDiffTarget(target: HTMLElement, at?: number): () => void {
+function composerLanding(composer: HTMLElement, pane: HTMLElement, lines: LinesTarget) {
+  const field = composer.querySelector("textarea");
+  const file = composer.closest("[data-diff-file]");
+  const { side, start } = lines;
+  const line = `[data-line="${start}"]`;
+  // A unified context row shows its new number and keeps the old number in data-alt-line.
+  const selector =
+    side === "old"
+      ? `[data-deletions] ${line}, [data-unified] [data-line][data-alt-line="${start}"], [data-unified] ${line}[data-line-type="change-deletion"]`
+      : `[data-additions] ${line}, [data-unified] ${line}:not([data-line-type="change-deletion"])`;
+  let row: Element | null | undefined;
+  let aligned = false;
+  return () => {
+    if (!field) return diffTargetTop(composer, pane);
+    if (!row?.isConnected) row = file?.querySelector("diffs-container")?.shadowRoot?.querySelector(selector);
+    const first = row?.getBoundingClientRect();
+    const input = field.getBoundingClientRect();
+    const top = pane.getBoundingClientRect().top + pane.clientTop;
+    const visible = top + diffStickyStack(composer, pane);
+    const bottom = top + pane.clientHeight;
+    const inView = (rect: DOMRect) => rect.top >= visible && rect.bottom <= bottom;
+    if (!aligned && inView(input) && (!first || inView(first))) return pane.scrollTop;
+    // Once we move, hold the same landing through late highlighting and layout changes.
+    const height = first ? Math.max(input.bottom, composer.getBoundingClientRect().bottom) - first.top : 0;
+    const spare = bottom - visible - height;
+    const fits = first && first.top <= input.top && spare >= 0;
+    if (fits) aligned = true;
+    const gap = fits ? Math.min(8, spare) : 8;
+    const destination = pane.scrollTop + (fits ? first.top : input.top) - visible - gap;
+    return Math.max(0, Math.min(destination, pane.scrollHeight - pane.clientHeight));
+  };
+}
+
+export function holdDiffTarget(target: HTMLElement, at?: number | LinesTarget): () => void {
   const pane = target.closest<HTMLElement>("[data-diff-scroll]");
   if (!pane) return () => {};
   diffHolds.get(pane)?.();
@@ -129,11 +163,17 @@ export function holdDiffTarget(target: HTMLElement, at?: number): () => void {
   const stopInput = onReaderInput(pane, cancel);
   window.addEventListener("keydown", onTab);
   diffHolds.set(pane, cancel);
-  const destination = (offset = diffTargetOffset(target, pane)) =>
-    at === undefined
-      ? diffTargetTop(target, pane, offset)
-      : Math.max(0, Math.min(offset - at, Math.max(0, pane.scrollHeight - pane.clientHeight)));
-  pane.scrollTo({ top: destination(), behavior: "instant" });
+  const destination =
+    typeof at === "object"
+      ? composerLanding(target, pane, at)
+      : (offset = diffTargetOffset(target, pane)) =>
+          at === undefined
+            ? diffTargetTop(target, pane, offset)
+            : Math.max(0, Math.min(offset - at, Math.max(0, pane.scrollHeight - pane.clientHeight)));
+  // The above-file fallback mounts before the annotation slot. Only scroll to it
+  // if it survives until the first frame, otherwise the inline editor takes over.
+  const initial = typeof at === "object" && !target.closest("[slot]") ? pane.scrollTop : destination();
+  if (typeof at !== "object" || initial !== pane.scrollTop) pane.scrollTo({ top: initial, behavior: "instant" });
   let lastScrollTop = pane.scrollTop;
   let lastOffset = diffTargetOffset(target, pane);
   const tick = () => {

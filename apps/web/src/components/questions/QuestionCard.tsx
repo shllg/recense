@@ -8,7 +8,6 @@ import type { QuestionCardData } from "../../lib/question-deck.ts";
 import { answerText, carriedAnswerReason } from "../../lib/questions.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { ignoreShortcutEvent } from "../../lib/shortcuts.ts";
-import { ReviewBlocked } from "../../lib/use-shortcut.tsx";
 import { BlockView } from "../reading/BlockView.tsx";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { Composer } from "../threads/Composer.tsx";
@@ -64,8 +63,7 @@ export function QuestionCard({
   const noteKey = resumeNote ?? draftKey(reviewId, target);
   const { locked, write } = useAnswerWrite(reviewId, revision);
   const { retry, waiting } = use(AnswerControls);
-  const blocked = use(ReviewBlocked);
-  const disabled = readOnly || blocked || locked;
+  const disabled = readOnly || locked;
   const current: AnswerEdit = { target, threadId: thread?.id, comment: draft };
   const savedBody = draft?.body ?? "";
   const dirty = useSyncExternalStore(subscribeDrafts, () => hasDraft(noteKey) && loadDraft(noteKey) !== savedBody);
@@ -82,7 +80,7 @@ export function QuestionCard({
     }
   }
   const edit = typeof note === "object" ? note : current;
-  const noteOpen = visible && !blocked && !readOnly && !!note && note !== "initial";
+  const noteOpen = visible && !readOnly && !!note && note !== "initial";
   const reasonId = useId();
   const [refusal, setRefusal] = useState<{ choice?: string; reason: string }>();
   const choices = draft?.answer?.choices.map((choice) => choice.id) ?? [];
@@ -91,8 +89,7 @@ export function QuestionCard({
     if (!disabled && !swipe.flying.current) setNote(current);
   };
   useLayoutEffect(() => {
-    if (visible && !region.current?.closest("[inert]") && !document.activeElement?.closest('[role="tablist"]'))
-      region.current?.focus({ preventScroll: true });
+    if (visible && !document.activeElement?.closest('[role="tablist"]')) region.current?.focus({ preventScroll: true });
   }, [visible]);
   useLayoutEffect(() => {
     if (noteOpen && !document.activeElement?.closest('[role="tablist"]')) claimDraft(noteKey, "question");
@@ -104,7 +101,7 @@ export function QuestionCard({
   const swipe = useQuestionSwipe(
     region,
     phone && question.type === "yes-no" && !readOnly && (unavailable ? "later" : "all"),
-    locked || blocked,
+    locked,
     (direction) => {
       if (direction === "later") next();
       else pick(direction);
@@ -159,7 +156,7 @@ export function QuestionCard({
     void save(selected, choice);
   };
   const next = () => {
-    if (locked || blocked || swipe.flying.current) swipe.reset();
+    if (locked || swipe.flying.current) swipe.reset();
     else void advance("later");
   };
   const later = draft ? "Next" : "Later";
@@ -171,7 +168,6 @@ export function QuestionCard({
       onKeyDown={(event) => {
         if (
           phone ||
-          blocked ||
           !visible ||
           event.target !== document.activeElement ||
           (event.target !== event.currentTarget && !document.activeElement?.matches("button[data-question-key]")) ||
@@ -295,7 +291,7 @@ export function QuestionCard({
           variant="ghost"
           size="lg"
           icon={ChevronLeft}
-          disabled={!position || locked || blocked}
+          disabled={!position || locked}
           onClick={() => {
             if (!swipe.flying.current) move(position - 1);
           }}
@@ -323,7 +319,7 @@ export function QuestionCard({
             keyLabel="↑ / Enter"
             hint="Next question"
             size="lg"
-            disabled={locked || blocked}
+            disabled={locked}
             onClick={next}
           >
             {later}

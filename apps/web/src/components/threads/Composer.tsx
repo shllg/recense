@@ -46,6 +46,10 @@ export function canRestoreInlineFocus(composer: HTMLElement | null | undefined) 
   return !active || active === document.body || !!composer?.contains(active);
 }
 
+export function AnchoredComposer(props: Omit<Parameters<typeof Composer>[0], "variant">) {
+  return <Composer {...props} variant="anchored" />;
+}
+
 export function Composer(props: Parameters<typeof WritableComposer>[0]) {
   const readOnly = useReadOnlyReview();
   if (readOnly || (props.target.kind === "question" && !props.answerNote && !props.answerEdit)) return null;
@@ -53,6 +57,7 @@ export function Composer(props: Parameters<typeof WritableComposer>[0]) {
 }
 
 function WritableComposer({
+  variant = "card",
   reviewId,
   revision,
   target,
@@ -74,6 +79,7 @@ function WritableComposer({
   embedded = false,
   inline = false,
 }: {
+  variant?: "anchored" | "card";
   reviewId: string;
   revision: number;
   target: Target;
@@ -152,7 +158,7 @@ function WritableComposer({
       topics={topics}
       phone={phone}
       inline={inline}
-      embedded={embedded}
+      variant={embedded && (!phone || inline) ? "embedded" : phone ? "sheet" : variant}
       threadId={threadId}
       commentId={commentId}
       answerNote={answerNote}
@@ -202,7 +208,7 @@ function WritableComposer({
 function DraftComposer({
   phone,
   inline,
-  embedded,
+  variant,
   inputRef,
   onFocus,
   storageKey,
@@ -221,7 +227,7 @@ function DraftComposer({
 }: {
   phone: boolean;
   inline: boolean;
-  embedded: boolean;
+  variant: "anchored" | "embedded" | "sheet" | "card";
   inputRef: RefObject<HTMLTextAreaElement | null>;
   onFocus: () => void;
   storageKey: string;
@@ -270,14 +276,25 @@ function DraftComposer({
         : "Comment";
   const saveLabel = answerNote ? "Save note" : commentId ? "Save changes" : "Save comment";
   const shortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵";
-  const bare = embedded && (!phone || inline);
-  const highlightCard = useCommentCard(null, !bare && !phone ? target : null);
+  const anchored = variant === "anchored";
+  const bare = anchored || variant === "embedded";
+  const highlightCard = useCommentCard(null, variant === "card" || anchored ? target : null);
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input || !anchored || CSS.supports?.("field-sizing", "content")) return;
+    input.style.height = "auto";
+    if (body) input.style.height = `${input.scrollHeight}px`;
+    return () => {
+      input.style.height = "";
+    };
+  }, [anchored, body, inputRef]);
   return (
     <form
       ref={highlightCard}
       className={`em-composer ${bare ? "em-composer--inline" : phone ? "em-composer--sheet" : "em-card"}`}
       data-state="draft"
-      data-reply={bare && !commentId ? "" : undefined}
+      data-anchored={anchored ? "" : undefined}
+      data-reply={variant === "embedded" && !commentId ? "" : undefined}
       data-inline-composer-dismiss={inline && onDismiss ? "" : undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape" && onDismiss && (!phone || inline)) {
@@ -359,7 +376,13 @@ function DraftComposer({
           data-reply-composer={threadId ? true : undefined}
           className="em-composer__input"
           placeholder={
-            answerNote ? "Add a note" : commentId ? undefined : "Comment. Saved as unsent until you press Send."
+            anchored
+              ? "Comment"
+              : answerNote
+                ? "Add a note"
+                : commentId
+                  ? undefined
+                  : "Comment. Saved as unsent until you press Send."
           }
           maxLength={LIMITS.commentBodyChars}
           readOnly={sending}
@@ -385,10 +408,12 @@ function DraftComposer({
         {reason && <p id={`${field}-reason`}>{reason}</p>}
       </div>
       <div className="em-card__foot em-composer__foot">
-        <span className="em-composer__hint">
-          <Icon icon={Lock} size={12} />
-          Draft kept in this browser
-        </span>
+        {!anchored && (
+          <span className="em-composer__hint">
+            <Icon icon={Lock} size={12} />
+            Draft kept in this browser
+          </span>
+        )}
         {onCancel && (
           <Button variant="ghost" size={phone ? "lg" : "sm"} disabled={saving} onClick={onCancel}>
             Cancel

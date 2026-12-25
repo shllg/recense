@@ -5,8 +5,10 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { draftKey, saveDraft } from "../../lib/drafts.ts";
 import { createLayoutStore } from "../../lib/layout-store.ts";
-import { DiffPane } from "./DiffPane.tsx";
+import { DiffPane, type DiffPaneProps } from "./DiffPane.tsx";
+import { linesTarget } from "./linesTarget.ts";
 import { parsePair } from "./parse.worker.ts";
 import type { DiffParser } from "./parse-client.ts";
 
@@ -103,6 +105,37 @@ test("a note on unchanged lines expands collapsed context on both ends of its ra
   expect(shadow?.querySelector('slot[name="annotation-additions-45"]')).toBeTruthy();
   expect(shadow?.textContent).toContain("line 40");
 });
+
+test.each([
+  { noteStart: undefined, firstLine: 90 },
+  { noteStart: 98, firstLine: 90 },
+  { noteStart: 80, firstLine: 80 },
+])(
+  "a resumed range draft reveals line $firstLine in collapsed context (note starts at $noteStart)",
+  async ({ noteStart, firstLine }) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    const lines = Array.from({ length: 110 }, (_, i) => `line ${i + 1}`);
+    const changed = lines.with(99, "changed").join("\n");
+    fetchMock.mockImplementation(
+      async (path: string) => new Response(path.endsWith("/new") ? changed : lines.join("\n")),
+    );
+    const value = file({
+      notes: noteStart ? [{ id: crypto.randomUUID(), side: "new", start: noteStart, end: 99, summary: "Context" }] : [],
+    });
+    const range = linesTarget(value, "new", 90, 99, changed);
+    if ("error" in range) throw new Error(range.error);
+    const key = draftKey(reviewId, range);
+    saveDraft(key, "Check this range");
+    await mount(revision([value], []), { resume: { key, target: range } });
+    near("new.txt");
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("Check this range").closest('[slot="annotation-additions-99"]')).toBeTruthy(),
+    );
+    const shadow = document.querySelector("diffs-container")?.shadowRoot;
+    expect(shadow?.querySelector(`[data-line="${firstLine}"]`)?.textContent).toBe(`line ${firstLine}`);
+  },
+);
+
 const hostileComment = "<script>alert(1)</script><img src=x onerror=alert(1)><svg onload=alert(1)>javascript:alert(1)";
 const file = (values: Partial<FileView> = {}): FileView => ({
   id: crypto.randomUUID(),
@@ -154,16 +187,17 @@ let client: QueryClient;
 let callbacks: Map<Element, (entries: Partial<IntersectionObserverEntry>[]) => void>;
 let fetchMock: ReturnType<typeof vi.fn>;
 const originalBounds = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect");
-function Pane({ parser = parsePair }: { parser?: DiffParser }) {
+type PaneProps = Pick<DiffPaneProps, "parser" | "resume">;
+function Pane({ parser = parsePair, resume }: PaneProps) {
   const { data } = useQuery<RevisionView>({ queryKey: ["test-revision"], staleTime: Infinity, enabled: false });
-  return data && <DiffPane reviewId={reviewId} revision={data} parser={parser} />;
+  return data && <DiffPane reviewId={reviewId} revision={data} parser={parser} resume={resume} />;
 }
-async function mount(value: RevisionView, parser?: DiffParser) {
+async function mount(value: RevisionView, props: PaneProps = {}) {
   client.setQueryData(["test-revision"], value);
   const root = createRootRoute({
     component: () => (
       <QueryClientProvider client={client}>
-        <Pane parser={parser} />
+        <Pane {...props} />
       </QueryClientProvider>
     ),
   });
@@ -231,6 +265,7 @@ test.each(["deletions", "additions"] as const)(
     );
     const input = screen.getByRole("textbox", { name: "Comment" });
     const annotation = input.closest(".em-diff-annotation");
+    expect(input.closest("form")?.hasAttribute("data-anchored")).toBe(true);
     expect(annotation?.closest("[slot]")?.getAttribute("slot")).toBe(`annotation-${side}-2`);
     expect(annotation?.querySelectorAll("[data-thread-card]")).toHaveLength(2);
     expect(annotation?.textContent).toContain(hostileComment);
@@ -266,6 +301,73 @@ test("a selection without a saved thread creates its own annotation and receives
   );
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Comment" })));
 });
+
+test.each([
+  { style: "split", side: "deletions", position: "covered" },
+  { style: "unified", side: "additions", position: "covered" },
+  { style: "unified", side: "deletions", position: "visible" },
+  { style: "split", side: "additions", position: "visible" },
+  { style: "unified", side: "additions", position: "long" },
+  { style: "unified", side: "additions", position: "tight" },
+] as const)(
+  "a $position $style range keeps the first $side line and field in view",
+  async ({ style, side, position }) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    localStorage.setItem("recense.layout.v1", JSON.stringify({ diffStyle: style }));
+    fetchMock.mockImplementation(
+      async (path: string) =>
+        new Response(path.endsWith("/old") ? "first\nold A\nold B\nlast\n" : "first\nnew A\nnew B\nlast\n"),
+    );
+    const bounds = HTMLElement.prototype.getBoundingClientRect;
+    // Three 40 px headers leave 180 px for a 176 px range and composer.
+    const height = position === "tight" ? 300 : 500;
+    let shift = 0;
+    let pane: HTMLElement;
+    const lineType = side === "deletions" ? "change-deletion" : "change-addition";
+    const first = `[data-line="2"][data-line-type="${lineType}"]`;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("em-diff-pane")) return new DOMRect(0, 100, 1200, height);
+      if (this.matches("[data-diff-toolbar], [data-topic-header], [data-file-header]"))
+        return new DOMRect(0, 0, 1200, 40);
+      if (pane && this.matches(`${first}, .em-composer, .em-composer__input`)) {
+        const row = 1200 + shift - pane.scrollTop;
+        if (this.matches(first)) return new DOMRect(0, row, 500, 20);
+        // The temporary fallback is above the file body, outside the visible pane.
+        const offset = position === "long" ? 600 : position === "tight" ? 84 : 60;
+        const field = this.closest("[slot]") ? row + offset : row - 500;
+        return this.matches("textarea") ? new DOMRect(0, field, 500, 40) : new DOMRect(0, field - 8, 500, 100);
+      }
+      return bounds.call(this);
+    });
+    await mount(revision([file()], []));
+    pane = document.querySelector(".em-diff-pane") as HTMLElement;
+    pane.dataset.diffScroll = "";
+    Object.defineProperties(pane, { clientHeight: { value: height }, scrollHeight: { value: 3200 } });
+    pane.scrollTop = position === "covered" || position === "tight" ? 1000 : 900;
+    const scroll = vi.spyOn(pane, "scrollTo").mockImplementation((options?: ScrollToOptions | number) => {
+      if (typeof options === "object") pane.scrollTop = options.top ?? 0;
+    });
+    near("new.txt");
+    const row = () => document.querySelector("diffs-container")?.shadowRoot?.querySelector(first);
+    await waitFor(() => expect(row()).toBeTruthy());
+    expect(renderer.props?.options?.diffStyle).toBe(style);
+    act(() => renderer.props?.options?.onLineSelectionEnd?.({ side, start: 2, end: 3 }));
+    const input = await screen.findByRole("textbox", { name: "Comment" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(input.closest("[slot]")?.getAttribute("slot")).toBe(`annotation-${side}-3`);
+    if (position === "visible") expect(scroll).not.toHaveBeenCalled();
+    else if (position === "long") expect(input.getBoundingClientRect().top).toBe(228);
+    else if (position === "tight") {
+      expect(row()?.getBoundingClientRect().top).toBe(224);
+      expect(input.closest("form")?.getBoundingClientRect().bottom).toBe(400);
+    } else {
+      expect(row()?.getBoundingClientRect().top).toBe(228);
+      shift = 70;
+      await waitFor(() => expect(row()?.getBoundingClientRect().top).toBe(228));
+    }
+    expect(input.getBoundingClientRect().bottom).toBeLessThanOrEqual(100 + height);
+  },
+);
 
 test.each([
   { style: "split", side: "deletions", line: 3 },
@@ -341,6 +443,7 @@ test("a selection in an identical file keeps a focused fallback above the diff b
   await waitFor(() => expect(renderer.props).toBeDefined());
   act(() => renderer.props?.options?.onLineSelectionEnd?.({ side: "additions", start: 1, end: 2 }));
   const fallback = await screen.findByRole("region", { name: "Line comment" });
+  expect(within(fallback).getByText("new.txt · lines 1–2").closest("header")).toBeTruthy();
   expect(fallback.parentElement?.nextElementSibling?.className).toBe("em-diff-body");
   expect(fallback.closest("[data-slot-pending]")).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(within(fallback).getByRole("textbox", { name: "Comment" })));
@@ -573,10 +676,9 @@ test("R8 fix4 returning to an inline replacement preserves focus and text outsid
   const parser = vi.fn<DiffParser>((pair) => (pair.newFile?.name === "new.txt" ? pending.promise : parsePair(pair)));
   const value = thread("Reply in file A");
   value.comments = value.comments.map((comment) => ({ ...comment, sent: true, sentOn: 1 }));
-  await mount(
-    revision([file(), file({ path: "other.txt", oldPath: null, status: "modified", order: 1 })], [value]),
+  await mount(revision([file(), file({ path: "other.txt", oldPath: null, status: "modified", order: 1 })], [value]), {
     parser,
-  );
+  });
   near("new.txt");
   await waitFor(() => expect(parser).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByRole("button", { name: "Reply" }));

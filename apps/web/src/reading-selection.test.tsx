@@ -14,6 +14,7 @@ import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { revealReadingTarget } from "./lib/reading-reveal.ts";
 import { ShortcutHintKeys } from "./lib/use-shortcut.tsx";
 import { CommentSurface } from "./test/comment-surface.tsx";
+import { tabTo } from "./test/tab-to.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const block: RenderedBlock = {
@@ -132,7 +133,7 @@ test("the Comment tooltip names the current offer and its key", () => {
 test.each(["hover", "focus"])("one Escape cancels the offer with the Comment tooltip open on %s", (trigger) => {
   const { reveal, settle } = touchReader();
   const { prompt, selection } = reveal();
-  if (trigger === "focus") act(() => prompt.focus());
+  if (trigger === "focus") tabTo(prompt);
   else {
     fireEvent.pointerMove(prompt, { pointerType: "mouse" });
     settle(350);
@@ -325,11 +326,11 @@ test.each(["topic", "details"])("a form inside a closed %s fold keeps its draft 
   toggleFold();
   expect(screen.queryByRole("button", promptName)).toBeNull();
   expect(editor().value).toBe("Keep these letters");
-  expect(editor().form?.querySelector("mark")?.textContent).toBe("ee");
+  expect(editor().closest("[data-commenting]")?.getAttribute("data-pick-block")).toBe(block.id);
   toggleFold();
   selectOther();
   fireEvent.click(screen.getByRole("button", promptName));
-  expect(editor().form?.querySelector("mark")?.textContent).toBe("plan");
+  expect(editor().closest("[data-commenting]")?.getAttribute("data-pick-block")).toBe(second.id);
   expect(editor().value).toBe("");
   const firstDraft = draftKey(id, { kind: "writeup-span", blockId: block.id, quote: "ee", prefix: "s", suffix: "d" });
   expect(localStorage.getItem(firstDraft)).toBe("Keep these letters");
@@ -351,7 +352,7 @@ test.each([
   });
   expect(screen.queryByRole("button", promptName)).toBeNull();
   expect(editor().value).toBe("Keep these letters");
-  expect(editor().form?.querySelector("mark")?.textContent).toBe("ee");
+  expect(editor().closest("[data-commenting]")?.getAttribute("data-pick-block")).toBe(block.id);
 });
 test("a touch tap opens the composer once with the latched text, though the selection clears in between", async () => {
   const { reveal, text, changed, settle } = touchReader();
@@ -452,7 +453,7 @@ test.each([undefined, "docs/seed.md"])(
     const { selection } = reveal();
     expect(bar.querySelector("bdi")?.textContent).toBe("ee");
     expect(screen.getByText("Text selected")).toBeTruthy();
-    act(() => copy.focus());
+    tabTo(copy);
     expect(screen.getByRole("tooltip").textContent).toBe("Copy a link to the selected text");
     await act(async () => fireEvent.click(copy));
     expect(write).toHaveBeenNthCalledWith(2, url);
@@ -638,7 +639,7 @@ test("a mouse press on Comment keeps the keyboard pick when the paragraph blurs 
   fireEvent.pointerUp(comment, { pointerType: "mouse" });
   fireEvent.click(comment);
   const editor = screen.getByRole("textbox", { name: "Comment" });
-  expect(editor.closest("form")?.querySelector("mark")?.textContent).toBe(block.text);
+  expect(editor.closest("[data-commenting]")).toBe(first);
 });
 
 test.each(["pick", "selection"])("Cancel in the bar restores the %s's paragraph as the roving stop", (kind) => {

@@ -9,7 +9,7 @@ import { useStickyHeight } from "../../lib/sticky-stack.ts";
 import { TopicViewedMark } from "../files/ViewedMark.tsx";
 import { BlastRadius, TopicMeta } from "../reading/TopicMeta.tsx";
 import { TopicRank } from "../status/TopicRank.tsx";
-import { Composer } from "../threads/Composer.tsx";
+import { AnchoredComposer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { Button } from "../ui/Button.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
@@ -166,7 +166,7 @@ export function TopicSection({
       {(!phone || onlyFile === undefined) && (
         <div className="em-diff-discussion" hidden={onlyFile !== undefined}>
           {!readOnly && active?.kind === "topic" && active.slug === topic.slug && (
-            <Composer
+            <AnchoredComposer
               surface="diff"
               reviewId={context.reviewId}
               revision={context.revision}

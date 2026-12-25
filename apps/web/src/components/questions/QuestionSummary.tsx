@@ -1,6 +1,6 @@
 import type { ReviewView, RevisionView } from "@recense/contract";
 import { Send } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { type RefObject, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { mutationMessage } from "../../api/mutations.ts";
 import { clearDraft, hasDraft, listDrafts, loadDraft, subscribeDrafts } from "../../lib/drafts.ts";
 import { firstUnsavedNote, type questionDeck } from "../../lib/question-deck.ts";
@@ -31,7 +31,17 @@ function NoLongerAsked() {
   );
 }
 
-function SummarySend({ review, revision, ready, deck, removed, move, olderId, onShowDrafts }: SummaryProps) {
+function SummarySend({
+  review,
+  revision,
+  ready,
+  deck,
+  removed,
+  move,
+  olderId,
+  onShowDrafts,
+  heading,
+}: SummaryProps & { heading: RefObject<HTMLHeadingElement | null> }) {
   const { answers, total: unsentCount } = unsentFeedback(revision.threads);
   const send = useReviewSend({
     reviewId: review.id,
@@ -47,7 +57,14 @@ function SummarySend({ review, revision, ready, deck, removed, move, olderId, on
   const showDrafts = !!send.unsavedReason && reason === send.unsavedReason;
   const note = showDrafts ? firstUnsavedNote(deck, listDrafts(review.id)) : undefined;
   const id = useId();
-  if (!deck.length && !removed.length && !unsentCount && !showDrafts && !retryFeedback) return null;
+  const hidden = !deck.length && !removed.length && !unsentCount && !showDrafts && !retryFeedback;
+  const hadFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (unsentCount > 0) return;
+    if (hadFocus.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+    hadFocus.current = false;
+  }, [unsentCount, heading]);
+  if (hidden) return null;
   return (
     <div className="space-y-2">
       <Button
@@ -58,7 +75,11 @@ function SummarySend({ review, revision, ready, deck, removed, move, olderId, on
         disabled={send.disabled || !!reason}
         loading={send.sending}
         aria-describedby={reason ? id : send.olderReason ? olderId : undefined}
-        onClick={() => void send.submit("go")}
+        onClick={(event) => {
+          // Disabling Send can blur it even when skipped questions keep it on screen.
+          hadFocus.current = document.activeElement === event.currentTarget;
+          void send.submit("go");
+        }}
       >
         Send {unsentCount ? feedbackCount(unsentCount, answers) : "answers"}
       </Button>
@@ -100,6 +121,7 @@ function SummarySend({ review, revision, ready, deck, removed, move, olderId, on
 export function QuestionSummary(props: SummaryProps) {
   const { deck, removed, answered, revision, fullScreen, move } = props;
   const focus = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const dropped = useRef<HTMLDivElement>(null);
   const requested = props.requested?.id;
   const noteKey = revision.questionSet?.questions.some((q) => q.id === requested) ? undefined : props.requested?.key;
@@ -123,7 +145,7 @@ export function QuestionSummary(props: SummaryProps) {
     </div>
   );
   useLayoutEffect(() => {
-    if (!document.activeElement?.closest('[role="tablist"]') && !focus.current?.closest("[inert]")) {
+    if (!document.activeElement?.closest('[role="tablist"]')) {
       if (dropped.current) dropped.current.focus();
       else focus.current?.focus({ preventScroll: true });
     }
@@ -139,7 +161,7 @@ export function QuestionSummary(props: SummaryProps) {
     >
       {deck.length || removed.length ? (
         <>
-          <h2 className="[font:var(--type-h2)]">
+          <h2 ref={heading} tabIndex={-1} className="outline-none [font:var(--type-h2)]">
             {deck.length - later + removed.length} answered · {later} for later
           </h2>
           <ol>
@@ -170,7 +192,9 @@ export function QuestionSummary(props: SummaryProps) {
           </ol>
         </>
       ) : (
-        <p className="text-fg-3">No open questions.</p>
+        <h2 ref={heading} tabIndex={-1} className="text-fg-3 outline-none">
+          No open questions.
+        </h2>
       )}
       {note && !removed.some((row) => row.id === requested) && (
         <div className="space-y-2">
@@ -179,7 +203,7 @@ export function QuestionSummary(props: SummaryProps) {
           {note}
         </div>
       )}
-      {fullScreen && <SummarySend {...props} />}
+      {fullScreen && <SummarySend {...props} heading={heading} />}
       {/* Comments also leads to the item's More menu when the full-screen Ask has no header. */}
       {fullScreen && (
         <Button size="lg" variant="ghost" onClick={props.onShowDrafts}>

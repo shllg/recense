@@ -24,7 +24,7 @@ import { paragraphHint } from "../../lib/shortcuts.ts";
 import { useBlockJump } from "../../lib/thread-jump.ts";
 import { useShortcutHints } from "../../lib/use-shortcut.tsx";
 import type { DepthLayer } from "../../lib/writeup-sections.ts";
-import { Composer, canRestoreInlineFocus } from "../threads/Composer.tsx";
+import { AnchoredComposer, canRestoreInlineFocus } from "../threads/Composer.tsx";
 import { useAgentNoteRefs } from "./agent-note-refs.ts";
 import { Block } from "./Block.tsx";
 import type { ThreadJump } from "./BlockThreads.tsx";
@@ -356,7 +356,7 @@ export function BlockReader({
     if (!phone && canRestoreInlineFocus(editorWrapper.current)) focusReadingTarget(returnFocus());
   };
   const composer = !readOnly && formTarget && (
-    <Composer
+    <AnchoredComposer
       reviewId={reviewId}
       revision={revision}
       target={formTarget}

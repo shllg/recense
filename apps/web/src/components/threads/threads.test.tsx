@@ -21,7 +21,7 @@ import { unsentFeedback } from "../../lib/questions.ts";
 import { cancelThreadActionFocus, useThreadActionFocus } from "../../lib/thread-action-focus.ts";
 import { OutcomeBadge } from "../status/OutcomeBadge.tsx";
 import { shownThreadState, ThreadStateBadge, threadCounts } from "../status/ThreadStateBadge.tsx";
-import { Composer } from "./Composer.tsx";
+import { AnchoredComposer, Composer } from "./Composer.tsx";
 import { DraftList } from "./DraftList.tsx";
 import { ThreadCard, threadPlaceLink } from "./ThreadCard.tsx";
 import { ThreadList } from "./ThreadList.tsx";
@@ -192,11 +192,30 @@ test.each([
   mount(<Composer reviewId={id} revision={2} target={target} {...props} />);
   const form = screen.getByRole("textbox").closest("form");
   expect(form?.classList.contains("em-card")).toBe(true);
+  expect(form?.hasAttribute("data-anchored")).toBe(false);
+  expect(screen.getByText("Draft kept in this browser")).toBeTruthy();
   expect(form?.dataset.state).toBe("draft");
   for (const part of ["head", "body", "foot"]) expect(form?.querySelector(`:scope > .em-card__${part}`)).toBeTruthy();
   expect(form?.querySelector(".em-card__pill")?.textContent).toBe(pill);
   expect(form?.querySelector(".em-composer__target")?.textContent).toBe(`${prefix}Writeup · Overview`);
   expect(screen.getByText(target.quote).tagName).toBe("MARK");
+});
+
+test("only the anchored field grows from two lines up to 24 and uses scrollHeight without field-sizing", () => {
+  vi.stubGlobal("CSS", { supports: () => false });
+  mount(<AnchoredComposer reviewId={id} revision={2} target={target} />);
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  const selector = ".em-composer--inline[data-anchored] .em-composer__input";
+  expect(field.matches(selector)).toBe(true);
+  const css = readFileSync(resolve(import.meta.dirname, "../../styles/threads.css"), "utf8");
+  const rule = css.slice(css.indexOf(selector)).split("}")[0];
+  for (const style of ["field-sizing: content", "min-height: 2lh", "max-height: 24lh", "overflow-y: auto"])
+    expect(rule).toContain(style);
+  vi.spyOn(field, "scrollHeight", "get").mockReturnValueOnce(400).mockReturnValueOnce(40);
+  fireEvent.change(field, { target: { value: Array(20).fill("A line").join("\n") } });
+  expect(field.style.height).toBe("400px");
+  fireEvent.change(field, { target: { value: "Short" } });
+  expect(field.style.height).toBe("40px");
 });
 
 test("a resumed reply composer omits the quote of a hidden target without a known placement", () => {
