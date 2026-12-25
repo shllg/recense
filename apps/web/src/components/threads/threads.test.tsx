@@ -8,11 +8,11 @@ import {
   type ThreadView,
   type UnplacedReason,
 } from "@recense/contract";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type ReactNode, useState } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { AnswerControls } from "../../api/use-answer-write.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { plural } from "../../lib/count.ts";
@@ -973,19 +973,159 @@ test("a removed Resolve card resumes after its nearest surviving earlier neighbo
   expect(document.activeElement?.id).toBe("thread-new");
 });
 
+test.each(["success", "failure", "removal", "text field", "newer Resolve"])(
+  "Resolve waits through two interrupted revision reads (%s)",
+  async (ending) => {
+    const queryKey = ["revision", id, 2];
+    const threads = ["first", "second", "last"].map((key) => ({ ...base, id: key }));
+    client.setQueryData(queryKey, { threads });
+    const reads: PromiseWithResolvers<{ threads: ThreadView[] }>[] = [];
+    const observer = new QueryObserver(client, {
+      queryKey,
+      staleTime: Infinity,
+      queryFn: () => {
+        const read = Promise.withResolvers<{ threads: ThreadView[] }>();
+        reads.push(read);
+        return read.promise;
+      },
+    });
+    onTestFinished(observer.subscribe(() => {}));
+    mount(
+      <div data-thread-surface tabIndex={-1}>
+        {threads.map((thread) => (
+          <ThreadCard key={thread.id} reviewId={id} revision={2} thread={thread} changedBlocks={[]} />
+        ))}
+      </div>,
+    );
+    const [first, second] = screen.getAllByRole("button", { name: "Resolve" });
+    if (!first || !second) throw new Error("Missing Resolve buttons");
+    const start = first.closest("article") as HTMLElement;
+    act(() => start.focus());
+    await act(async () => {
+      fireEvent.click(first);
+    });
+    expect(reads).toHaveLength(1);
+    // Let each invalidation adopt the next read before interrupting that one too.
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        void client.invalidateQueries({ queryKey });
+      });
+    }
+    expect(reads).toHaveLength(3);
+    expect(client.getQueryState(queryKey)?.fetchStatus).toBe("fetching");
+    expect(screen.getByText("Thread resolved")).toBeTruthy();
+    expect.soft(document.activeElement?.id).toBe("thread-first");
+
+    const later = Promise.withResolvers<Response>();
+    if (ending === "text field") {
+      const editor = render(<textarea />);
+      act(() => screen.getByRole("textbox").focus());
+      editor.unmount();
+    } else if (ending === "newer Resolve") {
+      fetchMock.mockReturnValueOnce(later.promise);
+      act(() => second.focus());
+      act(() => {
+        fireEvent.click(second);
+        second.blur();
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    }
+    const latest = reads[2] as (typeof reads)[number];
+    const refreshed = threads.map(
+      (thread): ThreadView => (thread.id === "last" ? thread : { ...thread, state: "resolved" }),
+    );
+    await act(async () => {
+      if (ending === "removal") client.removeQueries({ queryKey });
+      else if (ending === "failure") latest.reject(new Error("Revision unavailable"));
+      else latest.resolve({ threads: refreshed });
+    });
+    expect(client.getQueryCache().hasListeners()).toBe(false);
+    if (ending === "success") expect(document.activeElement?.id).toBe("thread-last");
+    else if (ending === "failure") {
+      expect(client.getQueryState(queryKey)).toMatchObject({ status: "error", fetchStatus: "idle" });
+      expect(document.activeElement?.id).toBe("thread-second");
+    } else if (ending === "removal") expect(document.activeElement?.id).toBe(start.id);
+    else expect(document.activeElement === document.body).toBe(true);
+    if (ending === "newer Resolve") {
+      await act(async () => later.resolve(new Response(null, { status: 204 })));
+      await act(async () => reads[3]?.resolve({ threads: refreshed }));
+      expect(document.activeElement?.id).toBe("thread-last");
+      expect(client.getQueryCache().hasListeners()).toBe(false);
+    }
+  },
+);
+
+test("Resolve reads each eligible id before checking the next thread", async () => {
+  const reads: string[] = [];
+  const threads = ["next", "last"].map((key) => ({
+    ...base,
+    get state() {
+      reads.push(`state ${key}`);
+      return base.state;
+    },
+    get id() {
+      reads.push(`id ${key}`);
+      return key;
+    },
+  }));
+  client.setQueryData(["revision", id, 2], { threads });
+  mount(
+    <div data-thread-surface tabIndex={-1}>
+      {card()}
+      {card({ ...base, id: "next" })}
+      {card({ ...base, id: "last" })}
+    </div>,
+  );
+  reads.length = 0;
+  fireEvent.click(screen.getAllByRole("button", { name: "Resolve" })[0] as HTMLElement);
+  await screen.findByText("Thread resolved");
+  expect(document.activeElement?.id).toBe("thread-next");
+  expect(reads).toContain("id next");
+  expect(reads.indexOf("id next")).toBeLessThan(reads.indexOf("state last"));
+});
+
+function hideResolvedList(threads: ThreadView[]) {
+  const list = (items: ThreadView[]) => (
+    <ThreadList reviewId={id} revision={2} threads={items} changedBlocks={[]} onResume={vi.fn()} />
+  );
+  client.setQueryData(["revision", id, 2], { threads });
+  const view = mount(list(threads));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Hide resolved" }));
+  return (items: ThreadView[]) => {
+    client.setQueryData(["revision", id, 2], { threads: items });
+    view.rerender(<QueryClientProvider client={client}>{list(items)}</QueryClientProvider>);
+  };
+}
+
+test.each([true, false])(
+  "Resolve never jumps back to a reopened hidden card (later card survives=%s)",
+  async (later) => {
+    const pending = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    const earlier = { ...base, id: "earlier" };
+    const current = { ...base, id: "current" };
+    const next = { ...base, id: "next" };
+    const update = hideResolvedList([{ ...earlier, state: "resolved" }, current, next]);
+    const first = screen.getAllByRole("article")[0] as HTMLElement;
+    expect(first.id).toBe("thread-current");
+    const surface = first.closest("[data-thread-surface]");
+    fireEvent.click(within(first).getByRole("button", { name: "Resolve" }));
+    update([earlier, { ...current, state: "resolved" }, { ...next, state: later ? "sent" : "resolved" }]);
+    expect(first.isConnected).toBe(false);
+    await act(async () => pending.resolve(new Response(null, { status: 204 })));
+    expect(document.activeElement?.id).toBe(later ? "thread-next" : "");
+    if (!later) expect(document.activeElement).toBe(surface);
+  },
+);
+
 test.each(["older", "newer"])(
   "only the newest Resolve moves focus when the %s request finishes first",
   async (first) => {
     const older = Promise.withResolvers<Response>();
     const newer = Promise.withResolvers<Response>();
     fetchMock.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
-    mount(
-      <div data-thread-surface tabIndex={-1}>
-        {card({ ...base, id: "first" })}
-        {card({ ...base, id: "second" })}
-        {card({ ...base, id: "last" })}
-      </div>,
-    );
+    const threads = ["first", "second", "last"].map((key) => ({ ...base, id: key }));
+    const update = hideResolvedList(threads);
     const buttons = screen.getAllByRole("button", { name: "Resolve" });
     for (const index of [1, 0]) {
       const button = buttons[index] as HTMLElement;
@@ -1000,21 +1140,15 @@ test.each(["older", "newer"])(
     const resolved = new Set<string>();
     const finish = async (request: typeof older) => {
       resolved.add(request === older ? "second" : "first");
-      client.setQueryData(["revision", id, 2], {
-        threads: ["first", "second", "last"].map((key) => ({
-          ...base,
-          id: key,
-          state: resolved.has(key) ? "resolved" : "sent",
-        })),
-      });
+      update(threads.map((thread) => (resolved.has(thread.id) ? { ...thread, state: "resolved" } : thread)));
       await act(async () => request.resolve(new Response(null, { status: 204 })));
       expect(screen.getByText("Thread resolved")).toBeTruthy();
     };
     await finish(first === "older" ? older : newer);
-    expect(document.activeElement?.id).toBe(first === "older" ? "" : "thread-second");
+    expect.soft(document.activeElement?.id).toBe(first === "older" ? "" : "thread-last");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     await finish(first === "older" ? newer : older);
-    expect(document.activeElement?.id).toBe(first === "older" ? "thread-last" : "thread-second");
+    expect(document.activeElement?.id).toBe("thread-last");
   },
 );
 
@@ -1101,6 +1235,41 @@ test.each(["textarea", "input", "contenteditable"])(
     expect(document.activeElement === document.body).toBe(true);
   },
 );
+
+test("Resolve and r cannot repeat the write between the server answer and the revision refetch", async () => {
+  client.setQueryDefaults(["settings"], { enabled: false });
+  const queryKey = ["revision", id, 2];
+  client.setQueryData(queryKey, { threads: [base] });
+  const read = Promise.withResolvers<{ threads: ThreadView[] }>();
+  const observer = new QueryObserver(client, { queryKey, queryFn: () => read.promise, staleTime: Infinity });
+  onTestFinished(observer.subscribe(() => {}));
+  const answer = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(answer.promise);
+  mount(
+    <CommentSurface>
+      <ShortcutProvider>{card()}</ShortcutProvider>
+    </CommentSurface>,
+  );
+  const article = screen.getByRole("article");
+  const resolve = screen.getByRole("button", { name: "Resolve" });
+  fireEvent.click(resolve);
+  await waitFor(() => expect(resolve.hasAttribute("disabled")).toBe(true));
+  await act(async () => answer.resolve(new Response(null, { status: 204 })));
+  expect(client.getQueryState(queryKey)?.fetchStatus).toBe("fetching");
+  act(() => article.focus());
+  await act(async () => {
+    fireEvent.click(resolve);
+  });
+  expect.soft(fetchMock).toHaveBeenCalledOnce();
+  await act(async () => {
+    fireEvent.keyDown(article, { key: "r" });
+  });
+  expect.soft(fetchMock).toHaveBeenCalledOnce();
+  expect(resolve.hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByText("Thread resolved")).toBeNull();
+  await act(async () => read.resolve({ threads: [{ ...base, state: "resolved" }] }));
+  expect(screen.getByText("Thread resolved")).toBeTruthy();
+});
 
 test("a pending Resolve also disables the other pane's copy of that thread and its key", async () => {
   client.setQueryDefaults(["settings"], { enabled: false });

@@ -2326,31 +2326,44 @@ test("r follows the HTML Comments sheet order, closes at the end and works in th
   );
 });
 
-test.each(["sheet", "popover"])(
-  "the HTML %s skips a thread resolved in the cache before React commits",
-  async (surface) => {
-    threadLayout(false);
-    const view = mount(surface === "sheet" ? [thread, laterThread] : []);
-    if (surface === "popover") {
-      view.update([thread, laterThread]);
-      view.message({ type: "recense:ready" });
-      view.message(clickThread(id));
-      view.message({ type: "recense:thread-rect", threadId: id, rect: null });
-    }
-    const dialog = screen.getByRole("dialog");
-    const pending = Promise.withResolvers<Response>();
-    fetchMock.mockReturnValueOnce(pending.promise);
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Resolve" })[0] as HTMLElement);
+test.each([
+  ["sheet", "resolved in the cache before React commits"],
+  ["popover", "resolved in the cache before React commits"],
+  ["sheet", "with a pending Resolve"],
+  ["popover", "with a pending Resolve"],
+] as const)("the HTML %s skips a thread %s", async (surface, reason) => {
+  threadLayout(false);
+  const view = mount(surface === "sheet" ? [thread, laterThread] : []);
+  if (surface === "popover") {
+    view.update([thread, laterThread]);
+    view.message({ type: "recense:ready" });
+    view.message(clickThread(id));
+    view.message({ type: "recense:thread-rect", threadId: id, rect: null });
+  }
+  const dialog = screen.getByRole("dialog");
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  fireEvent.click(within(dialog).getAllByRole("button", { name: "Resolve" })[0] as HTMLElement);
+  const other = Promise.withResolvers<void>();
+  let writing: Promise<void> | undefined;
+  if (reason === "with a pending Resolve") {
+    const write = client.getMutationCache().build(client, { mutationFn: (_: { path: string }) => other.promise });
+    writing = write.execute({ path: `/api/v1/threads/${laterThread.id}/resolve` });
+  } else {
     client.setQueryData(["revision", id, 2], {
       threads: [thread, laterThread].map((item) => ({ ...item, state: "resolved" })),
     });
-    view.post.mockClear();
-    await act(async () => pending.resolve(new Response(null, { status: 204 })));
-    if (surface === "popover")
-      expect(view.post).toHaveBeenCalledWith({ type: "recense:show-thread", threadId: null, reveal: false }, "*");
-    expect(dialog.isConnected).toBe(false);
-  },
-);
+  }
+  view.post.mockClear();
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  await act(async () => {
+    other.resolve();
+    await writing;
+  });
+  if (surface === "popover")
+    expect(view.post).toHaveBeenCalledWith({ type: "recense:show-thread", threadId: null, reveal: false }, "*");
+  expect(dialog.isConnected).toBe(false);
+});
 
 test("a late HTML Resolve keeps the new thread selected and posts no further reveal", async () => {
   threadLayout(false);

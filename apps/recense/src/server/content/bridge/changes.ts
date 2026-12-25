@@ -247,9 +247,7 @@ export function setChangeAnchors(next: ChangeAnchor[]) {
       redraw(batch);
       if (restore) showQuietLabel(restore);
     } else {
-      const updates: DescriptionPart[] = [];
-      for (const run of batch) clearLabel(run, updates);
-      placeLabels(batch, updates);
+      placeLabels(batch, []);
       redraw(batch);
     }
   });
@@ -388,6 +386,9 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
   const view = geometry();
   const margin = (el: Element | null | undefined) => (el && /^h[234]$/.test(localName(el)) ? "0 0 14px" : "0 0 6px");
   const placements = batch.map((run) => {
+    // An anchor update changes the link only. Keep even a fallback placement or a shared summary.
+    const existing = run.label && parentOf(run.label);
+    if (existing) return { run, parent: existing, margin: margin(existing) };
     const visible = run.targets.find(({ element, pane }) => view.visibleRect(element, pane));
     const anchor = visible ?? run.targets.find(({ element }) => view.laidOut(element)) ?? (run.targets[0] as Target);
     const parent = labelParent(anchor.element, view);
@@ -409,15 +410,16 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
     important(host, { all: "initial", display: "block", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
     const label = changeLabel(run);
+    run.button = run.request ? label : undefined;
     if (run.request) {
-      run.button = label;
       labelHosts.add(host);
       important(host, { "pointer-events": "none" });
       important(label, { "pointer-events": "auto" });
       if (touchHits.has(label)) touchLabels.push(label);
     }
     dom(window.Node.prototype, "appendChild", shadow, label);
-    elementCall("prepend", parent, host);
+    if (run.label) elementCall("replaceWith", run.label, host);
+    else elementCall("prepend", parent, host);
     run.label = host;
   }
   const moves = placements.filter(({ run, visible }) => visible && run.label && !laidOut(run.label));

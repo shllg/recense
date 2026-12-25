@@ -1017,6 +1017,30 @@ test("Quiet restores absent, empty and authored descriptions on reapply, level c
   expect(values()).toEqual([null, "", original]);
 });
 
+test("Full keeps the button order in a summary shared by two runs when the details link changes", () => {
+  const b = bridge("<details open>Seeds Sprout<summary>Fold</summary></details>");
+  const summary = b.query("summary");
+  const fold = answered(1, "Fold", 2);
+  const seeds = answered(2, "Seeds");
+  const sprout = answered(3, "Sprout");
+  b.message({ type: "recense:highlight", anchors: [fold, seeds] });
+  b.message({
+    type: "recense:changed",
+    level: "full",
+    parts: 2,
+    marks: [0, 1].map((index) => ({ index, revision: index + 2 })),
+  });
+  const buttons = () => [...summary.children].map((host) => required(b.rootOf(host)?.querySelector("button")));
+  const order = () => buttons().map((button) => button.querySelector("span[aria-hidden]")?.textContent);
+  expect(order()).toEqual(["Changed in rev 3", "Changed in rev 2"]);
+  const first = buttons()[0];
+  b.message({ type: "recense:highlight", anchors: [fold, sprout] });
+  expect(order()).toEqual(["Changed in rev 3", "Changed in rev 2"]);
+  expect(buttons()[0] === first).toBe(true);
+  required(buttons()[1]).click();
+  expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: sprout.threadId }, "*");
+});
+
 test("Quiet restores a summary shared by its own run and a changed details run", () => {
   const b = bridge('<details>Details<summary aria-description="Author">Fold</summary></details>');
   const summary = b.query("summary");

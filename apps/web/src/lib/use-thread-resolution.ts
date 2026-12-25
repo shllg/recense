@@ -1,5 +1,5 @@
 import type { RevisionView, ThreadView } from "@recense/contract";
-import { type MutationFilters, useIsMutating, useQueryClient } from "@tanstack/react-query";
+import { type MutationFilters, type QueryClient, useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { mutationMessage, useReviewMutation } from "../api/mutations.ts";
 import { useToast } from "../components/ui/Toast.tsx";
@@ -35,16 +35,18 @@ function displayedCards(surface: HTMLElement) {
 function afterInlineCard(card: HTMLElement, close?: () => void) {
   const surface = card.closest<HTMLElement>(surfaceSelector);
   if (!surface) return;
-  // Hide resolved can remove a card or a whole group. Save only the possible starting points.
-  const before = displayedCards(surface);
-  const starts = before.slice(0, before.indexOf(card) + 1).map((item) => item.id);
+  // Hide resolved can remove a whole group. Keep the old order only to locate the starting point.
+  const saved = displayedCards(surface).map((item) => item.id);
+  const through = saved.indexOf(card.id) + 1;
   return (openIds: ReadonlySet<string>) => {
     if (!surface.isConnected || surface.closest("[hidden], [inert]")) return;
     const cards = displayedCards(surface);
     const positions = new Map(cards.map((item, index) => [item.id, index]));
-    let start = -1;
-    for (const id of starts) start = positions.get(id) ?? start;
-    for (const item of cards.slice(start + 1)) {
+    const surviving = saved.map((id) => positions.get(id));
+    const previous = surviving.slice(0, through).findLast((position) => position !== undefined);
+    // With no earlier anchor, don't jump back to a newly reopened card.
+    const start = previous === undefined ? surviving.find((position) => position !== undefined) : previous + 1;
+    for (const item of cards.slice(start ?? cards.length)) {
       if (openIds.has(item.dataset.threadCard ?? "")) return focusThreadCard(item);
     }
     if (close) close();
@@ -82,25 +84,65 @@ function isTextField(target: EventTarget | null | undefined) {
   );
 }
 
-let latestResolve = 0;
+const threadPath = (id: string) => `/api/v1/threads/${encodeURIComponent(id)}`;
+
+function destinations(client: QueryClient, revision: RevisionView) {
+  const pending = client.getMutationCache().findAll({ status: "pending" });
+  const paths = new Set(pending.map(({ state }) => requestPath(state.variables)));
+  return new Set(
+    revision.threads.flatMap(({ id, state }) =>
+      state !== "resolved" && !paths.has(`${threadPath(id)}/resolve`) ? [id] : [],
+    ),
+  );
+}
+
+let cancelResolutionFocus: (() => void) | undefined;
 function trackResolutionFocus(card: HTMLElement) {
-  const request = ++latestResolve;
+  cancelResolutionFocus?.();
   const dialog = card.closest('[role="dialog"]');
   const start = document.activeElement;
-  // A refetch can remove a field the reader just entered, leaving no trace in activeElement.
-  let enteredField = false;
-  const onFocus = (event: FocusEvent) => {
-    if (isTextField(event.composedPath()[0])) enteredField = true;
-  };
-  document.addEventListener("focusin", onFocus, true);
-  return () => {
+  let unsubscribe: (() => void) | undefined;
+  const cancel = () => {
+    if (cancelResolutionFocus !== cancel) return;
+    cancelResolutionFocus = undefined;
     document.removeEventListener("focusin", onFocus, true);
-    const focus = document.activeElement;
-    if (request !== latestResolve || enteredField || isTextField(focus)) return false;
-    // Disabling Resolve can blur it to body, then Radix can focus the dialog itself.
-    return (
-      !focus || focus === document.body || card.contains(focus) || (!!dialog && (focus === dialog || focus === start))
-    );
+    unsubscribe?.();
+  };
+  // A refetch can remove a field the reader just entered, leaving no trace in activeElement.
+  const onFocus = (event: FocusEvent) => {
+    if (isTextField(event.composedPath()[0])) cancel();
+  };
+  cancelResolutionFocus = cancel;
+  document.addEventListener("focusin", onFocus, true);
+  return {
+    cancel,
+    resolved(client: QueryClient, queryKey: readonly unknown[], move?: (ids: ReadonlySet<string>) => void) {
+      if (cancelResolutionFocus !== cancel) return;
+      const cache = client.getQueryCache();
+      const query = cache.find<RevisionView>({ queryKey });
+      if (!query || !move) return cancel();
+      // Repeated invalidations can end the original promise while its replacement is still fetching.
+      const choose = () => {
+        if (query.state.fetchStatus !== "idle") return;
+        cancel();
+        const focus = document.activeElement;
+        if (!query.state.data || isTextField(focus)) return;
+        // Disabling Resolve can blur it to body, then Radix can focus the dialog itself.
+        if (
+          !focus ||
+          focus === document.body ||
+          card.contains(focus) ||
+          (dialog && (focus === dialog || focus === start))
+        )
+          move(destinations(client, query.state.data));
+      };
+      unsubscribe = cache.subscribe((event) => {
+        if (event.query !== query) return;
+        if (event.type === "removed") cancel();
+        else choose();
+      });
+      choose();
+    },
   };
 }
 
@@ -133,7 +175,7 @@ export function useThreadResolution(
   const mutation = useReviewMutation(reviewId);
   const client = useQueryClient();
   const resolved = thread.state === "resolved";
-  const path = `/api/v1/threads/${encodeURIComponent(thread.id)}`;
+  const path = threadPath(thread.id);
   // The same thread can be open in two panes or remount while a write is in flight.
   const writes: MutationFilters = {
     predicate: ({ state: { variables } }) => {
@@ -158,14 +200,13 @@ export function useThreadResolution(
       mutation.mutate(reopen);
       return true;
     }
-    const finishFocus = trackResolutionFocus(card);
+    const focus = trackResolutionFocus(card);
     const move = onResolved
       ? (openIds: ReadonlySet<string>) => advance.current?.(card, openIds)
       : afterInlineCard(card);
     // Per-call mutation callbacks are dropped on unmount, including when Hide resolved is on.
     void mutation.mutateAsync({ path: `${path}/resolve` }).then(
       () => {
-        const shouldMove = finishFocus();
         const handle = toast.show({
           title: "Thread resolved",
           action: {
@@ -179,15 +220,10 @@ export function useThreadResolution(
           },
         });
         resolutionToasts.set(toast, { path, close: handle.close });
-        if (shouldMove && move) {
-          // The refetch has updated the cache even when React hasn't committed the new cards yet.
-          const current = client.getQueryData<RevisionView>(["revision", reviewId, revision]);
-          if (current)
-            move(new Set(current.threads.filter((item) => item.state !== "resolved").map((item) => item.id)));
-        }
+        focus.resolved(client, ["revision", reviewId, revision], move);
       },
       // The card displays mutation.error in place.
-      finishFocus,
+      focus.cancel,
     );
     return true;
   };
