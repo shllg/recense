@@ -445,6 +445,7 @@ function mount(
       />
     </QueryClientProvider>
   );
+  client.setQueryData(["revision", id, 2], { threads });
   const view = render(ui(threads), { wrapper: CommentSurface });
   const frame = view.container.querySelector("iframe");
   if (!frame) throw new Error("Missing frame");
@@ -457,7 +458,10 @@ function mount(
     frame,
     post,
     message,
-    update: (values: ThreadView[]) => view.rerender(ui(values)),
+    update: (values: ThreadView[]) => {
+      client.setQueryData(["revision", id, 2], { threads: values });
+      view.rerender(ui(values));
+    },
     fragment: (fragment: string) => view.rerender(ui(threads, { type: "recense:navigate", path, fragment })),
   };
 }
@@ -2286,6 +2290,7 @@ test("only Resolve returns focus from HTML Comments to the document on a phone",
 
 test("r follows the HTML Comments sheet order, closes at the end and works in the desktop thread", async () => {
   threadLayout(false);
+  client.setQueryData(["revision", id, 2], { threads: [laterThread, thread] });
   render(
     <QueryClientProvider client={client}>
       <CommentSurface>
@@ -2320,6 +2325,32 @@ test("r follows the HTML Comments sheet order, closes at the end and works in th
     [id, laterThread.id, id].map((threadId) => `/api/v1/threads/${threadId}/resolve`),
   );
 });
+
+test.each(["sheet", "popover"])(
+  "the HTML %s skips a thread resolved in the cache before React commits",
+  async (surface) => {
+    threadLayout(false);
+    const view = mount(surface === "sheet" ? [thread, laterThread] : []);
+    if (surface === "popover") {
+      view.update([thread, laterThread]);
+      view.message({ type: "recense:ready" });
+      view.message(clickThread(id));
+      view.message({ type: "recense:thread-rect", threadId: id, rect: null });
+    }
+    const dialog = screen.getByRole("dialog");
+    const pending = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Resolve" })[0] as HTMLElement);
+    client.setQueryData(["revision", id, 2], {
+      threads: [thread, laterThread].map((item) => ({ ...item, state: "resolved" })),
+    });
+    view.post.mockClear();
+    await act(async () => pending.resolve(new Response(null, { status: 204 })));
+    if (surface === "popover")
+      expect(view.post).toHaveBeenCalledWith({ type: "recense:show-thread", threadId: null, reveal: false }, "*");
+    expect(dialog.isConnected).toBe(false);
+  },
+);
 
 test("a late HTML Resolve keeps the new thread selected and posts no further reveal", async () => {
   threadLayout(false);

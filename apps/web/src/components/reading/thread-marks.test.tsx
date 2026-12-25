@@ -140,10 +140,12 @@ function mount(
     changes?: string[];
   } = {},
 ) {
+  const revision = options.changes ? 2 : 1;
+  client.setQueryData(["revision", thread.id, revision], { threads });
   const ui = (items: ThreadView[], jumpId?: string) => (
     <BlockReader
       reviewId={thread.id}
-      revision={options.changes ? 2 : 1}
+      revision={revision}
       changedBlocks={options.changes?.map((blockId) => ({ blockId, revision: 2 })) ?? []}
       threads={items}
       groups={groups}
@@ -328,6 +330,24 @@ test.each([false, true])(
   },
 );
 
+test("the reading popover skips a thread resolved in the cache before React commits", async () => {
+  const pending = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", () => pending.promise);
+  const middle: ThreadView = {
+    ...second,
+    id: "middle",
+    placement: { status: "placed", location: { kind: "writeup-span", blockId: block.id, start: 5, end: 7 } },
+  };
+  mount([second, middle, thread]);
+  fireEvent.click(chip(3));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Resolve" }));
+  client.setQueryData(["revision", thread.id, 1], {
+    threads: [{ ...second, state: "resolved" }, { ...middle, state: "resolved" }, thread],
+  });
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
+});
+
 test("a failed Resolve leaves the open thread and its inline error in place", async () => {
   vi.stubGlobal(
     "fetch",
@@ -408,6 +428,7 @@ test("R and its hint follow focus across panes and refuse a second write while p
     .mockResolvedValue(new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", fetcher);
   client.setQueryDefaults(["settings"], { enabled: false });
+  client.setQueryData(["revision", thread.id, 2], { threads: [thread, second] });
   render(
     <QueryClientProvider client={client}>
       <CommentSurface>
@@ -531,6 +552,34 @@ test.each(["diagram", "unmapped", "unsupported"])("a %s thread has a chip at its
   mount([item], [{ key: "overview", blocks: [value] }]);
   expect(chip().style.top).toBe("100px");
 });
+test("after a Changed marker closes, period and Escape return to the new thread's chip", () => {
+  client.setQueryDefaults(["settings"], { enabled: false });
+  render(
+    <QueryClientProvider client={client}>
+      <CommentSurface>
+        <ShortcutProvider>
+          <BlockReader
+            reviewId={thread.id}
+            revision={2}
+            changedBlocks={[{ blockId: block.id, revision: 2 }]}
+            threads={[fixed, second]}
+            groups={[{ key: "overview", blocks: [block] }]}
+          />
+        </ShortcutProvider>
+      </CommentSurface>
+    </QueryClientProvider>,
+  );
+  const marker = screen.getByRole("button", { name: /^Changed in revision/ });
+  fireEvent.click(marker);
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${fixed.id}`);
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(marker);
+  fireEvent.keyDown(marker, { key: "." });
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${second.id}`);
+  fireEvent.keyDown(dialog(), { key: "Escape" });
+  expect(document.activeElement === chip(2)).toBe(true);
+});
+
 test("opening a chip inserts no card into the block flow and Escape restores chip focus", () => {
   const view = mount();
   const blockNode = view.container.querySelector("[data-block-id]");

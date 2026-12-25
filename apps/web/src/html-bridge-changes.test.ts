@@ -713,6 +713,95 @@ test("a Quiet label keeps its 40px hit area inside the frame as it reaches the t
   expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
 });
 
+test.each(["dismissed", "focused"])("an offscreen Quiet button stays tabbable when %s", (state) => {
+  const b = bridge("<p>Seeds</p>");
+  b.message({ type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" });
+  const shadow = required(b.rootOf(required(b.overlay())));
+  b.message({ type: "recense:highlight", anchors: [answered(1, "Seeds")] });
+  const button = required(shadow.querySelector("button"));
+  const bar = required(shadow.querySelector("div"));
+  const scroll = (top: number) => {
+    b.rect(bar, 0, top, 40);
+    b.window.document.dispatchEvent(new b.window.Event("scroll"));
+  };
+  button.focus();
+  expectStyles(b, button, { opacity: "1", "pointer-events": "auto" });
+  scroll(-80);
+  if (state === "dismissed") {
+    button.blur();
+    b.message({ type: "recense:clear-selection" });
+    scroll(80);
+  }
+  expect(button.style.display).toBe("inline-flex");
+  expect(button.tabIndex).toBe(0);
+  expectStyles(b, button, { opacity: "0", "pointer-events": "none" });
+  if (state === "focused") {
+    expect(shadow.activeElement === button).toBe(true);
+    scroll(80);
+  } else button.focus();
+  expect(shadow.activeElement === button).toBe(true);
+  expectStyles(b, button, { opacity: "1", "pointer-events": "auto" });
+});
+
+function linkedRuns(level: string) {
+  const b = bridge("<p>Seeds Sprout</p><p>Leaves</p><p>Flowers</p>");
+  const marks = [0, 1, 2].map((index) => ({ index, revision: index + 2 }));
+  b.message({ type: "recense:changed", parts: 3, marks, level });
+  const shadow = required(b.rootOf(required(b.overlay())));
+  const first = answered(1, "Seeds");
+  const middle = answered(2, "Leaves");
+  const last = answered(3, "Flowers");
+  const highlight = (...anchors: ReturnType<typeof answered>[]) => b.message({ type: "recense:highlight", anchors });
+  const buttons = () =>
+    level === "quiet"
+      ? [...shadow.querySelectorAll("button")]
+      : [...b.window.document.querySelectorAll("p")].flatMap((p) => {
+          const button = b.rootOf(required(p.firstElementChild))?.querySelector("button");
+          return button ? [button] : [];
+        });
+  return { b, first, middle, last, highlight, buttons };
+}
+
+test.each(["full", "quiet"])("changing another %s marker keeps the focused button and run order", (level) => {
+  const { b, first, middle, last, highlight, buttons } = linkedRuns(level);
+  highlight(first, last);
+  const original = buttons();
+  const focused = required(original[1]);
+  const root = focused.getRootNode() as ShadowRoot;
+  focused.focus();
+  highlight(first, middle, last);
+  const updated = buttons();
+  expect(updated).toHaveLength(3);
+  expect(updated[2] === focused).toBe(true);
+  expect(updated[0] === original[0]).toBe(true);
+  expect(root.activeElement === focused).toBe(true);
+  required(updated[1]).click();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: middle.threadId }, "*");
+  highlight(first, last);
+  expect(buttons()[1] === focused).toBe(true);
+  expect(root.activeElement === focused).toBe(true);
+});
+
+test.each(["full", "quiet"])("a changed %s marker hands focus to its replacement without scrolling", (level) => {
+  const { b, first, middle, last, highlight, buttons } = linkedRuns(level);
+  highlight(first, middle, last);
+  const button = required(buttons()[0]);
+  button.focus();
+  const focus = vi.spyOn(b.window.HTMLElement.prototype, "focus");
+  const extra = answered(4, "Sprout");
+  highlight(first, extra, middle, last);
+  const counted = required(buttons()[0]);
+  expect(counted.getAttribute("aria-label")).toContain("first of 2 comments");
+  expect((counted.getRootNode() as ShadowRoot).activeElement === counted).toBe(true);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  highlight(answered(1, "Seeds", 1, true), extra, middle, last);
+  const replacement = required(buttons()[0]);
+  expect((replacement.getRootNode() as ShadowRoot).activeElement === replacement).toBe(true);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  replacement.click();
+  expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: extra.threadId }, "*");
+});
+
 test("linked Quiet labels stay clickable as the pointer moves from a widget into its closed overlay", () => {
   const b = bridge("<aside data-recense-widget><p>First</p><p>Second</p></aside><p>Outside</p>", finePointer);
   const anchor = answered(1, "Second");

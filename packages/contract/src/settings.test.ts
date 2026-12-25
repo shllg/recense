@@ -153,15 +153,29 @@ test("config keys normalize uppercase letters and any case of shift plus a lette
     expect(normalizeShortcutKey(key)).toBeUndefined();
 });
 
+test.each(["unknown command", "missing command", "unknown clashWith"])(
+  "shortcut responses tolerate version skew (%s) while known values and updates stay strict",
+  (change) => {
+    const keys = defaultKeys();
+    const resolve = keys.commands["thread.resolve"];
+    const commands: Record<string, unknown> = { ...keys.commands };
+    if (change === "missing command") delete commands["thread.resolve"];
+    if (change === "unknown command") commands["future.command"] = { future: true };
+    if (change === "unknown clashWith") commands["thread.resolve"] = { ...resolve, clashWith: "future.command" };
+    expect(KeysSetting.parse({ ...keys, commands })).toEqual(keys);
+    const invalid = { ...commands, "thread.resolve": { ...resolve, value: "invalid" } };
+    expect(KeysSetting.safeParse({ ...keys, commands: invalid }).success).toBe(false);
+    expect(SettingsUpdate.safeParse({ keys: { "future.command": { key: "r" } } }).success).toBe(false);
+  },
+);
+
 test("shortcut views contain every command and distinguish missing bindings from off", () => {
   expect(ShortcutCommand.options).toEqual(Object.keys(SHORTCUT_DEFAULTS));
   expect(ShortcutCommand.options.at(-1)).toBe("palette.open");
   expect(SHORTCUT_DEFAULTS["palette.open"]).toBe("mod+shift+p");
   const keys = defaultKeys();
   expect(KeysSetting.parse(keys)).toEqual(keys);
-  const { "inbox.next": next, ...rest } = keys.commands;
-  expect(KeysSetting.safeParse({ ...keys, commands: rest }).success).toBe(false);
-  expect(KeysSetting.safeParse({ ...keys, commands: { ...keys.commands, unknown: next } }).success).toBe(false);
+  const next = keys.commands["inbox.next"];
   const off = { ...next, value: null, file: null, override: null };
   expect(
     KeysSetting.parse({ ...keys, commands: { ...keys.commands, "inbox.next": off } }).commands["inbox.next"],

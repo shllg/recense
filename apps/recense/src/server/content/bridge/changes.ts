@@ -6,6 +6,7 @@ import {
   bounds,
   createElement,
   documentElement,
+  documentValue,
   dom,
   elementCall,
   getComputedStyle,
@@ -49,7 +50,7 @@ type Run = {
   revision: number;
   targets: Target[];
   request?: { threadId: string; count: number };
-  quietButton?: HTMLElement;
+  button?: HTMLElement;
   label?: HTMLElement;
   descriptionSite?: Element;
   bar?: HTMLElement;
@@ -222,14 +223,37 @@ function threadFor(run: Run) {
 
 export function setChangeAnchors(next: ChangeAnchor[]) {
   anchors = next;
-  const changed = runs.some((run) => {
+  const changed = new Set<Run>();
+  for (const run of runs) {
     const request = threadFor(run);
-    return run.request?.threadId !== request?.threadId || run.request?.count !== request?.count;
+    if (run.request?.threadId === request?.threadId && run.request?.count === request?.count) continue;
+    run.request = request;
+    changed.add(run);
+  }
+  if (!changed.size || !overlay) return;
+  const batch = [...changed];
+  // Full buttons have individual closed roots. Quiet buttons share the overlay's root.
+  const active =
+    level === "quiet"
+      ? read(window.ShadowRoot.prototype, "activeElement", overlay.shadow)
+      : documentValue("activeElement");
+  const focused = batch.find((run) => active && (level === "quiet" ? run.button : run.label) === active);
+  holdPosition(() => {
+    if (level === "quiet") {
+      const current = activeBlock && quietTargets.get(activeBlock);
+      const restore = current && changed.has(current) ? activeBlock : null;
+      if (restore) hideQuietLabel();
+      placeQuietButtons(changed);
+      redraw(batch);
+      if (restore) showQuietLabel(restore);
+    } else {
+      const updates: DescriptionPart[] = [];
+      for (const run of batch) clearLabel(run, updates);
+      placeLabels(batch, updates);
+      redraw(batch);
+    }
   });
-  if (!changed) return;
-  const active = activeBlock;
-  holdPosition(applyChanged);
-  if (active) showQuietLabel(active);
+  if (focused?.button) dom(window.HTMLElement.prototype, "focus", focused.button, { preventScroll: true });
 }
 
 function historyIcon() {
@@ -354,8 +378,11 @@ function clearLabel(run: Run, updates: DescriptionPart[]) {
     updates.push({ site: run.descriptionSite, source: run });
     run.descriptionSite = undefined;
   }
-  if (run.label) elementCall("remove", run.label);
-  run.label = undefined;
+  if (run.label) {
+    elementCall("remove", run.label);
+    run.label = undefined;
+    run.button = undefined;
+  }
 }
 function placeLabels(batch: Run[], updates: DescriptionPart[]) {
   const view = geometry();
@@ -383,6 +410,7 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
     const label = changeLabel(run);
     if (run.request) {
+      run.button = label;
       labelHosts.add(host);
       important(host, { "pointer-events": "none" });
       important(label, { "pointer-events": "auto" });
@@ -473,13 +501,23 @@ function runBounds(run: Run, view: ReturnType<typeof geometry>) {
 // Keep the transient label in the existing bar overlay, outside the document's selectable text.
 function placeQuietLabel() {
   if (!quietLabel || !overlay) return;
-  const bar = activeBlock && quietTargets.get(activeBlock)?.bar;
+  const run = activeBlock && quietTargets.get(activeBlock);
+  const bar = run?.bar;
   const box = bar && bounds(bar);
   if (!box || box.bottom <= 0 || box.top >= window.innerHeight) {
-    important(quietLabel, { display: "none" });
+    if (run?.button) concealButton(quietLabel);
+    else important(quietLabel, { display: "none" });
     return;
   }
-  important(quietLabel, { display: "inline-flex" });
+  if (run.button)
+    important(quietLabel, {
+      opacity: "1",
+      width: "auto",
+      height: `${quietHeight}px`,
+      overflow: "visible",
+      "pointer-events": "auto",
+    });
+  else important(quietLabel, { display: "inline-flex" });
   const origin = bounds(overlay.host);
   const label = bounds(quietLabel);
   const left = Math.max(0, Math.min(box.right, window.innerWidth - label.width));
@@ -501,26 +539,52 @@ function concealButton(button: HTMLElement) {
   important(button, { opacity: "0", "pointer-events": "none", width: "1px", height: "1px", overflow: "hidden" });
 }
 
+function placeQuietButtons(changed?: Set<Run>) {
+  if (!overlay) return;
+  // Insert before the next button so unchanged runs never leave the Tab order.
+  let next: HTMLElement | null = null;
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i] as Run;
+    if (!changed || changed.has(run)) {
+      if (run.button) elementCall("remove", run.button);
+      run.button = undefined;
+      if (run.request) {
+        const button = changeLabel(run);
+        run.button = button;
+        important(button, { position: "absolute" });
+        concealButton(button);
+        listen(button, "focus", () => showQuietLabel(run.targets[0]?.element ?? null));
+        dom(window.Node.prototype, "insertBefore", overlay.shadow, button, next);
+      }
+    }
+    if (run.button) next = run.button;
+  }
+  if (next) {
+    // A visible plain label may have relied on the overlay being hidden until its first link arrived.
+    if (quietLabel && localName(quietLabel) === "span") elementCall("setAttribute", quietLabel, "aria-hidden", "true");
+    elementCall("removeAttribute", overlay.host, "aria-hidden");
+  } else elementCall("setAttribute", overlay.host, "aria-hidden", "true");
+}
+
 function showQuietLabel(block: Element | null) {
   const previous = activeBlock && quietTargets.get(activeBlock);
   const run = block && quietTargets.get(block);
   activeBlock = block;
   if (previous === run) return;
   if (quietLabel) {
-    if (previous?.quietButton === quietLabel) concealButton(quietLabel);
+    if (previous?.button === quietLabel) concealButton(quietLabel);
     else elementCall("remove", quietLabel);
   }
   quietLabel = undefined;
   if (!run || !overlay) return;
-  quietLabel = run.quietButton ?? changeLabel(run);
+  quietLabel = run.button ?? changeLabel(run);
   important(quietLabel, {
     position: "absolute",
     height: `${quietHeight}px`,
-    "pointer-events": run.quietButton ? "auto" : "none",
+    "pointer-events": "none",
     background: palette().quietBackground,
   });
-  if (run.quietButton) important(quietLabel, { opacity: "1", width: "auto", overflow: "visible" });
-  else {
+  if (!run.button) {
     if (!elementCall("hasAttribute", overlay.host, "aria-hidden"))
       elementCall("setAttribute", quietLabel, "aria-hidden", "true");
     dom(window.Node.prototype, "appendChild", overlay.shadow, quietLabel);
@@ -566,18 +630,18 @@ export function onChangePointer(event: PointerEvent) {
   showQuietLabel(quietBlock(event.type === "pointerout" ? event.relatedTarget : target));
 }
 
-function redraw() {
+function redraw(batch = runs) {
   if (!overlay || !runs.length) return;
   const origin = bounds(overlay.host);
   const pageLeft = -window.scrollX;
   const { line } = palette();
   const width = level === "quiet" ? 1 : 2;
   const view = geometry();
-  for (const { run, box } of runs.map((run) => ({ run, box: runBounds(run, view) }))) {
+  for (const { run, box } of batch.map((run) => ({ run, box: runBounds(run, view) }))) {
     if (!box) {
       if (run.bar) dom(window.Node.prototype, "removeChild", overlay.shadow, run.bar);
       run.bar = undefined;
-      if (run.quietButton) important(run.quietButton, { display: "none" });
+      if (level === "quiet" && run.button) important(run.button, { display: "none" });
       continue;
     }
     if (!run.bar) {
@@ -596,14 +660,14 @@ function redraw() {
       top: `${box.top - origin.top}px`,
       height: `${Math.max(0, box.bottom - box.top)}px`,
     });
-    if (run.quietButton && run.quietButton !== quietLabel)
-      important(run.quietButton, {
+    if (level === "quiet" && run.button)
+      important(run.button, {
         display: "inline-flex",
         left: `${Math.max(pageLeft, box.left - 12) - origin.left}px`,
         top: `${box.top - origin.top}px`,
       });
   }
-  placeQuietLabel();
+  if (batch === runs) placeQuietLabel();
 }
 function scheduleRedraw() {
   if (!observer || !runs.length || framePending) return;
@@ -659,21 +723,10 @@ function applyChanged() {
   placeLabels(runs, updates);
   setDescriptions(updates);
   overlay ??= createOverlay();
-  if (level === "quiet") {
-    for (const run of runs) {
-      if (!run.request) continue;
-      const button = changeLabel(run);
-      run.quietButton = button;
-      important(button, { position: "absolute" });
-      concealButton(button);
-      listen(button, "focus", () => showQuietLabel(run.targets[0]?.element ?? null));
-      elementCall("removeAttribute", overlay.host, "aria-hidden");
-      dom(window.Node.prototype, "appendChild", overlay.shadow, button);
-    }
-  }
+  if (level === "quiet") placeQuietButtons();
   redraw();
   if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
-    observer ??= new ResizeObserverClass(redraw);
+    observer ??= new ResizeObserverClass(() => redraw());
     observe(documentElement(), 1);
     observe(body(), 1);
     for (const run of runs) {

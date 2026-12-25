@@ -138,6 +138,7 @@ function near(path: string, value = true) {
   act(() => observer?.callback([{ isIntersecting: value, target: section }]));
 }
 async function mount(view: RevisionView, props: Partial<DiffPaneProps> = {}) {
+  client.setQueryData(["revision", reviewId, view.seq], view);
   const root = createRootRoute({
     component: () => (
       <QueryClientProvider client={client}>

@@ -921,6 +921,8 @@ file: ApprovedActiveHours | null, override: ApprovedActiveHours | null, fileErro
 `KeySetting = { value: KeyBinding, source: SettingSource, default: ShortcutKey, file?: KeyBinding,
 override?: KeyBinding, fileError: boolean, clashWith: ShortcutCommand | null }`.
 `KeysSetting = { commands: Record<ShortcutCommand, KeySetting>, fileError: boolean }`; every command is present.
+When reading a Settings response, clients ignore unknown commands, treat an unknown `clashWith` as null
+and use the local default with source `default` and no error for each missing command.
 `SettingsView = { approvedActiveHours: HoursSetting, approvedActiveLimit: LimitSetting,
 doneDays: DaysSetting, keys: KeysSetting, publicOrigin?: string, serverTime: string }`. The server includes
 `publicOrigin` only for a configured public HTTPS origin (no path, query or fragment). `serverTime` is the server's clock (ISO 8601) when it

@@ -119,10 +119,10 @@ export const SourceView = memo(function SourceView({
     return { byEnd, marked, active, requiredChunks, requests, ordered };
   }, [threads, doc.path, texts.length, activeThreadId, threadJump?.threadId, byLine, showThread]);
   const advance = useCallback(
-    (id: string) => {
+    (id: string, openIds: ReadonlySet<string>) => {
       const index = ordered.findIndex((thread) => thread.id === id);
       if (index < 0) return;
-      const next = ordered.find((thread, i) => i > index && thread.state !== "resolved");
+      const next = ordered.find((thread, i) => i > index && openIds.has(thread.id));
       if (next) showThread(next);
       else focusReadingTarget(root.current);
     },

@@ -112,6 +112,7 @@ function mount({
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   client.setQueryDefaults(["settings"], { enabled: false });
+  client.setQueryData(["revision", id, 1], { threads });
   onTestFinished(() => client.clear());
   const content = (rows: ThreadView[]) => (
     <QueryClientProvider client={client}>

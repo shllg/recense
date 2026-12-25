@@ -190,11 +190,11 @@ let fetchMock: ReturnType<typeof vi.fn>;
 const originalBounds = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect");
 type PaneProps = Pick<DiffPaneProps, "parser" | "resume">;
 function Pane({ parser = parsePair, resume }: PaneProps) {
-  const { data } = useQuery<RevisionView>({ queryKey: ["test-revision"], staleTime: Infinity, enabled: false });
+  const { data } = useQuery<RevisionView>({ queryKey: ["revision", reviewId, 1], staleTime: Infinity, enabled: false });
   return data && <DiffPane reviewId={reviewId} revision={data} parser={parser} resume={resume} />;
 }
 async function mount(value: RevisionView, props: PaneProps = {}) {
-  client.setQueryData(["test-revision"], value);
+  client.setQueryData(["revision", reviewId, value.seq], value);
   const root = createRootRoute({
     component: () => (
       <QueryClientProvider client={client}>
@@ -266,6 +266,30 @@ test.each(["before", "after"])("Resolve keeps focus on a line moved into its slo
   await waitFor(() => expect(destination()?.closest("[slot]")).toBeTruthy());
   if (when === "before") await finish();
   expect(document.activeElement).toBe(destination());
+});
+
+test("Resolve follows the newly displayed slot order when a diff loads during the request", async () => {
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockImplementation(async (path: string, init?: RequestInit) =>
+    init?.method === "POST" ? pending.promise : new Response(path.endsWith("/old") ? "old\nold\n" : "one\ntwo\n"),
+  );
+  const first = thread("Check the file", { kind: "file", path: "new.txt" });
+  first.comments = first.comments.map((comment) => ({ ...comment, sent: true, sentOn: 1 }));
+  const one = thread("Line 1", { ...target, start: 1, end: 1 });
+  const two = thread("Line 2");
+  await mount(revision([file()], [first, two, one]));
+  const card = (name: string) => screen.getByText(name).closest("article") as HTMLElement;
+  const place = (name: string, top: number) =>
+    vi.spyOn(card(name), "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, 300, 80));
+  place("Line 2", 100);
+  place("Line 1", 200);
+  fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+  near("new.txt");
+  await waitFor(() => expect(card("Line 1").closest("[slot]")).toBeTruthy());
+  place("Line 1", 100);
+  place("Line 2", 200);
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  expect(document.activeElement?.id).toBe(card("Line 1").id);
 });
 
 test("Resolve follows displayed diff slots even when the light DOM has the opposite order", async () => {
@@ -597,7 +621,12 @@ test("real slots place line threads and adding a same-line thread keeps the exis
   const original = within(document.getElementById(`diff-thread-${first.id}`) as HTMLElement).getByLabelText("Reply");
   fireEvent.focus(original);
   fireEvent.change(original, { target: { value: "Follow-up" } });
-  act(() => client.setQueryData(["test-revision"], { ...value, threads: [first, thread("Second line comment")] }));
+  act(() =>
+    client.setQueryData(["revision", reviewId, value.seq], {
+      ...value,
+      threads: [first, thread("Second line comment")],
+    }),
+  );
   await screen.findByText("Second line comment");
   expect(within(document.getElementById(`diff-thread-${first.id}`) as HTMLElement).getByLabelText("Reply")).toBe(
     original,

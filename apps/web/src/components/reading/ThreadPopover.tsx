@@ -32,7 +32,7 @@ export function ThreadPopover({
   popover: RefObject<HTMLDivElement | null>;
   index: number;
   total: number;
-  step: (direction: -1 | 1) => void;
+  step: (direction: -1 | 1, openIds?: ReadonlySet<string>) => boolean;
   close: (restore?: boolean) => void;
   returnFocus: () => HTMLElement | null;
   anchor: () => { rect: DOMRect; area: { top: number; bottom: number }; container: HTMLElement } | undefined;
@@ -150,9 +150,8 @@ export function ThreadPopover({
       thread={thread}
       surface="reading"
       replyInFooter={phone}
-      onResolved={() => {
-        if (index + 1 < total) step(1);
-        else close(!phone);
+      onResolved={(_, openIds) => {
+        if (!step(1, openIds)) close(!phone);
       }}
     />
   );

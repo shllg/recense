@@ -1,4 +1,4 @@
-import type { ThreadView } from "@recense/contract";
+import type { RevisionView, ThreadView } from "@recense/contract";
 import { type MutationFilters, useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { mutationMessage, useReviewMutation } from "../api/mutations.ts";
@@ -16,31 +16,36 @@ export function focusThreadCard(card: HTMLElement) {
 const surfaceSelector = '[data-thread-surface], [role="dialog"]';
 const cardSelector = "[data-thread-card]";
 
-/** Save the order before a refetch can remove the card or its entire group. */
-function afterInlineCard(card: HTMLElement, close?: () => void) {
-  const surface = card.closest<HTMLElement>(surfaceSelector);
-  if (!surface) return;
-  let cards = [...surface.querySelectorAll<HTMLElement>(cardSelector)];
+export type OnResolved = (card: HTMLElement, openIds: ReadonlySet<string>) => void;
+
+function displayedCards(surface: HTMLElement) {
+  const cards = [...surface.querySelectorAll<HTMLElement>(cardSelector)].filter(
+    (item) => item.closest(surfaceSelector) === surface && !item.closest("[hidden], [inert], details:not([open])"),
+  );
   // Diff annotations are slotted into their lines. Their DOM order can be creation order.
   if (surface.matches(".em-diff-pane")) {
-    cards = cards
+    return cards
       .map((item) => ({ item, rect: item.getBoundingClientRect() }))
       .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left)
       .map(({ item }) => item);
   }
-  const following = cards.slice(cards.indexOf(card) + 1);
-  return () => {
+  return cards;
+}
+
+function afterInlineCard(card: HTMLElement, close?: () => void) {
+  const surface = card.closest<HTMLElement>(surfaceSelector);
+  if (!surface) return;
+  // Hide resolved can remove a card or a whole group. Save only the possible starting points.
+  const before = displayedCards(surface);
+  const starts = before.slice(0, before.indexOf(card) + 1).map((item) => item.id);
+  return (openIds: ReadonlySet<string>) => {
     if (!surface.isConnected || surface.closest("[hidden], [inert]")) return;
-    for (const previous of following) {
-      // Loading a diff can replace a fallback with a slotted card during the request.
-      const item = previous.isConnected ? previous : document.getElementById(previous.id);
-      if (
-        item &&
-        !item.hasAttribute("data-resolved") &&
-        !item.closest("[hidden], [inert], details:not([open])") &&
-        item.closest(surfaceSelector) === surface
-      )
-        return focusThreadCard(item);
+    const cards = displayedCards(surface);
+    const positions = new Map(cards.map((item, index) => [item.id, index]));
+    let start = -1;
+    for (const id of starts) start = positions.get(id) ?? start;
+    for (const item of cards.slice(start + 1)) {
+      if (openIds.has(item.dataset.threadCard ?? "")) return focusThreadCard(item);
     }
     if (close) close();
     else focusReadingTarget(surface);
@@ -54,11 +59,11 @@ export function useCommentsSheetResolution(
 ) {
   const resolvedLast = useRef(false);
   return {
-    onResolved(card: HTMLElement) {
+    onResolved(card: HTMLElement, openIds: ReadonlySet<string>) {
       afterInlineCard(card, () => {
         resolvedLast.current = true;
         close();
-      })?.();
+      })?.(openIds);
     },
     returnFocus() {
       if (!resolvedLast.current) return opener?.() ?? null;
@@ -77,7 +82,9 @@ function isTextField(target: EventTarget | null | undefined) {
   );
 }
 
+let latestResolve = 0;
 function trackResolutionFocus(card: HTMLElement) {
+  const request = ++latestResolve;
   const dialog = card.closest('[role="dialog"]');
   const start = document.activeElement;
   // A refetch can remove a field the reader just entered, leaving no trace in activeElement.
@@ -89,7 +96,7 @@ function trackResolutionFocus(card: HTMLElement) {
   return () => {
     document.removeEventListener("focusin", onFocus, true);
     const focus = document.activeElement;
-    if (enteredField || isTextField(focus)) return false;
+    if (request !== latestResolve || enteredField || isTextField(focus)) return false;
     // Disabling Resolve can blur it to body, then Radix can focus the dialog itself.
     return (
       !focus || focus === document.body || card.contains(focus) || (!!dialog && (focus === dialog || focus === start))
@@ -108,9 +115,10 @@ function requestPath(variables: unknown) {
 
 export function useThreadResolution(
   reviewId: string,
+  revision: number,
   thread: ThreadView,
   enabled: boolean,
-  onResolved?: (card: HTMLElement) => void,
+  onResolved?: OnResolved,
 ) {
   const button = useRef<HTMLButtonElement>(null);
   const advance = useRef(onResolved);
@@ -151,7 +159,9 @@ export function useThreadResolution(
       return true;
     }
     const finishFocus = trackResolutionFocus(card);
-    const move = onResolved ? () => advance.current?.(card) : afterInlineCard(card);
+    const move = onResolved
+      ? (openIds: ReadonlySet<string>) => advance.current?.(card, openIds)
+      : afterInlineCard(card);
     // Per-call mutation callbacks are dropped on unmount, including when Hide resolved is on.
     void mutation.mutateAsync({ path: `${path}/resolve` }).then(
       () => {
@@ -169,7 +179,12 @@ export function useThreadResolution(
           },
         });
         resolutionToasts.set(toast, { path, close: handle.close });
-        if (shouldMove) move?.();
+        if (shouldMove && move) {
+          // The refetch has updated the cache even when React hasn't committed the new cards yet.
+          const current = client.getQueryData<RevisionView>(["revision", reviewId, revision]);
+          if (current)
+            move(new Set(current.threads.filter((item) => item.state !== "resolved").map((item) => item.id)));
+        }
       },
       // The card displays mutation.error in place.
       finishFocus,

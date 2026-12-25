@@ -30,6 +30,7 @@ function mount(
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   clients.push(client);
+  client.setQueryData(["revision", "large-source", props.revision ?? 1], { threads });
   const tree = (extra: Partial<ReaderProps>) => (
     <QueryClientProvider client={client}>
       <ToastProvider>
@@ -45,7 +46,7 @@ function mount(
     </QueryClientProvider>
   );
   const result = render(tree(props));
-  return { ...result, update: (extra: Partial<ReaderProps>) => result.rerender(tree({ ...props, ...extra })) };
+  return { ...result, client, update: (extra: Partial<ReaderProps>) => result.rerender(tree({ ...props, ...extra })) };
 }
 
 function placedThread(end: number, start = end): ThreadView {
@@ -399,6 +400,18 @@ test.each([
     expect(screen.queryByRole("button", { name: /^Changed in revision/ })).toBeNull();
   },
 );
+
+test("source Resolve skips a thread resolved in the cache before React commits", async () => {
+  const pending = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", () => pending.promise);
+  const { client } = mount([placedThread(1), placedThread(2), placedThread(3)], { lines: lines.slice(0, 3) });
+  fireEvent.click(screen.getAllByRole("button", { name: "Resolve" })[0] as HTMLElement);
+  client.setQueryData(["revision", "large-source", 1], {
+    threads: [{ ...placedThread(1), state: "resolved" }, { ...placedThread(2), state: "resolved" }, placedThread(3)],
+  });
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  expect(document.activeElement?.id).toBe(`thread-${placedThread(3).id}`);
+});
 
 test("a late source Resolve keeps focus on a different line control", async () => {
   const pending = Promise.withResolvers<Response>();

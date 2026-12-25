@@ -1803,10 +1803,12 @@ test.each([false, true])(
       placement: { status: "placed", location: { kind: "writeup-span", blockId: hidden.id, start: 0, end: 4 } },
       comments: [{ id: reviewId, author: "user", body: "Check the seed", sent: true, sentOn: 1 }],
     };
+    const threads = [thread, { ...thread, id: "last" }];
+    client.setQueryData(["revision", reviewId, props.revision], { threads });
     mount(
       <Writeup
         {...props}
-        threads={[thread, { ...thread, id: "last" }]}
+        threads={threads}
         writeup={{
           sections: [
             { ...plain("overview", "Overview"), blocks: [block] },

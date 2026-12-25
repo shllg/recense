@@ -133,7 +133,7 @@ export const SourceLines = memo(function SourceLines({
   target: SourceLinesTarget | null;
   byEnd: Map<number, RevisionView["threads"]>;
   requests: ReadonlyMap<number, ChangeRequest>;
-  advance: (id: string) => void;
+  advance: (id: string, openIds: ReadonlySet<string>) => void;
   marked: Set<number>;
   changes: ReadonlyMap<number, SourceDocChanges[number]>;
   level: ChangeLevel;
@@ -234,7 +234,7 @@ export const SourceLines = memo(function SourceLines({
                       reviewId={reviewId}
                       revision={revision}
                       thread={thread}
-                      onResolved={() => advance(thread.id)}
+                      onResolved={(_, openIds) => advance(thread.id, openIds)}
                       changedBlocks={changedBlocks}
                       topics={topics}
                     />

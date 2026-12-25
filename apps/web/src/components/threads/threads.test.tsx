@@ -874,7 +874,9 @@ test.each([1280, 390])(
     const items = (threads: ThreadView[]) => (
       <ThreadList reviewId={id} revision={2} threads={threads} changedBlocks={[]} onResume={vi.fn()} />
     );
-    const view = mount(items([addressed, question, whole]));
+    const threads = [addressed, question, whole];
+    client.setQueryData(["revision", id, 2], { threads });
+    const view = mount(items(threads));
     fireEvent.click(screen.getByRole("checkbox", { name: "Hide resolved" }));
     const pending = Promise.withResolvers<Response>();
     fetchMock.mockReturnValueOnce(pending.promise);
@@ -910,12 +912,120 @@ test.each([1280, 390])(
   },
 );
 
-test.each(["comments", "diff"] as const)("a late Resolve leaves a new reply focused in %s", async (surface) => {
+test("inline Resolve uses the cached revision for resolved and reopened cards before React commits", async () => {
   const pending = Promise.withResolvers<Response>();
   fetchMock.mockReturnValueOnce(pending.promise);
   mount(
+    <div data-thread-surface tabIndex={-1}>
+      {card()}
+      {card({ ...base, id: "middle" })}
+      {card({ ...base, id: "last", state: "resolved" })}
+    </div>,
+  );
+  fireEvent.click(screen.getAllByRole("button", { name: "Resolve" })[0] as HTMLElement);
+  client.setQueryData(["revision", id, 2], {
+    threads: [
+      { ...base, state: "resolved" },
+      { ...base, id: "middle", state: "resolved" },
+      { ...base, id: "last" },
+    ],
+  });
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  expect(document.activeElement?.id).toBe("thread-last");
+});
+
+test("Resolve leaves focus in place if its revision has left the cache", async () => {
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  const threads = [base, { ...base, id: "next" }];
+  client.setQueryData(["revision", id, 2], { threads });
+  mount(
+    <div data-thread-surface tabIndex={-1}>
+      {card(base)}
+      {card(threads[1])}
+    </div>,
+  );
+  const first = screen.getAllByRole("article")[0] as HTMLElement;
+  act(() => first.focus());
+  fireEvent.click(within(first).getByRole("button", { name: "Resolve" }));
+  client.removeQueries({ queryKey: ["revision", id, 2] });
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  expect(screen.getByText("Thread resolved")).toBeTruthy();
+  expect(document.activeElement?.id).toBe(first.id);
+});
+
+test("a removed Resolve card resumes after its nearest surviving earlier neighbour", async () => {
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  const list = (ids: string[]) => (
+    <div data-thread-surface tabIndex={-1}>
+      {ids.map((key) => (
+        <ThreadCard key={key} reviewId={id} revision={2} thread={{ ...base, id: key }} changedBlocks={[]} />
+      ))}
+    </div>
+  );
+  const view = mount(list(["earlier", "gone", "current", "last"]));
+  fireEvent.click(screen.getAllByRole("button", { name: "Resolve" })[2] as HTMLElement);
+  const remaining = ["earlier", "new", "last"];
+  client.setQueryData(["revision", id, 2], { threads: remaining.map((key) => ({ ...base, id: key })) });
+  view.rerender(<QueryClientProvider client={client}>{list(remaining)}</QueryClientProvider>);
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  expect(document.activeElement?.id).toBe("thread-new");
+});
+
+test.each(["older", "newer"])(
+  "only the newest Resolve moves focus when the %s request finishes first",
+  async (first) => {
+    const older = Promise.withResolvers<Response>();
+    const newer = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    mount(
+      <div data-thread-surface tabIndex={-1}>
+        {card({ ...base, id: "first" })}
+        {card({ ...base, id: "second" })}
+        {card({ ...base, id: "last" })}
+      </div>,
+    );
+    const buttons = screen.getAllByRole("button", { name: "Resolve" });
+    for (const index of [1, 0]) {
+      const button = buttons[index] as HTMLElement;
+      act(() => button.focus());
+      act(() => {
+        fireEvent.click(button);
+        button.blur();
+      });
+    }
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(document.activeElement === document.body).toBe(true);
+    const resolved = new Set<string>();
+    const finish = async (request: typeof older) => {
+      resolved.add(request === older ? "second" : "first");
+      client.setQueryData(["revision", id, 2], {
+        threads: ["first", "second", "last"].map((key) => ({
+          ...base,
+          id: key,
+          state: resolved.has(key) ? "resolved" : "sent",
+        })),
+      });
+      await act(async () => request.resolve(new Response(null, { status: 204 })));
+      expect(screen.getByText("Thread resolved")).toBeTruthy();
+    };
+    await finish(first === "older" ? older : newer);
+    expect(document.activeElement?.id).toBe(first === "older" ? "" : "thread-second");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await finish(first === "older" ? newer : older);
+    expect(document.activeElement?.id).toBe(first === "older" ? "thread-last" : "thread-second");
+  },
+);
+
+test.each(["comments", "diff"] as const)("a late Resolve leaves a new reply focused in %s", async (surface) => {
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  const threads = [base, { ...base, id: "next" }];
+  client.setQueryData(["revision", id, 2], { threads });
+  mount(
     <div data-thread-surface tabIndex={-1} className={surface === "diff" ? "em-diff-pane" : undefined}>
-      {[base, { ...base, id: "next" }].map((thread) => (
+      {threads.map((thread) => (
         <ThreadCard key={thread.id} reviewId={id} revision={2} thread={thread} changedBlocks={[]} surface={surface} />
       ))}
     </div>,
@@ -935,6 +1045,7 @@ test.each(["comments", "diff"] as const)("a late Resolve leaves a new reply focu
 
 test("a late Resolve leaves a reply in the same card focused and r keeps typing", async () => {
   client.setQueryDefaults(["settings"], { enabled: false });
+  client.setQueryData(["revision", id, 2], { threads: [base, { ...base, id: "next" }] });
   const pending = Promise.withResolvers<Response>();
   fetchMock.mockReturnValueOnce(pending.promise);
   mount(
@@ -966,6 +1077,7 @@ test("a late Resolve leaves a reply in the same card focused and r keeps typing"
 test.each(["textarea", "input", "contenteditable"])(
   "Resolve remembers a focused %s even after the field disappears",
   async (kind) => {
+    client.setQueryData(["revision", id, 2], { threads: [base, { ...base, id: "next" }] });
     const pending = Promise.withResolvers<Response>();
     fetchMock.mockReturnValueOnce(pending.promise);
     mount(
@@ -1145,15 +1257,9 @@ test.each(["reply", "reopen"])("toast Reopen skips only a duplicate while a %s i
 });
 
 test("Reopen from a toast reports a failed write, while Reopen on a card stays put without a toast", async () => {
-  mount(
-    <ThreadList
-      reviewId={id}
-      revision={2}
-      threads={[base, { ...base, id: "done", state: "resolved" }, { ...addressed, id: "fixed" }]}
-      changedBlocks={[]}
-      onResume={vi.fn()}
-    />,
-  );
+  const threads: ThreadView[] = [base, { ...base, id: "done", state: "resolved" }, { ...addressed, id: "fixed" }];
+  client.setQueryData(["revision", id, 2], { threads });
+  mount(<ThreadList reviewId={id} revision={2} threads={threads} changedBlocks={[]} onResume={vi.fn()} />);
   const first = screen.getAllByRole("article")[0] as HTMLElement;
   act(() => first.focus());
   fireEvent.click(within(first).getByRole("button", { name: "Resolve" }));
