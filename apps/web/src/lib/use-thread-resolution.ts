@@ -47,9 +47,58 @@ function afterInlineCard(card: HTMLElement, close?: () => void) {
   };
 }
 
-export function advanceSheet(card: HTMLElement, close: () => void) {
-  afterInlineCard(card, close)?.();
+export function useCommentsSheetResolution(
+  close: () => void,
+  text: () => HTMLElement | null,
+  opener?: () => HTMLElement | null,
+) {
+  const resolvedLast = useRef(false);
+  return {
+    onResolved(card: HTMLElement) {
+      afterInlineCard(card, () => {
+        resolvedLast.current = true;
+        close();
+      })?.();
+    },
+    returnFocus() {
+      if (!resolvedLast.current) return opener?.() ?? null;
+      resolvedLast.current = false;
+      return text();
+    },
+  };
 }
+
+function isTextField(target: EventTarget | null | undefined) {
+  return (
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLInputElement &&
+      ["text", "search", "email", "url", "tel", "number", "password"].includes(target.type)) ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
+function trackResolutionFocus(card: HTMLElement) {
+  const dialog = card.closest('[role="dialog"]');
+  const start = document.activeElement;
+  // A refetch can remove a field the reader just entered, leaving no trace in activeElement.
+  let enteredField = false;
+  const onFocus = (event: FocusEvent) => {
+    if (isTextField(event.composedPath()[0])) enteredField = true;
+  };
+  document.addEventListener("focusin", onFocus, true);
+  return () => {
+    document.removeEventListener("focusin", onFocus, true);
+    const focus = document.activeElement;
+    if (enteredField || isTextField(focus)) return false;
+    // Disabling Resolve can blur it to body, then Radix can focus the dialog itself.
+    return (
+      !focus || focus === document.body || card.contains(focus) || (!!dialog && (focus === dialog || focus === start))
+    );
+  };
+}
+
+// A provider shows one toast at a time, shared by every mounted copy of a thread.
+const resolutionToasts = new WeakMap<ReturnType<typeof useToast>, { path: string; close: () => void }>();
 
 function requestPath(variables: unknown) {
   return variables && typeof variables === "object" && "path" in variables && typeof variables.path === "string"
@@ -95,18 +144,19 @@ export function useThreadResolution(
   const activate = () => {
     const card = button.current?.closest<HTMLElement>(cardSelector);
     if (!card || disabled || client.isMutating(writes)) return false;
+    const previous = resolutionToasts.get(toast);
+    if (previous?.path === path) previous.close();
     if (resolved) {
       mutation.mutate(reopen);
       return true;
     }
-    // The open popover also accepts Resolve from the reading pane. Keep that shortcut's
-    // starting focus eligible, but never take focus from a reply outside this card.
-    const dialogFocus = card.closest('[role="dialog"]') ? document.activeElement : null;
+    const finishFocus = trackResolutionFocus(card);
     const move = onResolved ? () => advance.current?.(card) : afterInlineCard(card);
     // Per-call mutation callbacks are dropped on unmount, including when Hide resolved is on.
     void mutation.mutateAsync({ path: `${path}/resolve` }).then(
       () => {
-        toast.show({
+        const shouldMove = finishFocus();
+        const handle = toast.show({
           title: "Thread resolved",
           action: {
             label: "Reopen",
@@ -118,18 +168,11 @@ export function useThreadResolution(
             },
           },
         });
-        // A pending write can outlive the card or the reader's decision to work elsewhere.
-        const focus = document.activeElement;
-        if (
-          !focus ||
-          focus === document.body ||
-          card.contains(focus) ||
-          (focus === dialogFocus && !(focus instanceof HTMLTextAreaElement))
-        )
-          move?.();
+        resolutionToasts.set(toast, { path, close: handle.close });
+        if (shouldMove) move?.();
       },
       // The card displays mutation.error in place.
-      () => undefined,
+      finishFocus,
     );
     return true;
   };

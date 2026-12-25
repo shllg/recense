@@ -186,6 +186,8 @@ known exceptions, not to copy.
    - **Resolve** follows **Next comment** without wrapping. At the end the popover or sheet
      closes and focus returns to the text. Inline cards follow display order
      on their own surface. Focus moves to the next open card or, at the end, to the container.
+     Resolve skips that move if you focus a text field while it runs or move to another
+     control outside the card.
    - A file's role is the one the agent set; the UI never infers it from the file type.
    - An empty tab (Writeup, Files, Docs, Diff) is hidden. Comments always shows.
 
@@ -387,7 +389,8 @@ included, needs the owner's approval.
   A toast offers at most one action, such as **How to resume** after a Send. The same action
   stays reachable after the toast goes. A toast stays for 3.2 s without an action or 8 s with
   one. Its timer pauses on hover or focus and restarts in full when both leave.
-  After Resolve, “Thread resolved” offers **Reopen**.
+  After Resolve, “Thread resolved” offers **Reopen**. The toast closes early if you start
+  resolving or reopening the same thread again.
 - Overlays: Dialog (`alertdialog`, `min(440px, 92%)`) for a decision; Sheet (right 400 px, left
   340 px, bottom up to 85 % of the visual viewport, or full) for a panel; Menu for actions or
   choices. Dialogs and sheets dim the page with `--bg-overlay`. A Dialog picked from a menu opens in
@@ -556,7 +559,8 @@ to the page and closes the sheet on a phone.
   gains focus and before Tab or Shift+Tab moves focus.
   If the bar closes with focus still in it, focus returns to the passage, the reading pane for a
   folded passage, or the HTML doc wrapper.
-- Overlays keep focus inside. A Dialog focuses its `data-autofocus` button, a Sheet its content or
+- Overlays keep focus inside, with a Sheet's Tab loop also including any visible toast controls.
+  A Dialog focuses its `data-autofocus` button, a Sheet its content or
   `initialFocus`. Escape closes the innermost layer only (composer, popover, menu, sheet, dialog).
   While a Radix menu, dialog or sheet is open, Tooltips can open only on controls inside it.
   Inside one of these layers, Escape closes the Tooltip first.

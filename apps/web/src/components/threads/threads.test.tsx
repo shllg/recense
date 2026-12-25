@@ -933,6 +933,63 @@ test.each(["comments", "diff"] as const)("a late Resolve leaves a new reply focu
   expect(document.activeElement).toBe(field);
 });
 
+test("a late Resolve leaves a reply in the same card focused and r keeps typing", async () => {
+  client.setQueryDefaults(["settings"], { enabled: false });
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  mount(
+    <CommentSurface>
+      <ShortcutProvider>
+        <div data-thread-surface tabIndex={-1}>
+          {card()}
+          {card({ ...base, id: "next" })}
+        </div>
+      </ShortcutProvider>
+    </CommentSurface>,
+  );
+  const first = screen.getAllByRole("article")[0];
+  if (!first) throw new Error("Missing card");
+  fireEvent.click(within(first).getByRole("button", { name: "Resolve" }));
+  fireEvent.click(within(first).getByRole("button", { name: "Reply" }));
+  const field = within(first).getByRole("textbox");
+  fireEvent.change(field, { target: { value: "A follow-up" } });
+  expect(document.activeElement).toBe(field);
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  await screen.findByText("Thread resolved");
+  expect(document.activeElement === field).toBe(true);
+  expect(scroll).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(document.activeElement ?? document.body, { key: "r" })).toBe(true);
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+test.each(["textarea", "input", "contenteditable"])(
+  "Resolve remembers a focused %s even after the field disappears",
+  async (kind) => {
+    const pending = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    mount(
+      <div data-thread-surface tabIndex={-1}>
+        {card()}
+        {card({ ...base, id: "next" })}
+      </div>,
+    );
+    const editor = render(
+      kind === "contenteditable" ? <div contentEditable /> : kind === "input" ? <input /> : <textarea />,
+    );
+    const field = editor.container.firstElementChild;
+    if (!(field instanceof HTMLElement)) throw new Error("Missing field");
+    fireEvent.click(screen.getAllByRole("button", { name: "Resolve" })[0] as HTMLElement);
+    act(() => field.focus());
+    expect(document.activeElement).toBe(field);
+    editor.unmount();
+    expect(document.activeElement === document.body).toBe(true);
+    await act(async () => pending.resolve(new Response(null, { status: 204 })));
+    await screen.findByText("Thread resolved");
+    expect(document.activeElement === document.body).toBe(true);
+  },
+);
+
 test("a pending Resolve also disables the other pane's copy of that thread and its key", async () => {
   client.setQueryDefaults(["settings"], { enabled: false });
   const pending = Promise.withResolvers<Response>();
@@ -1016,6 +1073,50 @@ test("a focused question inside a sheet gets only Resolve, and no key while lock
   act(() => resolve.focus());
   expect(fireEvent.keyDown(resolve, { key: "r" })).toBe(false);
   await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+});
+
+test.each([true, false])("a second Resolve cannot race the old toast (card Reopen=%s)", async (reopen) => {
+  const view = mount(card());
+  fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+  await screen.findByText("Thread resolved");
+  // The next action can come from another copy of the card.
+  const show = (state: ThreadView["state"]) =>
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <ThreadCard
+          key="other"
+          reviewId={id}
+          revision={2}
+          thread={{ ...base, state }}
+          changedBlocks={[]}
+          surface="diff"
+        />
+      </QueryClientProvider>,
+    );
+  const toast = within(screen.getByRole("status"));
+  const actions = () => within(screen.getByRole("article"));
+  if (reopen) {
+    show("resolved");
+    fireEvent.click(actions().getByRole("button", { name: "Reopen" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect.soft(toast.queryByText("Thread resolved") === null).toBe(true);
+  }
+  show("open");
+  const resolve = actions().getByRole("button", { name: "Resolve" });
+  await waitFor(() => expect(resolve.hasAttribute("disabled")).toBe(false));
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  fireEvent.click(resolve);
+  const stale = toast.queryByRole("button", { name: "Reopen" });
+  if (stale) fireEvent.click(stale);
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(
+    (reopen ? ["resolve", "reopen", "resolve"] : ["resolve", "resolve"]).map(
+      (action) => `/api/v1/threads/${id}/${action}`,
+    ),
+  );
+  expect(stale === null).toBe(true);
+  expect(toast.getByText("Thread resolved")).toBeTruthy();
 });
 
 test.each(["reply", "reopen"])("toast Reopen skips only a duplicate while a %s is pending", async (action) => {

@@ -32,6 +32,7 @@ import { selectCustomTheme, setThemePick, startThemeSync, themeColors } from "./
 import { ShortcutProvider } from "./lib/use-shortcut.tsx";
 import { createWebRouter } from "./router.tsx";
 import { CommentSurface } from "./test/comment-surface.tsx";
+import { resolveInSheet } from "./test/resolve-in-sheet.ts";
 import { customTheme } from "./test/themes.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -2258,6 +2259,31 @@ test.each([false, true])(
   },
 );
 
+test.each([true, false])("HTML Resolve follows Radix focus repair (next=%s)", async (next) => {
+  threadLayout(false);
+  const rest = next ? [laterThread] : [];
+  const view = mount([thread, ...rest]);
+  const sheet = await screen.findByRole("dialog", { name: "Comments" });
+  await resolveInSheet(sheet, () => view.update([{ ...thread, state: "resolved" }, ...rest]));
+  if (next) expect(document.activeElement?.id).toBe(`thread-${laterThread.id}`);
+  else expect(sheet.isConnected).toBe(false);
+});
+
+test("only Resolve returns focus from HTML Comments to the document on a phone", async () => {
+  threadLayout(true);
+  const view = mount([thread]);
+  const sheet = await screen.findByRole("dialog", { name: "Comments" });
+  fireEvent.click(within(sheet).getByRole("button", { name: "Resolve" }));
+  await waitFor(() => expect(sheet.isConnected).toBe(false));
+  await waitFor(() => expect(document.activeElement === document.body).toBe(false));
+  expect(document.activeElement === view.frame.closest(".em-html-doc")).toBe(true);
+  const opener = screen.getByText("Open panel");
+  fireEvent.click(opener);
+  const again = await screen.findByRole("dialog", { name: "Comments" });
+  fireEvent.click(within(again).getByRole("button", { name: "Show in doc" }));
+  await waitFor(() => expect(document.activeElement === opener).toBe(true));
+});
+
 test("r follows the HTML Comments sheet order, closes at the end and works in the desktop thread", async () => {
   threadLayout(false);
   render(
@@ -2282,7 +2308,8 @@ test("r follows the HTML Comments sheet order, closes at the end and works in th
   await waitFor(() => expect(document.activeElement).toBe(last));
   expect(fireEvent.keyDown(last, { key: "r" })).toBe(false);
   await waitFor(() => expect(sheet.isConnected).toBe(false));
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Open panel")));
+  await waitFor(() => expect(document.activeElement === document.body).toBe(false));
+  expect(document.activeElement === frame.closest(".em-html-doc")).toBe(true);
   message(clickThread(id));
   message({ type: "recense:thread-rect", threadId: id, rect: null });
   const dialog = screen.getByRole("dialog", { name: "Comment thread" });

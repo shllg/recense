@@ -88,6 +88,7 @@ let level: ChangeLevel = "full";
 let runs: Run[] = [];
 let anchors: ChangeAnchor[] = [];
 const labelHosts = new WeakSet<EventTarget>();
+const touchHits = new WeakMap<HTMLElement, HTMLElement>();
 export const isChangeLabelHost = (node: EventTarget) => labelHosts.has(node);
 const quietTargets = new Map<Element, Run>();
 let activeBlock: Element | null = null;
@@ -270,6 +271,17 @@ function labelParent(el: Element, view: ReturnType<typeof geometry>) {
   return el;
 }
 
+const fullHeight = 20;
+const quietHeight = 16;
+const touchHeight = 40;
+function placeTouchHit(label: HTMLElement, top: number, height: number) {
+  const hit = touchHits.get(label);
+  if (!hit) return;
+  // Normally 6px below the label. Shift any overhang at the top edge down instead.
+  const below = Math.max(6, touchHeight - height - Math.max(0, top));
+  important(hit, { bottom: `-${below}px` });
+}
+
 const revisionText = ({ revision }: Run) => `Changed in revision ${revision}`;
 function changeLabel(run: Run) {
   const { request } = run;
@@ -294,7 +306,7 @@ function changeLabel(run: Run) {
     position: "relative",
     "align-items": "center",
     gap: "5px",
-    height: "20px",
+    height: `${fullHeight}px`,
     "box-sizing": "border-box",
     padding: "0 7px 0 6px",
     "border-radius": "5px",
@@ -330,7 +342,8 @@ function changeLabel(run: Run) {
     important(label, { overflow: "visible" });
     const hit = createElement("span");
     elementCall("setAttribute", hit, "aria-hidden", "true");
-    important(hit, { position: "absolute", left: "0", right: "0", bottom: "-6px", height: "40px" });
+    important(hit, { position: "absolute", left: "0", right: "0", height: `${touchHeight}px` });
+    touchHits.set(label, hit);
     dom(window.Node.prototype, "appendChild", label, hit);
   }
   return label;
@@ -357,6 +370,7 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
         : undefined;
     return { run, visible, parent, margin: margin(parent), fallback, fallbackMargin: margin(fallback) };
   });
+  const touchLabels: HTMLElement[] = [];
   for (const { run, parent, margin } of placements) {
     if (!parent) continue;
     if (level === "quiet") {
@@ -365,10 +379,16 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
       continue;
     }
     const host = createElement("div");
-    if (run.request) labelHosts.add(host);
     important(host, { all: "initial", display: "block", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
-    dom(window.Node.prototype, "appendChild", shadow, changeLabel(run));
+    const label = changeLabel(run);
+    if (run.request) {
+      labelHosts.add(host);
+      important(host, { "pointer-events": "none" });
+      important(label, { "pointer-events": "auto" });
+      if (touchHits.has(label)) touchLabels.push(label);
+    }
+    dom(window.Node.prototype, "appendChild", shadow, label);
     elementCall("prepend", parent, host);
     run.label = host;
   }
@@ -378,6 +398,9 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
     if (fallbackMargin !== margin) important(run.label, { margin: fallbackMargin });
     elementCall("prepend", fallback, run.label);
   }
+  // Measure after all fallback moves, in document coordinates, before writing any offsets.
+  const positions = touchLabels.map((label) => ({ label, top: bounds(label).top + window.scrollY }));
+  for (const { label, top } of positions) placeTouchHit(label, top, fullHeight);
 }
 
 function createOverlay() {
@@ -462,6 +485,7 @@ function placeQuietLabel() {
   const left = Math.max(0, Math.min(box.right, window.innerWidth - label.width));
   const top = Math.max(0, Math.min(box.top - label.height, window.innerHeight - label.height));
   important(quietLabel, { left: `${left - origin.left}px`, top: `${top - origin.top}px` });
+  placeTouchHit(quietLabel, top, quietHeight);
 }
 
 function quietBlock(target: EventTarget | null) {
@@ -491,7 +515,7 @@ function showQuietLabel(block: Element | null) {
   quietLabel = run.quietButton ?? changeLabel(run);
   important(quietLabel, {
     position: "absolute",
-    height: "16px",
+    height: `${quietHeight}px`,
     "pointer-events": run.quietButton ? "auto" : "none",
     background: palette().quietBackground,
   });

@@ -10,6 +10,7 @@ import { draftKey, saveDraft } from "../../lib/drafts.ts";
 import { ReadOnlyReview } from "../../lib/read-only-review.ts";
 import { CommentSurface } from "../../test/comment-surface.tsx";
 import { FixturePdf } from "../../test/pdf.ts";
+import { resolveInSheet } from "../../test/resolve-in-sheet.ts";
 import { tabTo } from "../../test/tab-to.ts";
 import type { HtmlNavigation } from "./HtmlDocFrame.tsx";
 import { PdfDoc } from "./PdfDoc.tsx";
@@ -304,10 +305,25 @@ test("the viewer marks a missing page unplaced when the server had no page count
   expect(jumps()).toEqual([]);
 });
 
+test.each([true, false])("PDF Resolve follows Radix focus repair (next=%s)", async (next) => {
+  const first: ThreadView = {
+    ...thread,
+    comments: [{ id, author: "user", body: "Check the table", sent: true, sentOn: 1 }],
+  };
+  const rest = next ? [{ ...first, id: "next" }] : [];
+  const view = mount({ threads: [first, ...rest] });
+  await view.load();
+  fireEvent.click(screen.getByText("Open comments"));
+  const sheet = await screen.findByRole("dialog", { name: "Comments" });
+  await resolveInSheet(sheet, () => view.update([{ ...first, state: "resolved" }, ...rest]));
+  if (next) expect(document.activeElement?.id).toBe("thread-next");
+  else expect(sheet.isConnected).toBe(false);
+});
+
 test.each([1280, 390])("Resolve follows page order and closes the PDF Comments sheet at %i px", async (width) => {
   const first = { ...target, page: 1 };
   const comments: ThreadView["comments"] = [{ id, author: "user", body: "Check the table", sent: true, sentOn: 1 }];
-  const { load } = mount({
+  const { load, frame } = mount({
     width,
     threads: [
       { ...thread, comments },
@@ -334,8 +350,14 @@ test.each([1280, 390])("Resolve follows page order and closes the PDF Comments s
   await waitFor(() => expect(document.activeElement?.id).toBe(`thread-${id}`));
   fireEvent.click(resolve[1] as HTMLElement);
   await waitFor(() => expect(sheet.isConnected).toBe(false));
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Open comments")));
+  await waitFor(() => expect(document.activeElement === document.body).toBe(false));
+  expect(document.activeElement === frame).toBe(true);
   expect(screen.getByText("Thread resolved")).toBeTruthy();
+  const opener = screen.getByText("Open comments");
+  fireEvent.click(opener);
+  const again = await screen.findByRole("dialog", { name: "Comments" });
+  fireEvent.click(within(again).getByRole("button", { name: width === 390 ? "Show page 3" : "Close" }));
+  await waitFor(() => expect(document.activeElement === opener).toBe(true));
 });
 
 test("read-only PDFs still open marks, sorted and focused on the first thread for the page", async () => {

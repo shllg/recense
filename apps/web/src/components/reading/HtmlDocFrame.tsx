@@ -27,7 +27,7 @@ import { pickedTheme, themeColors, useResolvedTheme, useThemeState } from "../..
 import type { PassageJump } from "../../lib/use-link-landing.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { useShortcutKeys } from "../../lib/use-shortcut.tsx";
-import { advanceSheet } from "../../lib/use-thread-resolution.ts";
+import { useCommentsSheetResolution } from "../../lib/use-thread-resolution.ts";
 import { Composer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -563,6 +563,11 @@ export function HtmlDocFrame({
     setFormTarget(null);
     dismiss();
   };
+  const sheetResolution = useCommentsSheetResolution(
+    () => onCommentsOpenChange(false),
+    () => root.current,
+    returnFocus,
+  );
   return (
     <div ref={root} tabIndex={-1} className="em-html-doc" id={`html-doc-${path}`}>
       <div className="em-html-frame">
@@ -638,7 +643,7 @@ export function HtmlDocFrame({
         open={commentsOpen}
         initialFocus={linkedCard}
         onOpenChange={onCommentsOpenChange}
-        returnFocus={returnFocus}
+        returnFocus={sheetResolution.returnFocus}
       >
         {docThreads.map((thread) => (
           <div key={thread.id} className="space-y-2">
@@ -659,7 +664,7 @@ export function HtmlDocFrame({
               revision={revision}
               changedBlocks={changedBlocks}
               thread={thread}
-              onResolved={(card) => advanceSheet(card, () => onCommentsOpenChange(false))}
+              onResolved={sheetResolution.onResolved}
               topics={topics}
             />
           </div>

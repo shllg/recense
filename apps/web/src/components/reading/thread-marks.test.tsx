@@ -24,6 +24,7 @@ import { useReadingPosition } from "../../lib/use-reading-position.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { ShortcutHintKeys, ShortcutProvider } from "../../lib/use-shortcut.tsx";
 import { CommentSurface } from "../../test/comment-surface.tsx";
+import { resolveInSheet } from "../../test/resolve-in-sheet.ts";
 import { tabTo } from "../../test/tab-to.ts";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
@@ -340,6 +341,17 @@ test("a failed Resolve leaves the open thread and its inline error in place", as
   expect((await within(dialog()).findByRole("alert")).textContent).toBe("Cannot resolve this thread.");
   expect(within(dialog()).getByRole("article").id).toBe(`thread-${second.id}`);
   expect(screen.queryByText("Thread resolved")).toBeNull();
+});
+
+test.each([true, false])("phone thread Resolve follows Radix focus repair (next=%s)", async (next) => {
+  phone = true;
+  const rest = next ? [thread] : [];
+  const view = mount([second, ...rest]);
+  fireEvent.click(chip(1 + rest.length));
+  const sheet = dialog();
+  await resolveInSheet(sheet, () => view.update([{ ...second, state: "resolved" }, ...rest]));
+  if (next) expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
+  else expect(sheet.isConnected).toBe(false);
 });
 
 test("a phone Resolve starts the next thread at the top of the sheet body", async () => {
