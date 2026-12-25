@@ -400,7 +400,9 @@ export function BlockReader({
         }
         request = changeRequest(placed, changedIn, (thread) => {
           const entry = readingThreads.entries.find((item) => item.thread === thread);
-          if (entry) readingThreads.open(entry, true);
+          // The marker focused itself on press, so closing the view can return there.
+          const from = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+          if (entry) readingThreads.open(entry, true, from);
         });
       }
       const target = !readOnly && paragraphTarget(block, path);

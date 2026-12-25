@@ -75,7 +75,8 @@ export function useHtmlThreads({
     const outside = (event: PointerEvent) => {
       if (
         !(event.target instanceof Element) ||
-        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
+        // A toast press, such as Reopen after Resolve, is not a press on the page.
+        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-recense-toast]')
       )
         return;
       close();

@@ -38,9 +38,20 @@ export function ChangedMarker({
   return (
     <button
       type="button"
-      className={cn("inline-flex cursor-pointer rounded-sm hover:underline", focusRing)}
+      // The pseudo-element gives a touch screen a 40 px target around the small label. It reaches
+      // mostly upwards, so it barely covers the changed text below.
+      className={cn(
+        "relative inline-flex cursor-pointer rounded-sm hover:underline",
+        "[@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0",
+        "[@media(pointer:coarse)]:after:-bottom-1.5 [@media(pointer:coarse)]:after:h-(--touch-min)",
+        focusRing,
+      )}
       aria-label={`Changed in revision ${revision}. Show ${which} that asked for this change`}
-      onClick={request.show}
+      onClick={(event) => {
+        // Safari does not focus a pressed button, and the view returns focus to its opener.
+        event.currentTarget.focus({ preventScroll: true });
+        request.show();
+      }}
     >
       {marker}
     </button>

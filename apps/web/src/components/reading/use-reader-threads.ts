@@ -45,6 +45,8 @@ export function useReaderThreads({
   const chipsRef = useRef(new Map<string, HTMLButtonElement>());
   const popover = useRef<HTMLDivElement>(null);
   const pendingReveal = useRef<string | undefined>(undefined);
+  // A control outside the passage and its chip that opened the view, such as a Changed marker.
+  const opener = useRef<HTMLElement | undefined>(undefined);
   const wasComposing = useRef(composing);
   const openEntry = entries.find((entry) => entry.thread.id === openId);
   // The route completes the intent in the commit after delivering it. Mount the card in that commit.
@@ -78,6 +80,7 @@ export function useReaderThreads({
     if (handled && openEntry && pendingReveal.current === openEntry.thread.id) {
       revealThread(openEntry, root.current);
       pendingReveal.current = undefined;
+      opener.current = undefined;
     }
     measure();
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
@@ -103,13 +106,19 @@ export function useReaderThreads({
   useEffect(() => {
     if (openId && !entries.some((entry) => entry.thread.id === openId)) setOpenId(undefined);
   }, [entries, openId]);
-  const returnFocus = () => chipsRef.current.get(openId ?? "") ?? root.current;
+  const openerOr = useCallback(
+    (id: string) =>
+      (opener.current?.isConnected ? opener.current : undefined) ?? chipsRef.current.get(id) ?? root.current,
+    [root],
+  );
+  const returnFocus = () => openerOr(openId ?? "");
   const close = (restore = false) => {
     if (restore) returnFocus()?.focus({ preventScroll: true });
     setOpenId(undefined);
   };
   const open = useCallback(
-    (entry: ReaderThread, reveal = false) => {
+    (entry: ReaderThread, reveal = false, from?: HTMLElement) => {
+      opener.current = from;
       if (reveal && root.current) revealThread(entry, root.current);
       setOpenId(entry.thread.id);
     },
@@ -126,7 +135,7 @@ export function useReaderThreads({
         : direction === 1
           ? (ordered.find((entry) => passageTop(entry) >= top) ?? ordered[0])
           : (ordered.findLast((entry) => passageTop(entry) < top) ?? ordered.at(-1));
-    if (next) open(next, true);
+    if (next) open(next, true, opener.current);
     return true;
   };
   const when = () => !!root.current && !root.current.closest("[hidden]") && root.current.getClientRects().length > 0;
@@ -170,7 +179,8 @@ export function useReaderThreads({
     const outside = (event: PointerEvent) => {
       if (
         !(event.target instanceof Element) ||
-        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
+        // A toast press, such as Reopen after Resolve, is not a press on the page.
+        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-recense-toast]')
       )
         return;
       if (
@@ -183,7 +193,7 @@ export function useReaderThreads({
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || keyAlreadyHandled(event) || !popover.current || hasOpenOverlay()) return;
       consumeEscape(event);
-      (chipsRef.current.get(openId) ?? root.current)?.focus({ preventScroll: true });
+      openerOr(openId)?.focus({ preventScroll: true });
       setOpenId(undefined);
     };
     document.addEventListener("pointerdown", outside);
@@ -192,6 +202,6 @@ export function useReaderThreads({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", onEscape);
     };
-  }, [openId, entries, root]);
+  }, [openId, entries, root, openerOr]);
   return { entries, chips, chipsRef, openEntry, popover, open, close, returnFocus, index, total: ordered.length, step };
 }
