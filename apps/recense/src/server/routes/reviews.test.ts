@@ -837,6 +837,66 @@ test.each(["/api", "/api/", "/api/v2/reviews", "/content", "/api%2Fv1%2Freviews"
   },
 );
 
+test("one history query dates fixed threads through the requested revision using creation time", async () => {
+  const { ownerId, reviewId } = f;
+  const path = "retry.ts";
+  await f.db.query((q) =>
+    q.insert(files).values({
+      ownerId,
+      revisionId: f.revisionId,
+      path,
+      role: "diff",
+      status: "added",
+      ord: 0,
+      mediaType: "text/plain",
+    }),
+  );
+  const early = await f.thread("Remove the old file", { kind: "file", path });
+  const late = await f.thread("Clean up", { kind: "file", path });
+  const lost = await f.thread("Why this file?", { kind: "file", path });
+  await f.send();
+  const reply = async (id: string, outcome = "fixed") => {
+    const response = await f.request(`/comments/${id}/reply`, "POST", { outcome, body: "Checked." }, "agent");
+    expect(response.status).toBe(201);
+  };
+  const publish = async (seq: number) => {
+    const revisionId = await f.revision(seq);
+    await seedWriteup(revisionId);
+    await f.db.query((q) =>
+      q.insert(placements).values(
+        [early, late, lost].map(({ threadId }) => ({
+          ownerId,
+          reviewId,
+          revisionId,
+          threadId,
+          status: "unplaced" as const,
+          reason: "file-gone" as const,
+        })),
+      ),
+    );
+  };
+  const read = async (seq: number) => {
+    const view = contract.RevisionView.parse(await (await get(`/${reviewId}/revisions/${seq}`)).json());
+    return view.threads.map((thread) => thread.addressedIn);
+  };
+  await reply(early.commentId);
+  await publish(2); // The fixture clock has not advanced since the reply.
+  f.advance(1);
+  await reply(late.commentId);
+  f.advance(1);
+  await publish(3);
+  await f.comment(early.threadId, "Thanks");
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  expect(await read(3)).toEqual([2, 3, undefined]);
+  expect(prepare.mock.calls.filter(([query]) => query.includes('from "placements"'))).toHaveLength(1);
+  expect(await read(2)).toEqual([2, undefined, undefined]);
+  expect(await read(1)).toEqual([undefined, undefined, undefined]);
+  await error(await get(`/${reviewId}/revisions/3`, "foreign"), 404, "unknown_review");
+  await reply(early.commentId, "declined");
+  expect(await read(3)).toEqual([undefined, 3, undefined]);
+  expect(await read(2)).toEqual([undefined, undefined, undefined]);
+});
+
 test("revision reads preserve renamed sides and the placement stored for each revision", async () => {
   const oldBlob = await f.deps.blobs.put(f.ownerId, Buffer.from("const before = 1;"), "text/plain");
   const newBlob = await f.deps.blobs.put(f.ownerId, Buffer.from("const after = 2;"), "text/plain");

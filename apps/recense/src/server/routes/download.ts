@@ -36,7 +36,7 @@ import type { Queries } from "../../db/client.ts";
 import { revisionKind } from "../../db/repo/items.ts";
 import { readHandoffAnswers } from "../../db/repo/questions.ts";
 import { topicView } from "../../db/repo/reviews.ts";
-import { commentContributor, contributorFields } from "../../db/repo/thread-access.ts";
+import { addressedThreads, commentContributor, contributorFields } from "../../db/repo/thread-access.ts";
 import {
   blobs,
   comments,
@@ -375,6 +375,7 @@ async function revisionDownload(
       "repoUrl" in meta && meta.repoUrl ? meta.repoUrl : undefined,
     );
     const handoffAnswer = readHandoffAnswers(ownerId, q, reviewId);
+    const addressed = await addressedThreads(ownerId, q, reviewId, seq, threadRows, commentRows);
     const byThread = new Map<string, DownloadThreadInput["comments"]>();
     for (const [index, row] of commentRows.entries()) {
       const list = byThread.get(row.threadId) ?? [];
@@ -406,6 +407,7 @@ async function revisionDownload(
         target: thread.target,
         state: thread.state,
         createdOn,
+        addressedIn: addressed.get(thread.id),
         comments: byThread.get(thread.id) ?? [],
         placement:
           placement?.status === "placed" && placement.location

@@ -76,6 +76,7 @@ function anchor(value: unknown) {
     isFrameRecord(value) &&
     exact(value, fields.anchor) &&
     uuid(value.threadId) &&
+    (value.answeredOn === undefined || integer(value.answeredOn, 1, Number.MAX_SAFE_INTEGER)) &&
     characters(value.quote, FRAME_LIMITS.quoteChars) &&
     value.quote !== "" &&
     characters(value.prefix, FRAME_LIMITS.prefixSuffixChars) &&

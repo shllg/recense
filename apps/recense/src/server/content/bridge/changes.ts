@@ -12,10 +12,13 @@ import {
   htmlElement,
   important,
   laidOut,
+  listen,
   localName,
   matchMedia,
   nodeValue,
+  post,
   ResizeObserverClass,
+  rangeCall,
   read,
   requestAnimationFrame,
   scroller,
@@ -28,8 +31,10 @@ import type { ParentMessage } from "./messages.ts";
 import { holdPosition, holdTextPosition } from "./position.ts";
 
 type Mark = ParentMessage<"recense:changed">["marks"][number];
+export type ChangeAnchor = { threadId: string; answeredOn: number; start: number; range: Range };
 type Target = {
   element: Element;
+  source: Element;
   changedParts: Element[];
   flow: Element;
   pane: Element | null;
@@ -37,6 +42,8 @@ type Target = {
 type Run = {
   revision: number;
   targets: Target[];
+  threadId?: string;
+  quietButton?: HTMLElement;
   label?: HTMLElement;
   descriptionSite?: Element;
   bar?: HTMLElement;
@@ -73,6 +80,7 @@ const palette = () => (themeMode === "dark" ? palettes.dark : palettes.light);
 let keptMarks: Mark[] = [];
 let level: ChangeLevel = "full";
 let runs: Run[] = [];
+let anchors: ChangeAnchor[] = [];
 const quietTargets = new Map<Element, Run>();
 let activeBlock: Element | null = null;
 let touchFocus = false;
@@ -182,6 +190,7 @@ function changeRuns(computed: Computed) {
     const hostPane = diagram ? childPane(parentOf(source) as Element) : null;
     const target = {
       element,
+      source,
       changedParts,
       flow: outerFlow(element) ?? element,
       pane: diagram?.host ? hostPane : prePane,
@@ -191,6 +200,21 @@ function changeRuns(computed: Computed) {
     if (diagram) markedDiagrams.set(diagram, { run, target, alternatePane: diagram.host ? prePane : hostPane });
   }
   return result;
+}
+
+function threadFor(run: Run) {
+  return anchors.find(
+    ({ answeredOn, range }) =>
+      answeredOn < run.revision && run.targets.some(({ source }) => rangeCall("intersectsNode", range, source)),
+  )?.threadId;
+}
+
+export function setChangeAnchors(next: ChangeAnchor[]) {
+  anchors = next;
+  if (!runs.some((run) => run.threadId !== threadFor(run))) return;
+  const active = activeBlock;
+  holdPosition(applyChanged);
+  if (active) showQuietLabel(active);
 }
 
 function historyIcon() {
@@ -233,8 +257,25 @@ function labelParent(el: Element, view: ReturnType<typeof geometry>) {
 }
 
 const revisionText = ({ revision }: Run) => `Changed in revision ${revision}`;
-function labelSpan(run: Run) {
-  const label = createElement("span");
+function changeLabel(run: Run) {
+  const { threadId } = run;
+  const label = createElement(threadId ? "button" : "span");
+  if (threadId) {
+    elementCall("setAttribute", label, "type", "button");
+    elementCall(
+      "setAttribute",
+      label,
+      "aria-label",
+      `${revisionText(run)}. Show the comment that asked for this change`,
+    );
+    important(label, { border: "0", appearance: "none", cursor: "pointer" });
+    listen(label, "pointerup", (event) => dom(window.Event.prototype, "stopPropagation", event));
+    listen(label, "click", (event) => {
+      dom(window.Event.prototype, "preventDefault", event);
+      dom(window.Event.prototype, "stopPropagation", event);
+      post({ type: "recense:thread-click", threadId });
+    });
+  }
   const { background, color } = palette();
   important(label, {
     display: "inline-flex",
@@ -306,7 +347,7 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
     const host = createElement("div");
     important(host, { all: "initial", display: "block", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
-    dom(window.Node.prototype, "appendChild", shadow, labelSpan(run));
+    dom(window.Node.prototype, "appendChild", shadow, changeLabel(run));
     elementCall("prepend", parent, host);
     run.label = host;
   }
@@ -402,9 +443,16 @@ function placeQuietLabel() {
 }
 
 function quietBlock(target: EventTarget | null) {
+  // Events inside the closed overlay are retargeted to its host.
+  if (target === overlay?.host || target === quietLabel) return activeBlock;
   let element = target instanceof window.Element ? target : null;
   while (element && !quietTargets.has(element)) element = parentOf(element);
   return element;
+}
+
+// Keep a Tab stop at the run even before hover or tap, without taking any pointer input.
+function concealButton(button: HTMLElement) {
+  important(button, { opacity: "0", "pointer-events": "none", width: "1px", height: "1px", overflow: "hidden" });
 }
 
 function showQuietLabel(block: Element | null) {
@@ -412,17 +460,25 @@ function showQuietLabel(block: Element | null) {
   const run = block && quietTargets.get(block);
   activeBlock = block;
   if (previous === run) return;
-  if (quietLabel) elementCall("remove", quietLabel);
+  if (quietLabel) {
+    if (previous?.quietButton === quietLabel) concealButton(quietLabel);
+    else elementCall("remove", quietLabel);
+  }
   quietLabel = undefined;
   if (!run || !overlay) return;
-  quietLabel = labelSpan(run);
+  quietLabel = run.quietButton ?? changeLabel(run);
   important(quietLabel, {
     position: "absolute",
     height: "16px",
-    "pointer-events": "none",
+    "pointer-events": run.quietButton ? "auto" : "none",
     background: palette().quietBackground,
   });
-  dom(window.Node.prototype, "appendChild", overlay.shadow, quietLabel);
+  if (run.quietButton) important(quietLabel, { opacity: "1", width: "auto", overflow: "visible" });
+  else {
+    if (!elementCall("hasAttribute", overlay.host, "aria-hidden"))
+      elementCall("setAttribute", quietLabel, "aria-hidden", "true");
+    dom(window.Node.prototype, "appendChild", overlay.shadow, quietLabel);
+  }
   placeQuietLabel();
 }
 
@@ -446,6 +502,7 @@ export function onChangePointer(event: PointerEvent) {
   }
   const target = read(window.Event.prototype, "target", event);
   if (event.type === "pointerup") {
+    if (target === overlay?.host || target === quietLabel) return;
     if (event.button !== 0) return;
     if (!tapPointer && !matchMedia.call(window, "(hover: none)").matches) return;
     touchFocus = true;
@@ -474,6 +531,7 @@ function redraw() {
     if (!box) {
       if (run.bar) dom(window.Node.prototype, "removeChild", overlay.shadow, run.bar);
       run.bar = undefined;
+      if (run.quietButton) important(run.quietButton, { display: "none" });
       continue;
     }
     if (!run.bar) {
@@ -492,6 +550,12 @@ function redraw() {
       top: `${box.top - origin.top}px`,
       height: `${Math.max(0, box.bottom - box.top)}px`,
     });
+    if (run.quietButton && run.quietButton !== quietLabel)
+      important(run.quietButton, {
+        display: "inline-flex",
+        left: `${Math.max(pageLeft, box.left - 12) - origin.left}px`,
+        top: `${box.top - origin.top}px`,
+      });
   }
   placeQuietLabel();
 }
@@ -533,7 +597,10 @@ function applyChanged() {
   for (const run of runs) clearLabel(run, updates);
   if (observer) dom(ResizeObserverClass.prototype, "disconnect", observer);
   observed.clear();
-  if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
+  if (overlay) {
+    dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
+    elementCall("setAttribute", overlay.host, "aria-hidden", "true");
+  }
   quietTargets.clear();
   activeBlock = null;
   quietLabel = undefined;
@@ -542,9 +609,22 @@ function applyChanged() {
   panes.clear();
   if (!keptMarks.length || level === "off") return setDescriptions(updates);
   runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
+  for (const run of runs) run.threadId = threadFor(run);
   placeLabels(runs, updates);
   setDescriptions(updates);
   overlay ??= createOverlay();
+  if (level === "quiet") {
+    for (const run of runs) {
+      if (!run.threadId) continue;
+      const button = changeLabel(run);
+      run.quietButton = button;
+      important(button, { position: "absolute" });
+      concealButton(button);
+      listen(button, "focus", () => showQuietLabel(run.targets[0]?.element ?? null));
+      elementCall("removeAttribute", overlay.host, "aria-hidden");
+      dom(window.Node.prototype, "appendChild", overlay.shadow, button);
+    }
+  }
   redraw();
   if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
     observer ??= new ResizeObserverClass(redraw);

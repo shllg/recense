@@ -45,7 +45,12 @@ import { listGroups } from "../../db/repo/groups.ts";
 import { inboxRows, inboxSelection, isQuestionOpen } from "../../db/repo/items.ts";
 import { publicAnswer } from "../../db/repo/questions.ts";
 import { topicView } from "../../db/repo/reviews.ts";
-import { commentContributor, contributorFields, newestRevision } from "../../db/repo/thread-access.ts";
+import {
+  addressedThreads,
+  commentContributor,
+  contributorFields,
+  newestRevision,
+} from "../../db/repo/thread-access.ts";
 import { readTopicMedia, readTopicSources, viewedGroups } from "../../db/repo/viewed.ts";
 import {
   agentNotes,
@@ -497,6 +502,14 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     }
   }
   const latestAnswers = new Map<string, string>();
+  const addressed = await addressedThreads(
+    ownerId,
+    q,
+    reviewId,
+    seq,
+    threadRows,
+    commentRows.map((row) => row.comment),
+  );
   const byThread = new Map<string, ThreadView["comments"]>();
   for (const { comment, sentOn, contributor } of commentRows) {
     const list = byThread.get(comment.threadId) ?? [];
@@ -608,6 +621,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
         latestAnswers.get(thread.id) !== fingerprints.get(thread.questionId) && { questionChanged: true }),
       state: thread.state,
       createdOn,
+      addressedIn: addressed.get(thread.id),
       comments: byThread.get(thread.id) ?? [],
       placement:
         placement?.status === "placed"

@@ -246,6 +246,34 @@ test("import preserves stored HTML appearance, including null, and clears it for
   }
 });
 
+test("import and attach keep the original reply and publication times for addressed threads", async () => {
+  const input = ImportBundle.parse(await bundle(f));
+  const review = input.review.id;
+  required(input.threads[0]).target = {
+    kind: "html-span",
+    path: "doc.html",
+    quote: "Synthetic doc",
+    prefix: "",
+    suffix: "",
+  };
+  const reply = required(input.comments[1]);
+  reply.outcome = "fixed";
+  reply.createdAt = new Date(f.deps.now() - 900).toISOString();
+  reply.updatedAt = new Date(f.deps.now() - 700).toISOString();
+  const revision = required(input.revisions[1]);
+  revision.createdAt = new Date(f.deps.now() - 800).toISOString();
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  const view = RevisionView.parse(await (await f.request(`/reviews/${review}/revisions/2`, "GET")).json());
+  expect(view.threads[0]).toMatchObject({ addressedIn: 2, placement: { status: "unplaced" } });
+  const exported = await f.db.transaction((q) =>
+    attachSnapshot(q, f.ownerId, f.origin, review, `https://hub.example/r/${review}`, f.deps.now(), true),
+  );
+  if (exported.kind !== "bundle") throw new Error("Missing bundle");
+  const copy = ImportBundle.parse(JSON.parse(exported.json));
+  expect(copy.comments[1]?.createdAt).toBe(reply.createdAt);
+  expect(copy.revisions[1]?.createdAt).toBe(revision.createdAt);
+});
+
 test("import places topic quotes using revision title and summary text", async () => {
   const input = ImportBundle.parse(await bundle(f));
   const target = {

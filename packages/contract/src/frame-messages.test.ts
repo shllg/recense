@@ -7,6 +7,14 @@ import { FilePath } from "./review.ts";
 import { FRAME_THEME_MODES, FRAME_UUID, isFilePath, isThemeColor, PDF_EMBED_REQUEST_MAX } from "./rules.ts";
 import { ThemeBase, ThemeColor } from "./themes.ts";
 
+test("a highlight optionally names the revision answered on and rejects any invalid anchor", () => {
+  const anchor = { threadId: "11111111-1111-4111-8111-111111111111", quote: "text", prefix: "", suffix: "" };
+  const message = { type: "recense:highlight", anchors: [anchor, { ...anchor, answeredOn: 1 }] };
+  expect(ParentToFrame.parse(message)).toEqual(message);
+  for (const answeredOn of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "1", null, undefined])
+    expect(ParentToFrame.safeParse({ ...message, anchors: [anchor, { ...anchor, answeredOn }] }).success).toBe(false);
+});
+
 test("the frame UUID check matches zod's default UUID format", () => {
   expect(FRAME_UUID.source).toBe(z.regexes.uuid().source);
   expect(FRAME_UUID.flags).toBe(z.regexes.uuid().flags);

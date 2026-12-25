@@ -156,7 +156,7 @@ export type DocNavigation = Extract<FrameToParent, { type: typeof fromFrame.navi
 // Check the raw map before z.record parses its values and strips __proto__.
 const themeRecord = z.custom<Record<string, unknown>>(isFrameThemeRecord);
 const layout = z.strictObject({ type: z.literal(toFrame.layout), wide: z.boolean() });
-const highlightAnchor = span.extend({ threadId });
+const highlightAnchor = span.extend({ threadId, answeredOn: z.int().positive().exactOptional() });
 const mark = HtmlDocChanges.shape.marks.element.strict();
 const frameMark = z.preprocess((value: z.input<typeof mark>) => (isFrameRecord(value) ? value : null), mark);
 const frameIssue = z.preprocess((value: IssueRef) => (isFrameRecord(value) ? value : null), IssueRef.strict());

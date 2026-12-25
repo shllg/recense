@@ -722,6 +722,10 @@ Where a thread goes, by its placement on this revision:
   download: an "Other comments" list at the end of the base file, or in `comments.html` for an
   HTML pub, with the path and lines.
 
+For an unplaced thread with `addressedIn`, the note reads "Addressed in revision N. Made on
+revision M." N is the addressed revision and M is the creation revision. The hidden writeup
+note takes precedence.
+
 A selected Markdown or source doc replaced by the left-out page keeps its threads after the
 note, in a "Comments on this doc" list with where labels. Each thread card counts its final UTF-8
 bytes against a separate 32 MiB comment budget shared by all files of a download. Built-in images
@@ -1007,6 +1011,7 @@ reads the approval window and the approval cap on review reads, still without qu
 | `thread.next` | `.` |
 | `thread.previous` | `,` |
 | `thread.comment` | `c` |
+| `thread.resolve` | `r` |
 | `review.instructions` | `s` |
 | `review.approve` | `shift+a` |
 | `review.snooze` | `z` |
@@ -1820,7 +1825,8 @@ load or a second `recense:ready` in that generation disables the frame's bridge 
 no further messages or commands are accepted until a parent-initiated reload or navigation. Directly
 navigating to another doc under the current doc's key still returns 404 and triggers that state.
 The parent sends `{ type: "recense:highlight", anchors }`. Every anchor has exactly
-`threadId`, `quote`, `prefix` and `suffix`. The thread id is a UUID. The anchor text has the
+`threadId`, `quote`, `prefix` and `suffix`, plus an optional `answeredOn`, the positive safe integer
+sequence of the revision the answered comment was sent on. The thread id is a UUID. The anchor text has the
 limits of a stored `html-span` target, counted in characters (code points).
 One invalid anchor rejects the whole message and preserves the previous
 highlights. The parent can scroll to a highlighted thread with `{ type: "recense:scroll", threadId }`.
@@ -2049,6 +2055,12 @@ from the block's own text.
 The gap below the label is 14 px inside an h2, h3 or h4 and 6 px elsewhere. A closed shadow
 root holds the History icon, the visible `Changed in rev N` and the screen-reader text
 `Changed in revision N`. Label text stays outside quotes and heading text.
+
+In Full and Quiet, the label becomes a keyboard-accessible button for the first highlighted
+passage in document order that intersects any target of the run and has `answeredOn` less than N.
+Activating it sends `recense:thread-click` with that thread's id. Otherwise the label stays plain.
+In Quiet only a revealed button takes pointer input. Updating highlights or marks recomputes
+the link without moving the reading position.
 
 Reapplying marks after a theme change keeps the reading position. The bars redraw when marks
 apply and when the root, body, a pane or a target resizes. A nested scroll, a `details`
@@ -2301,7 +2313,7 @@ Doc positions are keyed by review, doc, revision and view. Without `view`, HTML 
 Markdown uses `reading`. In slice A, HTML always renders Original layout and Markdown renders its
 blocks, regardless of the requested view. The link hardener never emits `view`.
 
-`ThreadView = { id, target: Target, state: ThreadState, placement: Placement, createdOn, questionChanged?: true,
+`ThreadView = { id, target: Target, state: ThreadState, placement: Placement, createdOn, addressedIn?: number, questionChanged?: true,
 comments: { id, author: CommentAuthor, contributor?: Contributor, body, answer?: AnswerView, html?: string | null, outcome?: Outcome, sent: boolean,
 sentOn: number | null, updatedAt?: string }[] }`.
 `CommentAuthor = "user" | "agent" | "contributor"`. Exactly the comments with `author: "contributor"`
@@ -2339,7 +2351,9 @@ are `null` in that response and fill the cache for the next read, and at most 64
 queue. The server keeps an in-process cache of at most 2000 rendered comments and 16 MiB
 (each character counts as two bytes), keyed by the owner, the body and the `repoUrl`, and never writes it to disk.
 `createdOn` is the creation revision's sequence. Placement belongs to the requested revision;
-an absent placement is `unplaced/not-placed`. Comments are in durable insertion order,
+an absent placement is `unplaced/not-placed`. Only an unplaced thread may carry `addressedIn`,
+the positive revision sequence where its fix first qualifies under Targets and placement.
+Comments are in durable insertion order,
 regardless of clock changes. `sent` means the comment has a Send; agent replies retain their outcome.
 `sentOn` is the positive revision sequence named by that comment's Send, derived from the stored
 Send/revision relationship, never from timestamps. It is `null` for drafts, agent replies and
@@ -2543,7 +2557,7 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | File/doc paths, `oldPath`, block IDs and `changedBlocks[].blockId` | Reuse `FilePath`/`BlockId`, including `pathChars` (4096), path segments of at most `pathSegmentChars` (255), and the existing format checks |
 | Topics and section/file topic references | Reuse `TopicMeta`/`TopicSlug`: 64-character slugs, `titleChars`, `summaryChars`, `blastScopeChars` and `blastNoteChars` limits and their existing value checks |
 | `ThreadView.comments[].body` | `commentBodyChars` (20000), well-formed UTF-16, nonblank or an empty string on an answer |
-| `RevisionView.changedBlocks[].revision`, `ThreadView.comments[].sentOn` | Positive safe integer revision sequences; `sentOn` also accepts `null` |
+| `RevisionView.changedBlocks[].revision`, `ThreadView.addressedIn`, `ThreadView.comments[].sentOn` | Positive safe integer revision sequences; `sentOn` also accepts `null` |
 | Thread targets and placements | Reuse `Target` and `Placement`, including their quote, context and line limits |
 | IDs, sequences, counts, order, timestamps, states, flags, outcomes, base/head | UUIDs, safe integers, ISO UTC datetimes, finite enums/booleans and full 40/64-character commit hashes as specified above; head additionally accepts `worktree` |
 
@@ -3574,6 +3588,13 @@ filesystem access.
 `{ status: "unplaced", reason }`. Reasons are `block-gone`, `ambiguous`, `topic-gone`, `file-gone`,
 and `lines-gone`, plus `not-placed`: the server holds no placement for this revision.
 Missing placement rows are delivered as `unplaced` with `not-placed` and the original target.
+If the latest agent reply in insertion order has outcome `fixed`, `addressedIn` is the earliest
+revision published after that reply on which the text is gone and stays gone through the requested
+revision. Only `block-gone`, `topic-gone`, `file-gone` and `lines-gone` count. A placement, ambiguity
+or missing row breaks the run. Creation times have millisecond resolution, so a tie counts as
+reply first. User and contributor comments have no effect. If no revision qualifies, the field
+is absent. The placement and thread state stay unchanged.
+
 Locations use the target's `kind`. Span locations contain `start` and `end`
 instead of quote/context; offsets are zero-based UTF-16 indices with an exclusive end greater than
 start, within the normalized block text or HTML document text. Writeup spans retain `blockId`;

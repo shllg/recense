@@ -49,6 +49,7 @@ export const shortcutLabels: Record<ShortcutCommand, string> = {
   "thread.next": "Next comment",
   "thread.previous": "Previous comment",
   "thread.comment": "Comment on the picked paragraph or selection",
+  "thread.resolve": "Resolve comment",
   "review.instructions": "Write the Send instructions",
   "review.approve": "Approve",
   "review.snooze": "Snooze",

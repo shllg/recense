@@ -472,15 +472,116 @@ test("invalid messages and non-parent sources leave the previous marks untouched
   expect(b.labels()).toEqual([label]);
 });
 
-test("Quiet paints thin bars and reveals a visible label only in the overlay; Off and Full replace it", () => {
-  const b = bridge("<p><span>First</span><button>Action</button></p><p>Middle</p><p>Last</p>", (window) => {
-    const matchMedia = window.matchMedia.bind(window);
-    vi.spyOn(window, "matchMedia").mockImplementation((query) => {
-      const media = matchMedia(query);
-      Object.defineProperty(media, "matches", { value: query === "(hover: hover) and (pointer: fine)" });
-      return media;
-    });
+function answered(index: number, quote: string, answeredOn = 1) {
+  return { threadId: `00000000-0000-4000-8000-00000000000${index}`, quote, prefix: "", suffix: "", answeredOn };
+}
+
+test.each(["marks", "highlights"])(
+  "linked labels use the first eligible passage in document order with %s first",
+  (first) => {
+    const b = bridge("<p>Before</p><p>First line</p><p>Second line</p><h2>Reading</h2><h2>Next</h2>");
+    const position = readingPosition(b, () => 300 + b.labels().length * 26);
+    const early = answered(1, "First");
+    const late = answered(2, "Second");
+    const highlight = (...anchors: unknown[]) => b.message({ type: "recense:highlight", anchors });
+    if (first === "marks") b.mark(5, 1, 2);
+    highlight(answered(3, "Before"), late, answered(4, "First line", 2), early);
+    if (first === "highlights") b.mark(5, 1, 2);
+    const button = () => b.rootOf(required(b.labels()[0]))?.querySelector("button");
+    const linked = required(button());
+    expect(linked.type).toBe("button");
+    expect(linked.getAttribute("aria-label")).toContain("Changed in revision 2");
+    expect(linked.textContent).toContain("Changed in rev 2");
+    expect(position()).toEqual({ scroll: 326, fraction: 0.25 });
+    b.message({ type: "recense:show-thread", threadId: late.threadId, reveal: false });
+    highlight(late, answered(1, "First", 0));
+    expect(button()).toBe(linked);
+    linked.click();
+    const clicks = () => b.post.mock.calls.filter(([data]) => data.type === "recense:thread-click");
+    expect(clicks()).toEqual([[{ type: "recense:thread-click", threadId: early.threadId }, "*"]]);
+    highlight(answered(1, "First", 2), late);
+    required(button()).click();
+    expect(clicks().at(-1)?.[0].threadId).toBe(late.threadId);
+    b.mark(5, 1);
+    expect(button()).toBeNull();
+    highlight(early);
+    expect(button()).toBeTruthy();
+    highlight();
+    expect(button()).toBeNull();
+    expect(b.labelText(required(b.labels()[0]))).toBe("Changed in rev 2");
+    expect(position()).toEqual({ scroll: 326, fraction: 0.25 });
+  },
+);
+
+test("linked Quiet labels stay clickable as the pointer moves from a widget into its closed overlay", () => {
+  const b = bridge("<aside data-recense-widget><p>First</p><p>Second</p></aside><p>Outside</p>", finePointer);
+  const anchor = answered(1, "Second");
+  b.message({ type: "recense:changed", parts: 3, marks: [{ index: 0, revision: 2 }], level: "quiet" });
+  const host = required(b.overlay());
+  const point = (target: Element, type: string, relatedTarget?: Element) => {
+    const event = new b.window.PointerEvent(type, { bubbles: true, pointerType: "mouse" });
+    Object.defineProperty(event, "relatedTarget", { value: relatedTarget });
+    target.dispatchEvent(event);
+  };
+  point(b.query("p"), "pointerover");
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  const button = required(b.rootOf(host)?.querySelector("button"));
+  point(b.query("p"), "pointerout", host);
+  point(host, "pointerover");
+  expectStyles(b, button, { "pointer-events": "auto", opacity: "1" });
+  button.click();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+  point(host, "pointerout", b.query("body > p"));
+  expectStyles(b, button, { "pointer-events": "none", opacity: "0" });
+});
+
+test("linked Quiet labels accept taps only when shown and reveal on keyboard focus", () => {
+  const b = bridge('<p aria-description="Original">Upload</p><p>Other</p>');
+  const marks = { type: "recense:changed", level: "quiet", parts: 2, marks: [{ index: 0, revision: 2 }] };
+  const anchor = answered(1, "Upload");
+  b.message(marks);
+  const host = required(b.overlay());
+  const shadow = required(b.rootOf(host));
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  expect(host.hasAttribute("aria-hidden")).toBe(false);
+  const button = required(shadow.querySelector("button"));
+  expectStyles(b, button, { "pointer-events": "none", opacity: "0" });
+  button.focus();
+  expectStyles(b, button, { "pointer-events": "auto", opacity: "1" });
+  button.click();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+  b.message({ type: "recense:clear-selection" });
+  expectStyles(b, button, { "pointer-events": "none", opacity: "0" });
+  const tap = (target: Element) => {
+    for (const type of ["pointerdown", "pointerup"])
+      target.dispatchEvent(new b.window.PointerEvent(type, { bubbles: true, composed: true, pointerType: "touch" }));
+  };
+  tap(b.query("p"));
+  tap(button);
+  expectStyles(b, button, { "pointer-events": "auto", opacity: "1" });
+  b.post.mockClear();
+  button.click();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+  b.message({ type: "recense:highlight", anchors: [] });
+  expect(shadow.querySelector("button")).toBeNull();
+  expect(host.getAttribute("aria-hidden")).toBe("true");
+  expect(shadow.textContent).toContain("Changed in rev 2");
+  b.message({ ...marks, level: "off" });
+  expect(shadow.childNodes).toHaveLength(0);
+  expect(b.query("p").getAttribute("aria-description")).toBe("Original");
+});
+
+function finePointer(window: Window) {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const media = matchMedia(query);
+    Object.defineProperty(media, "matches", { value: query === "(hover: hover) and (pointer: fine)" });
+    return media;
   });
+}
+
+test("Quiet paints thin bars and reveals a visible label only in the overlay; Off and Full replace it", () => {
+  const b = bridge("<p><span>First</span><button>Action</button></p><p>Middle</p><p>Last</p>", finePointer);
   const message = {
     type: "recense:changed",
     parts: 3,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { FilePath, TopicSlug } from "./review.ts";
 import { BlockId, FileTarget, PdfPageTarget, QuestionTarget, ReviewTarget, type Target, TopicPart } from "./target.ts";
+import type { CommentAuthor, Outcome } from "./thread.ts";
 
 export const UnplacedReason = z.enum([
   "block-gone",
@@ -11,6 +12,27 @@ export const UnplacedReason = z.enum([
   "not-placed",
 ]);
 export type UnplacedReason = z.infer<typeof UnplacedReason>;
+
+/** Comments in insertion order, unplaced revisions newest first through the requested sequence. */
+export function addressedIn(
+  seq: number,
+  comments: readonly { author: CommentAuthor; outcome: Outcome | null; createdAt: number }[],
+  history: readonly { seq: number; reason: UnplacedReason | null; createdAt: number }[],
+): number | undefined {
+  const reply = comments.findLast((comment) => comment.author === "agent");
+  if (reply?.outcome !== "fixed") return;
+  let first: number | undefined;
+  for (const revision of history) {
+    // Both a placed revision and a missing placement leave a gap in this sequence.
+    if (revision.seq !== seq) break;
+    const { reason } = revision;
+    if (reason !== "block-gone" && reason !== "topic-gone" && reason !== "file-gone" && reason !== "lines-gone") break;
+    // Millisecond timestamps can tie when a publish immediately follows a reply.
+    if (revision.createdAt >= reply.createdAt) first = seq;
+    seq--;
+  }
+  return first;
+}
 
 const reasons: Record<UnplacedReason, string> = {
   "block-gone": "The block this comment was on is gone.",

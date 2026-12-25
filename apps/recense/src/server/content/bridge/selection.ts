@@ -1,6 +1,7 @@
 import { FRAME_LIMITS } from "@recense/contract/rules";
 import { findPassage } from "../../../../../../packages/core/src/passage/passage.ts";
 import { card } from "./card.ts";
+import { type ChangeAnchor, setChangeAnchors } from "./changes.ts";
 import { diagramSourceShown, diagrams, updateDiagramSource } from "./diagram-source.ts";
 import {
   body,
@@ -218,7 +219,7 @@ function passageRange(value: ReturnType<typeof model>, anchor: Anchor) {
   const offset = uniqueOffset(value.text, anchor.prefix + anchor.quote + anchor.suffix);
   if (offset < 0) return null;
   const start = offset + anchor.prefix.length;
-  return value.range(start, start + anchor.quote.length);
+  return { start, range: value.range(start, start + anchor.quote.length) };
 }
 export function paintsHighlights() {
   return typeof CSS !== "undefined" && !!CSS.highlights && typeof Highlight !== "undefined";
@@ -326,10 +327,16 @@ export function highlight(anchors: Anchor[]) {
   lastAnchors = anchors;
   ranges.clear();
   const value = model();
+  const answered: ChangeAnchor[] = [];
   for (const anchor of anchors) {
-    const range = passageRange(value, anchor);
-    if (range) ranges.set(anchor.threadId, range);
+    const passage = passageRange(value, anchor);
+    if (!passage?.range) continue;
+    const { start, range } = passage;
+    const { threadId, answeredOn } = anchor;
+    ranges.set(threadId, range);
+    if (answeredOn !== undefined) answered.push({ threadId, answeredOn, start, range });
   }
+  setChangeAnchors(answered.sort((a, b) => a.start - b.start));
   paint("recense-quotes", "::highlight(recense-quotes) { background-color: #fde68a; color: #171717; }", [
     ...ranges.values(),
   ]);

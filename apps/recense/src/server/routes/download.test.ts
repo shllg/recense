@@ -2189,6 +2189,22 @@ test("a selected Markdown doc replaced by the left-out page retains its threads 
   expect(commentsExhausted[1]?.html).not.toContain("Kept doc remark");
 });
 
+test("a rewritten paragraph after Fixed keeps its quote and first addressed revision in downloads", async () => {
+  const { reviewId, threadsMade } = await commentedReview();
+  await reply(threadsMade.writeup.commentId, "Rewrote this paragraph.");
+  await publish({ reviewId, writeup: { ...blank, overview: "Revised text." } });
+  await publish({ reviewId, writeup: { ...blank, overview: "Another revision." } });
+  const path = `/reviews/${reviewId}/revisions/3/download?comments=1`;
+  const html = await (await f.request(path, "GET")).text();
+  expect(html).toContain("Addressed in revision 2. Made on revision 1.");
+  expect(html).not.toContain("The block this comment was on is gone.");
+  expect(html).toContain("Writeup paragraph text");
+  expect(html).toContain("Writeup remark");
+  expect(html).toContain("Rewrote this paragraph.");
+  expect(await (await f.request(commentsPath(reviewId), "GET")).text()).not.toContain("Addressed in revision");
+  await error(await f.request(path, "GET", undefined, "foreign"), 404, "unknown_review");
+});
+
 test("older revisions exclude later threads while keeping later replies on their own threads", async () => {
   const { reviewId } = await publish();
   const first = await postThread(reviewId, { kind: "review" }, "Revision one remark");

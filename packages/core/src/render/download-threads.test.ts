@@ -108,7 +108,7 @@ test("keeps comments on hidden writeup blocks and omits their quotes wherever th
   const { base } = route([
     placed,
     thread(writeupSpan.target, location),
-    thread(target, null, { createdOn: 1 }),
+    thread(target, null, { createdOn: 1, addressedIn: 2 }),
     { ...placed, placement: writeupSpan.placement },
   ]);
   expect(base.hidden.map((card) => card.note)).toEqual([note, note]);
@@ -154,10 +154,11 @@ test("unplaced threads carry a reason and the revision they were made on", () =>
   const same = thread(writeupSpan.target, null);
   const older = thread(writeupSpan.target, null, { createdOn: 1 });
   const placement: Placement = { status: "unplaced", reason: "ambiguous" };
-  const { base } = route([same, older, { ...docSpan, placement }]);
+  const { base } = route([same, older, { ...docSpan, placement }, { ...older, addressedIn: 2 }]);
   expect(base.end[0]?.note).toBe("The block this comment was on is gone.");
   expect(base.end[1]?.note).toBe("The block this comment was on is gone. Made on revision 1.");
   expect(base.end[2]).toMatchObject({ where: "a.md", note: "The quoted text now appears more than once." });
+  expect(base.end[3]).toMatchObject({ note: "Addressed in revision 2. Made on revision 1.", quote: "q" });
   expect(base.end[0]?.where).toBe("Writeup");
 });
 

@@ -1233,6 +1233,8 @@ test("? lists all commands, their effective keys, fixed keys and settings link",
   const dialog = await screen.findByRole("alertdialog", { name: "Keyboard shortcuts" });
   for (const command of shortcutGroups.flatMap((group) => group.commands))
     expect(within(dialog).getByText(shortcutLabels[command])).toBeTruthy();
+  const resolve = within(dialog).getByText("Resolve comment").parentElement as HTMLElement;
+  expect(within(resolve).getByText("r")).toBeTruthy();
   expect(within(dialog).getByText("Open inbox row 1 to 10")).toBeTruthy();
   expect(within(dialog).getByText("x")).toBeTruthy();
   expect(within(dialog).getByText("Off")).toBeTruthy();
@@ -1264,7 +1266,7 @@ test("the Paragraphs shortcut list follows the current comment binding", async (
     ["Clear the paragraph pick", "Esc"],
   ]);
   const commentKey = within(paragraphs).getByText(comment).nextElementSibling as HTMLElement;
-  for (const value of ["r", null]) {
+  for (const value of ["x", null]) {
     const updated = structuredClone(settings);
     updated.keys.commands["thread.comment"].value = value;
     act(() => client.setQueryData(["settings"], updated));
@@ -1388,6 +1390,8 @@ test("settings source, config errors and clashes use the shared labels", async (
   const review = screen.getByRole("heading", { name: "Review page" }).closest("section") as HTMLElement;
   const comment = within(review).getByRole("group", { name: shortcutLabels["thread.comment"] });
   expect(within(comment).getByText("c")).toBeTruthy();
+  const resolve = within(review).getByRole("group", { name: "Resolve comment" });
+  expect(within(resolve).getByText("r")).toBeTruthy();
   expect(row("inbox.previous").getByText("From the config file.")).toBeTruthy();
   expect(row("inbox.next").getByText("Set here.")).toBeTruthy();
   expect(

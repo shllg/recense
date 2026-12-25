@@ -1,8 +1,9 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { addressedIn } from "@recense/contract";
+import { and, desc, eq, lte, sql } from "drizzle-orm";
 import type { Principal } from "../../server/auth/principal.ts";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Queries } from "../client.ts";
-import { comments, contributors, reviews, revisions, threads } from "../schema.ts";
+import { comments, contributors, placements, reviews, revisions, threads } from "../schema.ts";
 
 export async function requireReview(
   ownerId: string,
@@ -71,6 +72,49 @@ export async function eventInfo(ownerId: string, q: Queries, reviewId: string, t
 
 // Durable insertion order is independent of wall-clock adjustments.
 export const commentOrder = sql<number>`comments.rowid`;
+
+export async function addressedThreads(
+  ownerId: string,
+  q: Queries,
+  reviewId: string,
+  seq: number,
+  rows: readonly { thread: { id: string }; placement: { status: string } | null }[],
+  ordered: readonly Pick<typeof comments.$inferSelect, "threadId" | "author" | "outcome" | "createdAt">[],
+) {
+  const result = new Map<string, number>();
+  const ids = rows.filter(({ placement }) => placement?.status === "unplaced").map(({ thread }) => thread.id);
+  if (!ids.length || !ordered.some((comment) => comment.outcome === "fixed")) return result;
+  // Bind the ids once, even when the review has more threads than SQLite parameters.
+  const history = await q
+    .select({
+      threadId: placements.threadId,
+      reason: placements.reason,
+      seq: revisions.seq,
+      createdAt: revisions.createdAt,
+    })
+    .from(placements)
+    .innerJoin(
+      revisions,
+      and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), eq(revisions.id, placements.revisionId)),
+    )
+    .where(
+      and(
+        eq(placements.ownerId, ownerId),
+        eq(placements.reviewId, reviewId),
+        eq(placements.status, "unplaced"),
+        sql`${placements.threadId} in (select value from json_each(${JSON.stringify(ids)}))`,
+        lte(revisions.seq, seq),
+      ),
+    )
+    .orderBy(desc(revisions.seq))
+    .all();
+  const byThread = Map.groupBy(ordered, (comment) => comment.threadId);
+  for (const [id, unplaced] of Map.groupBy(history, (row) => row.threadId)) {
+    const first = addressedIn(seq, byThread.get(id) ?? [], unplaced);
+    if (first !== undefined) result.set(id, first);
+  }
+  return result;
+}
 
 export const contributorFields = { name: contributors.name, label: contributors.label };
 export function commentContributor(ownerId: string, reviewId: string) {

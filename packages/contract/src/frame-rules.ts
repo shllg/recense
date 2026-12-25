@@ -51,7 +51,7 @@ export const FRAME_FIELDS = {
   issueRef: ["number", "title", "state"],
   docs: ["type", "paths"],
   highlight: ["type", "anchors"],
-  anchor: ["threadId", "quote", "prefix", "suffix"],
+  anchor: { required: ["threadId", "quote", "prefix", "suffix"], optional: "answeredOn", allowUndefined: false },
   scroll: ["type", "threadId"],
   jump: ["type", "prefixLength", "quoteLength", "suffixLength", "hash", "tag"],
   jumpClear: ["type"],
