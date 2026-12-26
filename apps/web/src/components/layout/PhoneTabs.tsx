@@ -65,7 +65,7 @@ export function PhoneTabs({
               </span>
               {tab.id === "comments" && count && <span className="sr-only"> {count.description}</span>}
               {tab.id === "comments" && (count || threadCounts?.opinions) ? (
-                <span className="flex w-full items-start justify-center">
+                <span className="em-tab-counts flex w-full items-start justify-center">
                   {/* Icon and count centre as one group, so the count sits beside the icon, never over it. */}
                   <Icon icon={tab.icon} size={18} />
                   {count && (

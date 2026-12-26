@@ -2,6 +2,8 @@
   .em-contributor-count {
     display: inline-flex;
     flex-shrink: 0;
+    align-items: center;
+    gap: var(--space-1);
     margin-inline-start: var(--space-1);
     color: var(--fg-3);
     font-size: var(--text-11);
@@ -10,6 +12,11 @@
   }
   .em-thread-chip .em-contributor-count {
     margin-inline-start: 0;
+  }
+  /* The passage chip and the phone tab have no room for the mark. */
+  .em-thread-chip .em-contributor-count__mark,
+  .em-tab-counts .em-contributor-count__mark {
+    display: none;
   }
   .em-contributors > summary {
     cursor: pointer;
@@ -448,6 +455,8 @@
   }
   .em-card[data-contributor-only] .em-thread__comments {
     color: var(--fg-2);
+    /* A dismissed card is not dimmed: its text must keep 4.5:1. */
+    opacity: 1;
   }
   .em-card[data-contributor-only] .em-card__foot {
     flex-wrap: wrap;
