@@ -206,7 +206,9 @@ known exceptions, not to copy.
      their actions. A direct link still shows its thread.
    - Counts on tabs, files, topics, docs, passage chips and group headings keep threads with
      only contributor comments separate. A muted +N beside the regular count announces
-     “3 from a contributor” or “3 from 2 contributors”. Only visible second opinions count.
+     “3 from a contributor” or “3 from 2 contributors”. A 14 px comment icon before it sets it
+     apart from line totals; the passage chip and the phone tab leave the icon out. Only visible
+     second opinions count.
    - A file's role is the one the agent set; the UI never infers it from the file type.
    - An empty tab (Writeup, Files, Docs, Diff) is hidden. Comments always shows.
 
@@ -378,6 +380,7 @@ included, needs the owner's approval.
 - A thread with only contributor comments uses `.em-card[data-contributor-only]` on
   `--bg-sunken` with a **Second opinion** pill. In every thread the byline shows the
   verified machine name followed by “calls itself ‘label’”. Both names are isolated text.
+  A dismissed one is not dimmed, so its text keeps 4.5:1.
 - A new comment's composer under its anchor is the bare variant of the card
   (`.em-composer--inline`): no head, no state pill and no repeated quote, because the anchor sits
   right above it. Its field grows with the text. A composer in a sheet, in the Comments tab, or
