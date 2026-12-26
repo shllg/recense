@@ -1,4 +1,28 @@
 @layer components {
+  .em-contributor-count {
+    display: inline-flex;
+    flex-shrink: 0;
+    margin-inline-start: var(--space-1);
+    color: var(--fg-3);
+    font-size: var(--text-11);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .em-thread-chip .em-contributor-count {
+    margin-inline-start: 0;
+  }
+  .em-contributors > summary {
+    cursor: pointer;
+    color: var(--fg-2);
+    font: var(--type-ui);
+    padding-block: var(--space-2);
+  }
+  @media (any-pointer: coarse) {
+    .em-contributors :is(summary, button),
+    .em-card[data-contributor-only] .em-card__foot button {
+      min-height: var(--touch-min);
+    }
+  }
   .em-thread-chip {
     position: absolute;
     right: 4px;
@@ -417,5 +441,15 @@
     gap: 6px;
     font: 450 12px / 1.2 var(--font-sans);
     color: var(--fg-3);
+  }
+  .em-card[data-contributor-only] {
+    --card-state: var(--border-2);
+    background: var(--bg-sunken);
+  }
+  .em-card[data-contributor-only] .em-thread__comments {
+    color: var(--fg-2);
+  }
+  .em-card[data-contributor-only] .em-card__foot {
+    flex-wrap: wrap;
   }
 }

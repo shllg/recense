@@ -1100,6 +1100,37 @@ test.each([false, true])("hostile quotes and bodies stay literal in the thread w
   expect(within(dialog()).getAllByText(hostile)).toHaveLength(2);
   expect(dialog().querySelector("script, img, [onerror]")).toBeNull();
 });
+test("Adopt fills and focuses the mounted phone footer and keeps an edited reply", () => {
+  phone = true;
+  const opinion: ThreadView = {
+    ...second,
+    comments: [
+      {
+        id: second.id,
+        author: "contributor",
+        contributor: { name: "Machine", label: "Garden" },
+        body: "Do not copy this",
+        sent: false,
+        sentOn: null,
+      },
+    ],
+  };
+  mount([thread, opinion]);
+  fireEvent.click(screen.getByRole("button", { name: "1 comment, 1 from a contributor" }));
+  const sheet = within(dialog());
+  expect(sheet.getByText("1 of 2")).toBeTruthy();
+  const field = sheet.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(field.closest("footer")?.parentElement).toBe(dialog());
+  expect(field.value).toBe("");
+  fireEvent.click(sheet.getByRole("button", { name: "Adopt" }));
+  expect(field.value).toBe("I agree with this comment. Please address it.");
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "My own words" } });
+  fireEvent.click(sheet.getByRole("button", { name: "Adopt" }));
+  expect(field.value).toBe("My own words");
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+});
+
 test("a phone sheet shows a clamped quote and an unfocused inline reply field without nesting sheets", async () => {
   phone = true;
   vi.stubGlobal(

@@ -4,6 +4,7 @@ import type { ThreadJump } from "../components/reading/BlockThreads.tsx";
 import type { HtmlNavigation } from "../components/reading/HtmlDocFrame.tsx";
 import type { ReviewSearch } from "../router.tsx";
 import { claimDraft } from "./composer-owner.ts";
+import { dismissed } from "./contributors.ts";
 import { appElementId, declaredHeading, docHeading } from "./doc-navigation.ts";
 import { docView } from "./doc-view.ts";
 import { draftKey } from "./drafts.ts";
@@ -221,6 +222,24 @@ function placeRouteThread(
     if (intent.threadId && !thread) {
       if (landingThreadId === intent.threadId) complete();
       return true;
+    }
+    // A diff hash is already a destination. Only a dismissed card needs redirecting again.
+    const linked =
+      thread ??
+      (intent.elementId.startsWith("diff-thread-")
+        ? revision.threads.find((item) => intent.elementId === `diff-thread-${item.id}`)
+        : undefined);
+    if (linked && dismissed(linked)) {
+      intent.routeThread = false;
+      setHtmlNavigation(undefined);
+      const hash = `thread-${linked.id}`;
+      if (search.tab !== "comments" || search.thread || placement.hash !== hash) {
+        const next = { ...search, tab: "comments" as const, thread: undefined };
+        Object.assign(intent, readingIntent(next, hash, seq), { jumpThread: true });
+        replaceAddress(next, hash);
+        return true;
+      }
+      return false;
     }
     if (thread && landingThreadId === thread.id && search.tab === "comments" && search.rev === undefined) {
       const destination = threadPlaceDestination(thread, search, {

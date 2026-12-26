@@ -1,7 +1,10 @@
 import { type RefObject, useEffect, useState } from "react";
 import { isUnsentComment } from "../../lib/comments.ts";
 import { useDraftClaim } from "../../lib/composer-owner.ts";
+import { opinionLabel, threadCounts } from "../../lib/contributors.ts";
+import { plural } from "../../lib/count.ts";
 import { draftKey, editDraftKey } from "../../lib/drafts.ts";
+import { ContributorCount } from "../status/ContributorCount.tsx";
 import type { ReaderProps } from "./BlockReader.tsx";
 import { passageRect, type ReaderThread, visibleReadingArea } from "./reader-thread-ranges.ts";
 import { ThreadPopover } from "./ThreadPopover.tsx";
@@ -31,6 +34,10 @@ export function ReadingThreads({
       {chips.map((chip) => {
         const first = chip.entries[0];
         if (!first) return null;
+        const { all, opinions } = threadCounts(chip.entries.map(({ thread }) => thread));
+        const label = [all && `${all} ${plural(all, "comment")}`, opinions && opinionLabel(opinions)]
+          .filter(Boolean)
+          .join(", ");
         return (
           <button
             key={first.thread.id}
@@ -44,12 +51,13 @@ export function ReadingThreads({
                 else chipsRef.current.delete(entry.thread.id);
               }
             }}
-            aria-label={`${chip.entries.length} ${chip.entries.length === 1 ? "comment" : "comments"}`}
+            aria-label={label}
             aria-haspopup="dialog"
             aria-expanded={chip.entries.some((entry) => entry.thread.id === openEntry?.thread.id)}
             onClick={() => state.open(first)}
           >
-            {chip.entries.length}
+            {all || null}
+            <ContributorCount opinions={opinions} />
           </button>
         );
       })}

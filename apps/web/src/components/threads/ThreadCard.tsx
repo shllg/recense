@@ -22,6 +22,7 @@ import { AnswerControls, useAnswerLocked, useAnswerWrite } from "../../api/use-a
 import { useCommentOffers } from "../../lib/comment-offer.tsx";
 import { answeredBefore, isUnsentComment } from "../../lib/comments.ts";
 import { claimDraft, useDraftClaim, useEditComposer, useReplyComposer } from "../../lib/composer-owner.ts";
+import { contributorOnly } from "../../lib/contributors.ts";
 import { plural } from "../../lib/count.ts";
 import {
   clearDraft,
@@ -57,9 +58,11 @@ import { Dialog } from "../ui/Dialog.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { Menu } from "../ui/Menu.tsx";
+import { useToast } from "../ui/Toast.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
 import { cn } from "../ui/utils.ts";
 import { Composer } from "./Composer.tsx";
+import { ContributorByline } from "./ContributorByline.tsx";
 
 export type ThreadProps = {
   surface?: "reading" | "comments" | "diff";
@@ -149,7 +152,8 @@ export function ThreadCard({
   const keys = [key, ...thread.comments.filter(isUnsentComment).map((comment) => editDraftKey(reviewId, comment.id))];
   const claim = useDraftClaim(keys, surface);
   const { open: requestedReply, close: closeReply } = useReplyComposer(key, !replyInFooter);
-  const replyOpen = !readOnly && requestedReply && !replyInFooter;
+  const opinion = contributorOnly(thread);
+  const replyOpen = !readOnly && requestedReply && !replyInFooter && !(opinion && thread.state === "resolved");
   const replyButton = useThreadActionFocus(reviewId, thread.id, surface, "reply", replyOpen);
   const [collapse, setCollapsed] = useState(
     () => surface === "comments" && thread.state === "resolved" && !keys.some((key) => loadDraft(key).trim()),
@@ -166,7 +170,7 @@ export function ThreadCard({
     level !== "off" && changed && location && "blockId" in location && answeredBefore(thread, changed.revision);
   const { label, icon } = targetLabel(thread.target, topics);
   const resolved = thread.state === "resolved";
-  const collapsed = collapse && resolved;
+  const collapsed = collapse && resolved && !opinion;
   const hiddenLocation = location?.kind === "writeup-span" && hidesWriteupBlock(location.blockId);
   const hideQuote = hidesThreadQuote(thread.target, thread.placement);
   const addressed = thread.placement.status === "unplaced" && thread.addressedIn !== undefined;
@@ -190,6 +194,7 @@ export function ThreadCard({
     <article
       ref={highlightCard}
       data-thread-card
+      data-contributor-only={opinion ? "" : undefined}
       tabIndex={-1}
       id={cardId}
       className="em-card em-thread"
@@ -224,7 +229,11 @@ export function ThreadCard({
             <ChangedMarker level={level} revision={changed.revision} />
           </a>
         )}
-        <ThreadStateBadge state={shownThreadState(thread)} />
+        {opinion ? (
+          <span className="em-card__pill">Second opinion</span>
+        ) : (
+          <ThreadStateBadge state={shownThreadState(thread)} />
+        )}
         {surface === "comments" && showInPlace && !showChanged && (
           <IconButton asChild size="sm" icon={ArrowUpRight} label="Show in place">
             <a href={showInPlace}>
@@ -232,7 +241,7 @@ export function ThreadCard({
             </a>
           </IconButton>
         )}
-        {surface === "comments" && resolved && (
+        {surface === "comments" && resolved && !opinion && (
           <IconButton
             size="sm"
             icon={collapsed ? ChevronDown : ChevronUp}
@@ -316,7 +325,19 @@ export function ThreadCard({
               )}
               {(canReply || resolved) && (
                 <div className={replyOpen ? "em-card__foot" : "contents"}>
-                  {canReply && !replyOpen && !replyInFooter && (
+                  {opinion && canReply && !replyOpen && (
+                    <Button
+                      size="sm"
+                      disabled={locked}
+                      onClick={() => {
+                        if (!hasDraft(key)) saveDraft(key, "I agree with this comment. Please address it.");
+                        claimDraft(key, surface);
+                      }}
+                    >
+                      Adopt
+                    </Button>
+                  )}
+                  {canReply && !replyOpen && (!replyInFooter || opinion) && (
                     <Button
                       ref={replyButton.ref}
                       variant="ghost"
@@ -330,19 +351,15 @@ export function ThreadCard({
                       Reply
                     </Button>
                   )}
-                  <Tooltip content={resolution.tooltip} kbd={resolution.shortcut.kbd}>
-                    <Button
-                      ref={resolution.button}
-                      variant="ghost"
-                      size="sm"
-                      icon={resolved ? RotateCcw : Check}
-                      disabled={resolution.disabled}
+                  {opinion && !resolved ? (
+                    <DismissButton resolution={resolution} />
+                  ) : (
+                    <ResolutionButton
+                      resolution={resolution}
                       onClick={resolution.activate}
-                      aria-keyshortcuts={resolution.shortcut["aria-keyshortcuts"]}
-                    >
-                      {resolved ? "Reopen" : "Resolve"}
-                    </Button>
-                  </Tooltip>
+                      label={resolved ? (opinion ? "Restore" : "Reopen") : "Resolve"}
+                    />
+                  )}
                 </div>
               )}
               {replyOpen && (
@@ -367,6 +384,72 @@ export function ThreadCard({
       )}
     </article>
   );
+}
+
+type Resolution = ReturnType<typeof useThreadResolution>;
+
+function ResolutionButton({
+  resolution,
+  onClick,
+  label,
+}: {
+  resolution: Resolution;
+  onClick: () => void;
+  label: "Dismiss" | "Restore" | "Resolve" | "Reopen";
+}) {
+  return (
+    <Tooltip content={resolution.tooltip} kbd={resolution.shortcut.kbd}>
+      <Button
+        ref={resolution.button}
+        variant="ghost"
+        size="sm"
+        icon={label === "Dismiss" ? undefined : label === "Resolve" ? Check : RotateCcw}
+        disabled={resolution.disabled}
+        onClick={onClick}
+        aria-keyshortcuts={resolution.shortcut["aria-keyshortcuts"]}
+      >
+        {label}
+      </Button>
+    </Tooltip>
+  );
+}
+
+function DismissButton({ resolution }: { resolution: Resolution }) {
+  const toast = useToast();
+  const dismiss = async () => {
+    const card = resolution.button.current?.closest<HTMLElement>("[data-thread-card]");
+    const pane = card?.closest<HTMLElement>(
+      "[data-comments-list], .em-html-doc, .em-reading-column, [data-diff-scroll], [role=dialog]:not([data-reading-thread-popover]), [data-reading-scroll]",
+    );
+    const cards = pane?.querySelectorAll<HTMLElement>("section > [data-thread-card]");
+    const index = card && cards ? Array.from(cards).indexOf(card) : -1;
+    const neighbour = index < 0 ? undefined : (cards?.[index + 1] ?? cards?.[index - 1]);
+    try {
+      // The refresh can unmount this card before a per-call mutation callback could run.
+      await resolution.dismiss();
+    } catch {
+      return; // The card displays the mutation error.
+    }
+    toast.show({
+      title: "Comment dismissed",
+      action: {
+        label: "Undo",
+        onSelect: () => {
+          void resolution.undo().catch((error) => toast.show({ tone: "danger", title: mutationMessage(error) }));
+        },
+      },
+    });
+    requestAnimationFrame(() => {
+      if (!pane?.isConnected || (document.activeElement !== document.body && !card?.contains(document.activeElement)))
+        return;
+      const fallback = neighbour?.isConnected
+        ? neighbour
+        : (pane.querySelector<HTMLElement>("[data-dismissed] > summary") ?? pane);
+      if (!fallback.hasAttribute("tabindex") && fallback.tabIndex < 0) fallback.tabIndex = -1;
+      fallback.focus({ preventScroll: true });
+    });
+  };
+  return <ResolutionButton resolution={resolution} onClick={dismiss} label="Dismiss" />;
 }
 
 function Comment({
@@ -421,19 +504,8 @@ function Comment({
         <Icon icon={contributor ? MessageCircle : agent ? Bot : User} size={13} />
       </span>
       <header className="em-comment__head">
-        <span
-          className="em-comment__name min-w-0 max-w-full truncate"
-          title={contributor ? `${contributor.name} · ${contributor.label}` : undefined}
-        >
-          {contributor ? (
-            <>
-              <bdi>{contributor.name}</bdi> · <bdi>{contributor.label}</bdi>
-            </>
-          ) : agent ? (
-            "Agent"
-          ) : (
-            "You"
-          )}
+        <span className="em-comment__name min-w-0 max-w-full">
+          {contributor ? <ContributorByline contributor={contributor} /> : agent ? "Agent" : "You"}
         </span>
         {agent && comment.outcome && <OutcomeBadge outcome={comment.outcome} />}
         {editable && (

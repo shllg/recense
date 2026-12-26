@@ -24,6 +24,7 @@ import { ShortcutProvider } from "../../lib/use-shortcut.tsx";
 import { CommentSurface } from "../../test/comment-surface.tsx";
 import { OutcomeBadge } from "../status/OutcomeBadge.tsx";
 import { shownThreadState, ThreadStateBadge, threadCounts, threadListGroup } from "../status/ThreadStateBadge.tsx";
+import { ToastProvider } from "../ui/Toast.tsx";
 import { AnchoredComposer, Composer } from "./Composer.tsx";
 import { DraftList } from "./DraftList.tsx";
 import { ThreadCard, threadPlaceLink } from "./ThreadCard.tsx";
@@ -85,24 +86,28 @@ const opinion: ThreadView = {
   ],
 };
 
-test("a contributor starts an open thread with a literal byline and only the reviewer can reply or resolve", () => {
-  mount(card(opinion));
+test("a second opinion has a muted card, a literal claim and reviewer actions", () => {
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
   const article = screen.getByRole("article");
   expect(article.dataset.state).toBe("open");
-  expect(screen.getByText("Open")).toBeTruthy();
+  expect(article.hasAttribute("data-contributor-only")).toBe(true);
+  expect(screen.getByText("Second opinion")).toBeTruthy();
+  expect(screen.queryByText("Open")).toBeNull();
   expect(screen.queryByText(/^(Unsent|Sent|You|Agent)$/)).toBeNull();
-  const byline = screen.getByTitle("Workshop · <img src=x onerror=alert(1)>");
-  expect(byline.textContent).toBe("Workshop · <img src=x onerror=alert(1)>");
-  expect(Array.from(byline.querySelectorAll("bdi"), (part) => part.textContent)).toEqual([
+  const byline = screen.getByText("Workshop").parentElement;
+  expect(byline?.textContent).toBe("Workshop calls itself “<img src=x onerror=alert(1)>”");
+  expect(Array.from(article.querySelectorAll("bdi"), (part) => part.textContent)).toEqual([
     "Workshop",
     "<img src=x onerror=alert(1)>",
   ]);
   expect(article.querySelector("img, [data-agent]")).toBeNull();
   expect(screen.getByText("Check the route")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Edit|Delete/ })).toBeNull();
-  expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Adopt" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
   expect(screen.getByRole("button", { name: "Reply" })).toBeTruthy();
-  expect(threadCounts([opinion])).toEqual({ unsent: 0, open: 1, all: 1 });
+  expect(threadCounts([opinion])).toEqual({ unsent: 0, open: 0, all: 0, opinions: { count: 1, contributors: 1 } });
   expect(unsentFeedback([opinion])).toEqual({ total: 0, answers: 0 });
 });
 
@@ -112,10 +117,26 @@ test("only the reviewer's draft reply to a contributor counts as unsent and offe
     comments: [...opinion.comments, { id: "reply", author: "user", body: "Will check", sent: false, sentOn: null }],
   };
   mount(card(thread));
+  expect(screen.getByText("Workshop").parentElement?.textContent).toContain("calls itself");
+  expect(screen.getByRole("article").hasAttribute("data-contributor-only")).toBe(false);
+  expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
   expect(screen.getByText("Unsent")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Edit" }).closest("li")?.textContent).toContain("Will check");
   expect(screen.getByRole("button", { name: "Delete" }).closest("li")?.textContent).toContain("Will check");
   expect(unsentFeedback([thread])).toEqual({ total: 1, answers: 0 });
+});
+
+test("Adopt reopens an existing reply without replacing it", () => {
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(field.value).toBe("");
+  fireEvent.change(field, { target: { value: "Keep this draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  const restored = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(restored.value).toBe("Keep this draft");
+  expect(document.activeElement).toBe(restored);
 });
 
 test("a local edit cannot resume on a contributor comment", () => {

@@ -14,6 +14,7 @@ import { sectionEnd } from "../../lib/block-section.ts";
 import { useCommentSurface } from "../../lib/comment-offer.tsx";
 import { changeRequest } from "../../lib/comments.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
+import type { ThreadCounts } from "../../lib/contributors.ts";
 import { draftKey } from "../../lib/drafts.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
@@ -83,7 +84,7 @@ export type ReaderGroup = {
   content?: ReactNode;
   topic?: TopicMeta;
   rank?: number;
-  commentCount?: number;
+  commentCounts?: ThreadCounts;
   presentation?:
     | "tldr"
     | "newInRevision"

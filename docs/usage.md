@@ -428,10 +428,23 @@ The agent posts the batch with the same code, shortened here.
 recense opinion 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111' --code op_… --post opinion.json
 ```
 
-You see the comment beside the passage and the summary on the item. When you press **Send**,
-the author agent acts only on your own comments and instructions. A comment you replied to goes
-with your reply. One you resolved stays out. Every other one goes along as context, which the
-agent reads but does not act on.
+You see the comment beside the passage and the summary on the item. A muted **Second opinion**
+card shows the verified machine name. The agent chooses the label after “calls itself”.
+The separate +N count shows visible second opinions.
+
+- **Adopt** opens a reply with “I agree with this comment. Please address it.” Edit it before
+  saving, or choose **Reply** to start in your own words. Both keep any draft you already wrote.
+  The saved reply counts as one of your unsent comments.
+- **Dismiss** sets a point aside. Choose **Undo** right away or open **Dismissed** in
+  **Comments** and choose **Restore** later.
+- Open the contributor count at the top of **Comments** to **Hide** or **Show** a contributor
+  across this item in this browser. A direct link still opens the thread. **Delete all…**
+  permanently removes that contributor's comments on this item, including dismissed ones.
+  Your own replies stay.
+
+When you press **Send**, the author agent acts only on your own comments and instructions.
+A comment you replied to goes with your reply. Dismissed comments stay out. Other second
+opinions go along as context, even if you hid them.
 
 ## Tag items for later
 
@@ -708,8 +721,9 @@ In light and dark, a change graph marks parts with `added` (green), `changed` (a
 
 ![A plan doc with a state diagram and a comment thread](images/doc-desktop.png)
 
-Comments stay unsent until you press Send. The Comments tab lists them, and the Send bar lets you
-pick how the agent should act on them.
+Your saved comments stay unsent until you press Send. The Comments tab lists them and counts
+[second opinions](#get-a-second-opinion) separately. The Send bar lets you pick how the agent
+should act on your comments.
 
 ![The Comments tab with three unsent comments and the Send button](images/send-desktop.png)
 
