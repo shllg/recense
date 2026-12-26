@@ -4,9 +4,10 @@ import type { ThreadJump } from "../components/reading/BlockThreads.tsx";
 import type { HtmlNavigation } from "../components/reading/HtmlDocFrame.tsx";
 import type { ReviewSearch } from "../router.tsx";
 import { claimDraft } from "./composer-owner.ts";
+import { dismissed } from "./contributors.ts";
 import { appElementId, declaredHeading, docHeading } from "./doc-navigation.ts";
 import { docView } from "./doc-view.ts";
-import { draftKey } from "./drafts.ts";
+import { draftKey, hasDraftText } from "./drafts.ts";
 import { keepItemsOrigin } from "./item-query-url.ts";
 import { focusReadingTarget } from "./reading-focus.ts";
 import { type PendingReadingIntent, type ReadingIntentContext, readingIntent } from "./reading-intent.ts";
@@ -43,6 +44,7 @@ interface IntentAddress {
 }
 
 interface ThreadPlacement extends IntentAddress {
+  reviewId: string;
   revision: RevisionView;
   docPath?: string;
   setHtmlNavigation: (navigation: HtmlNavigation | undefined) => void;
@@ -221,6 +223,30 @@ function placeRouteThread(
     if (intent.threadId && !thread) {
       if (landingThreadId === intent.threadId) complete();
       return true;
+    }
+    // A diff hash is already a destination. Only a dismissed card needs redirecting again.
+    const linked =
+      thread ??
+      (intent.elementId.startsWith("diff-thread-")
+        ? revision.threads.find((item) => intent.elementId === `diff-thread-${item.id}`)
+        : undefined);
+    if (linked && dismissed(linked)) {
+      intent.routeThread = false;
+      setHtmlNavigation(undefined);
+      // Resume needs the reply intent. A plain link only reveals the dismissed card.
+      if (intent.reply && hasDraftText(draftKey(placement.reviewId, linked.target, linked.id))) {
+        const card = document.getElementById(`thread-${linked.id}`);
+        if (card) revealReadingTarget(card);
+        return false;
+      }
+      const hash = `thread-${linked.id}`;
+      if (search.tab !== "comments" || search.thread || placement.hash !== hash) {
+        const next = { ...search, tab: "comments" as const, thread: undefined };
+        Object.assign(intent, readingIntent(next, hash, seq), { jumpThread: true });
+        replaceAddress(next, hash);
+        return true;
+      }
+      return false;
     }
     if (thread && landingThreadId === thread.id && search.tab === "comments" && search.rev === undefined) {
       const destination = threadPlaceDestination(thread, search, {
@@ -427,7 +453,7 @@ export function useReadingIntent(context: ReadingIntentContext) {
     const address = { search, hash, seq, landingThreadId, replaceAddress };
     if (syncDocAddress(intent, address, docsVisible, missingDoc, docPath, view)) return;
     const thread = revision.threads.find((thread) => thread.id === intent.threadId);
-    const placement = { ...address, revision, docPath, setHtmlNavigation };
+    const placement = { ...address, reviewId, revision, docPath, setHtmlNavigation };
     if (placeRouteThread(intent, thread, placement, layout, hasDiffFiles, complete)) return;
     const headingDoc = contentDoc ?? (docPath === undefined ? undefined : { kind: "pdf" as const, path: docPath });
     const heading = { docsVisible, missingDoc, setFailedHeading };

@@ -45,6 +45,11 @@ export const Contributor = z.object({
 });
 export type Contributor = z.infer<typeof Contributor>;
 
+export const ClearContributorRequest = Contributor.strict();
+export type ClearContributorRequest = z.infer<typeof ClearContributorRequest>;
+export const ClearContributorResult = z.strictObject({ deleted: z.int().positive() });
+export type ClearContributorResult = z.infer<typeof ClearContributorResult>;
+
 // Only the server supplies context, after it has found a unique match.
 const context = { prefix: true, suffix: true } as const;
 export const ContributorTarget = z.discriminatedUnion("kind", [

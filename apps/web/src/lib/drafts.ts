@@ -11,11 +11,14 @@ const texts = new Map<string, string | null>();
 const saving = new Set<string>();
 const reviewSaves = new Map<string, number>();
 const sending = new Set<string>();
-const listeners = new Set<() => void>();
+// Progress has no change. A null storage key means another tab cleared all drafts.
+type DraftChange = { key: string | null; source: "local" | "storage" };
+type DraftListener = (change?: DraftChange) => void;
+const listeners = new Set<DraftListener>();
 export type SavedDraft = { key: string; target: Target | null; threadId?: string; commentId?: string };
 
-function notify() {
-  for (const listener of listeners) listener();
+function notify(change?: DraftChange) {
+  for (const listener of listeners) listener(change);
 }
 // The store lives for this tab, including when no composer is mounted.
 window.addEventListener("storage", (event) => {
@@ -32,7 +35,7 @@ window.addEventListener("storage", (event) => {
   ) {
     texts.set(event.key, event.newValue);
   } else return;
-  notify();
+  notify({ key: event.key, source: "storage" });
 });
 
 export function draftKey(reviewId: string, target: Target, threadId?: string) {
@@ -68,7 +71,7 @@ export function listDrafts(reviewId: string): SavedDraft[] {
     try {
       const target = Target.parse(JSON.parse(reply ? serialized.slice(0, reply.index) : serialized));
       // Emptying a saved note is an edit, just like emptying a comment in Comments.
-      if (body || (target.kind === "question" && !reply)) drafts.push({ key, target, threadId: reply?.[1] });
+      if (reply ? body.trim() : body || target.kind === "question") drafts.push({ key, target, threadId: reply?.[1] });
     } catch {
       if (body) drafts.push({ key, target: null });
     }
@@ -111,7 +114,7 @@ export function reconcileDrafts(reviewId: string, threads: ThreadView[]) {
   }
 }
 
-export function subscribeDrafts(listener: () => void) {
+export function subscribeDrafts(listener: DraftListener) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -139,6 +142,12 @@ export function hasDraft(key: string) {
 }
 export function hasDraftText(key: string) {
   return !!loadDraft(key).trim();
+}
+// A storage event from another tab may still be queued when a blank reply opens.
+export function refreshBlankReply(key: string) {
+  if (!texts.has(key) || texts.get(key)?.trim()) return;
+  texts.delete(key);
+  if (hasDraftText(key)) notify();
 }
 function store(key: string, body: string | null) {
   texts.set(key, body);
@@ -200,12 +209,12 @@ export function saveDraft(key: string, body: string, baseline?: string) {
   const name = baselinePrefix + key;
   if (baseline !== undefined && texts.get(name) !== baseline) store(name, baseline);
   store(key, body);
-  notify();
+  notify({ key, source: "local" });
 }
 export function clearDraft(key: string) {
   if (editKey.test(key)) store(baselinePrefix + key, null);
   store(key, null);
-  notify();
+  notify({ key, source: "local" });
 }
 export function clearDraftIfUnchanged(key: string, submitted: string) {
   const current = texts.get(key);
@@ -222,7 +231,7 @@ export function clearDraftIfUnchanged(key: string, submitted: string) {
     if (editKey.test(key)) store(baselinePrefix + key, pendingRead + (submitted.trim() ? submitted : ""));
     if (newer === current) store(key, newer);
     else texts.set(key, newer);
-    notify();
+    notify({ key, source: "local" });
     return false;
   }
   clearDraft(key);

@@ -1,5 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import type { ThreadCounts } from "../../lib/contributors.ts";
 import { plural } from "../../lib/count.ts";
+import { ContributorCount } from "../status/ContributorCount.tsx";
 import { TopicRank } from "../status/TopicRank.tsx";
 
 export interface DashOutlineItem {
@@ -7,7 +9,7 @@ export interface DashOutlineItem {
   label: ReactNode;
   level?: number;
   rank?: number;
-  count?: number;
+  counts?: ThreadCounts;
 }
 
 function reveal(nav: HTMLElement | null) {
@@ -74,7 +76,7 @@ export function DashOutline({
   return (
     <nav ref={nav} className="em-dash-outline" aria-label={label} style={{ maxHeight }}>
       <ul>
-        {items.map(({ id, label, level, rank, count }) => (
+        {items.map(({ id, label, level, rank, counts }) => (
           <li key={id} data-level={level}>
             <button
               type="button"
@@ -86,12 +88,13 @@ export function DashOutline({
               <span className="em-dash-outline__text" dir="auto">
                 {label}
               </span>
-              {count !== undefined && count > 0 && (
-                <span className="em-dash-outline__count" title={`${count} ${plural(count, "comment")}`}>
-                  {count}
-                  <span className="sr-only"> {plural(count, "comment")}</span>
+              {counts && counts.all > 0 && (
+                <span className="em-dash-outline__count" title={`${counts.all} ${plural(counts.all, "comment")}`}>
+                  {counts.all}
+                  <span className="sr-only"> {plural(counts.all, "comment")}</span>
                 </span>
               )}
+              <ContributorCount opinions={counts?.opinions} />
               <span className="em-dash-outline__dash" aria-hidden="true" />
             </button>
           </li>

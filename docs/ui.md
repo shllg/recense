@@ -106,7 +106,7 @@ known exceptions, not to copy.
    Teal is topic navigation (`--topic-*`). Green and red mark added and deleted lines, success and danger.
    Green also marks Approved. Warnings are orange (`--warning-*`). Informational callouts use `--info-*`.
 3. **Colour never works alone.** Every state also shows a word, an icon or a dot shape.
-4. **One card for written words.** Composer, comment, agent reply and agent note share `.em-card`.
+4. **One card for written words.** Composer, comment, second opinion, agent reply and agent note share `.em-card`.
    A new comment's composer under its anchor uses the bare variant of the card
    (section 5, Cards).
 5. **The frame stays put; panes scroll.** On the inbox, review, Settings and Devices pages
@@ -119,7 +119,10 @@ known exceptions, not to copy.
    diff layout, wrap, agent notes, resolved threads, file order, topic details and inbox collapse in `localStorage` key
    `recense.layout.v1` (`lib/layout-store.ts`), with the Tabs move marked in
    `recense.layout.tabs-default`; the theme in `recense.theme`, an own theme's text in
-   `recense.theme.custom`. **One URL, one view**: `?tab=` and the other parameters work on any
+   `recense.theme.custom`. The browser remembers hidden contributors by item, machine name and
+   label in `recense.hidden-contributors.v1`, up to 600 choices across items. Filtering still
+   works for the open item if storage is unavailable.
+   **One URL, one view**: `?tab=` and the other parameters work on any
    screen.
 9. **Fixed behaviours**, each a defect when missing:
    - A new revision shows the banner "Revision N is ready." with **Show**; the page never
@@ -166,7 +169,9 @@ known exceptions, not to copy.
      the card opens in a sheet. The address never selects a question. **Resume** opens a
      question note on its card and a thread edit or reply in Comments.
      If the comment was sent or deleted, Unsaved comments shows the full edit with
-     **Copy text** and **Discard** in place of **Resume**.
+     **Copy text** and **Discard** in place of **Resume**. A reply whose thread is missing
+     from the loaded, unfiltered thread list offers the same choices on every revision.
+     Those controls keep focus and copy status during a background refresh.
      Comments offers **Delete** on every unsent answer, including the newest and answers
      to removed questions. Question threads have the same **Resolve** and **Reopen**
      actions as other threads. The card and summary also show each earlier unsent
@@ -185,6 +190,29 @@ known exceptions, not to copy.
    - Only the reviewer resolves or reopens a thread; an agent reply shows an outcome badge.
    - **Resolve** and **Reopen** change the thread in place. The view stays put.
      The `r` key resolves the focused card or the open thread (section 7).
+   - On a second opinion, **Adopt** opens an editable reply with “I agree with this comment.
+     Please address it.” and the caret at the end. An existing draft takes precedence.
+     The sentence stays in this tab until the first edit or the reply closes. The suggestion
+     alone never blocks Send or Approve. **Save comment** posts the text shown, even without an edit.
+     Erasing the sentence leaves the field empty. **Reply** skips the prefill.
+     **Cancel**, Escape and **Dismiss** keep any text the reviewer typed.
+     **Resume** opens a kept reply on its card in Comments, even under **Dismissed**.
+     Saving reopens the thread if needed and makes it a regular one with an unsent reply.
+   - **Dismiss** or the resolve key resolves a second opinion and removes it from the reading
+     surfaces. “Comment dismissed” offers **Undo**. The closed **Dismissed** fold in Comments
+     shows the count and offers **Restore** on each card. A link to one opens that fold.
+     Unless the reader moved focus, **Restore** and **Undo** focus the restored card or,
+     for a closed passage popover, its chip. **Undo** leaves the popover closed.
+   - Above the Comments list, a fold counts contributor comments, including those in mixed and
+     dismissed threads, and says how many are hidden. Each contributor has **Hide** or **Show**
+     and **Delete all…**. The dialog confirms that the reviewer's replies stay. Hiding removes
+     only that contributor's comments across the item. Threads with a reviewer reply keep
+     their actions. A direct link still shows its thread.
+   - Counts on tabs, files, topics, docs, passage chips and group headings keep threads with
+     only contributor comments separate. A muted +N beside the regular count announces
+     “3 from a contributor” or “3 from 2 contributors”. A 14 px comment icon before it sets it
+     apart from line totals; the passage chip and the phone tab leave the icon out. Only visible
+     second opinions count.
    - A file's role is the one the agent set; the UI never infers it from the file type.
    - An empty tab (Writeup, Files, Docs, Diff) is hidden. Comments always shows.
 
@@ -353,6 +381,10 @@ included, needs the owner's approval.
   revision in a dismissible note, which also explains a fallback or a missing spot.
   The composer has an `--accent` edge. A card with focus inside has a `--border-focus` edge and a 3 px `--accent-tint-2` ring.
   A card fills its column and never widens it; Split stays 50/50.
+- A thread with only contributor comments uses `.em-card[data-contributor-only]` on
+  `--bg-sunken` with a **Second opinion** pill. In every thread the byline shows the
+  verified machine name followed by “calls itself ‘label’”. Both names are isolated text.
+  A dismissed one is not dimmed, so its text keeps 4.5:1.
 - A new comment's composer under its anchor is the bare variant of the card
   (`.em-composer--inline`): no head, no state pill and no repeated quote, because the anchor sits
   right above it. Its field grows with the text. A composer in a sheet, in the Comments tab, or
@@ -628,7 +660,9 @@ Below 768 px; check at 390×844.
   With a keyboard, Tab through intervening links
   and controls to Comment and press Enter. Focus entering a field, form, thread popover or open
   overlay in the app ends the offer and brings back the Send bar.
-- A new comment's composer opens in a bottom sheet; a reply stays inline. Bottom sheets sit above
+- A new comment's composer opens in a bottom sheet. In a passage's comment sheet, **Adopt**
+  and **Reply** focus the existing reply field in the footer. Closing the sheet or stepping
+  to another thread drops the unedited Adopt sentence. Bottom sheets sit above
   the on-screen keyboard (`--keyboard-inset`), so the keyboard never covers the field.
 - The More menu holds what desktop bars hold. Update items come first when an update waits. On a
   review: on the Diff tab the file list, then Refresh, Search reviews and commands, Copy link,

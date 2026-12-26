@@ -5,6 +5,7 @@ import { usePaneMode } from "../../lib/layout.ts";
 import { leaveReviewSpot } from "../../lib/review-link.ts";
 import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import type { ReviewSearch } from "../../router.tsx";
+import { ContributorCount } from "../status/ContributorCount.tsx";
 import { formatThreadCounts, type ThreadCounts } from "../status/ThreadStateBadge.tsx";
 import { Tabs } from "../ui/Tabs.tsx";
 import { cn } from "../ui/utils.ts";
@@ -113,6 +114,7 @@ export function ReviewTabs({
             label: "Comments",
             count: count?.text,
             countLabel: count?.description,
+            afterCount: <ContributorCount opinions={threadCounts?.opinions} />,
             accent: !!threadCounts && threadCounts.unsent > 0,
           },
           { id: "diff", tooltip: "Show the diff", ...hint("tab.diff"), label: "Diff", hidden: !showDiff },

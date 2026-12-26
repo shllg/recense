@@ -1,6 +1,11 @@
-import { ContributionRequest, IssueGrantRequest } from "@recense/contract";
+import {
+  ClearContributorRequest,
+  ClearContributorResult,
+  ContributionRequest,
+  IssueGrantRequest,
+} from "@recense/contract";
 import type { Hono } from "hono";
-import { contribute, grantBatchCounter } from "../../db/repo/contributions.ts";
+import { clearContributor, contribute, grantBatchCounter } from "../../db/repo/contributions.ts";
 import { issueGrant, listGrants, revokeGrants } from "../../db/repo/grants.ts";
 import type { AppDeps } from "../app.ts";
 import type { AppEnv } from "../auth/principal.ts";
@@ -19,6 +24,15 @@ export function secondOpinionRoutes(app: Hono<AppEnv>, deps: AppDeps) {
   app.delete("/api/v1/reviews/:id/grants", async (c) => {
     await revokeGrants(c.get("principal").ownerId, deps.db, c.req.param("id"), deps.now);
     return c.body(null, 204);
+  });
+  app.post("/api/v1/reviews/:id/contributors/clear", async (c) => {
+    const { ownerId } = c.get("principal");
+    const reviewId = c.req.param("id");
+    const request = parseBody(c, ClearContributorRequest);
+    const { deleted, newest, threadId } = await clearContributor(ownerId, deps.db, reviewId, request);
+    // One thread event refreshes the whole review without filling the stream's queue.
+    deps.events?.emit(ownerId, { type: "thread", reviewId, revision: newest, threadId });
+    return c.json(ClearContributorResult.parse({ deleted }));
   });
   app.post("/api/v1/reviews/:id/contributions", async (c) => {
     const principal = c.get("principal");

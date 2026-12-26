@@ -6,6 +6,7 @@ import { checkedProofs } from "../../../../../packages/core/src/render/checked.t
 import { FRAME_CARD, RISK_CARD, TOPIC_INDEX, writeupOrder } from "../../../../../packages/core/src/writeup-order.ts";
 import { checkedLabels } from "../../lib/checked.ts";
 import { type CodeFocus, sameCodeFocus } from "../../lib/code-focus.ts";
+import { countsByPlace } from "../../lib/contributors.ts";
 import { plural } from "../../lib/count.ts";
 import { diffGroups } from "../../lib/diff-groups.ts";
 import { docFilename } from "../../lib/doc-navigation.ts";
@@ -98,18 +99,15 @@ export function Writeup({
     const blockTopics = new Map(
       writeup.sections.flatMap((section) => section.blocks.map((block) => [block.id, section.topic] as const)),
     );
-    const commentCounts = new Map<string, number>();
-    for (const thread of props.threads) {
-      if (thread.state === "resolved" || thread.placement.status !== "placed") continue;
+    const commentCounts = countsByPlace(props.threads, (thread) => {
+      if (thread.state === "resolved" || thread.placement.status !== "placed") return;
       const location = thread.placement.location;
-      const slug =
-        location.kind === "topic"
-          ? location.slug
-          : location.kind === "writeup-span"
-            ? blockTopics.get(location.blockId)
-            : undefined;
-      if (slug) commentCounts.set(slug, (commentCounts.get(slug) ?? 0) + 1);
-    }
+      return location.kind === "topic"
+        ? location.slug
+        : location.kind === "writeup-span"
+          ? blockTopics.get(location.blockId)
+          : undefined;
+    });
     const groups: ReaderGroup[] = [];
     const newLayout = usesOpeningCard({ sections: writeup.sections, area: writeup.area });
     const checked = writeup.sections.find((section) => section.key === "checked")?.blocks;
@@ -229,7 +227,7 @@ export function Writeup({
           id: `topic-${topic.slug}`,
           topic,
           rank,
-          commentCount: commentCounts.get(topic.slug) ?? 0,
+          commentCounts: commentCounts.get(topic.slug),
           heading: (
             <>
               <span>

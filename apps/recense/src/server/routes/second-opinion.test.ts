@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   Capabilities,
+  ClearContributorResult,
   ContributionResult,
   DeviceList,
   GrantIssued,
@@ -44,6 +45,7 @@ beforeEach(async () => {
 
 const grantPath = (id: string = f.reviewId) => `/reviews/${id}/grants`;
 const postPath = (id: string = f.reviewId) => `/reviews/${id}/contributions`;
+const clearPath = (id: string = f.reviewId) => `/reviews/${id}/contributors/clear`;
 const scopes = { scopes: ["comment"] };
 const label = "Garden team";
 const summary = "Check the **roots**.";
@@ -639,6 +641,7 @@ test("each endpoint checks ownership and rejects moved items before checking the
     for (const method of ["GET", "POST", "DELETE"])
       await error(await f.request(grantPath(id), method, method === "POST" ? scopes : undefined), status, reason);
     await error(await post(batch(code), id), status, reason);
+    await error(await f.request(clearPath(id), "POST", { name: "Synthetic laptop", label }), status, reason);
   }
   await refused(await foreignItem(), 404, "unknown_review");
   await refused(randomUUID(), 404, "unknown_review");
@@ -657,11 +660,79 @@ test("a binned item allows listing and revoking codes, and restore keeps them re
   expect((await f.request(`/reviews/${f.reviewId}/bin`)).status).toBe(204);
   await error(await f.request(grantPath(), "POST", scopes), 409, "review_in_bin");
   await error(await post(batch(code)), 409, "review_in_bin");
+  await error(await f.request(clearPath(), "POST", { name: "Synthetic laptop", label }), 409, "review_in_bin");
   expect(await list()).toEqual([grant]);
   expect((await f.request(grantPath(), "DELETE")).status).toBe(204);
   expect(await list()).toEqual([]);
   expect((await f.request(`/reviews/${f.reviewId}/restore`)).status).toBe(204);
   await invalidCode(await post(batch(code)));
+});
+
+test("clearing requires the owner's reviewer session and a strict contributor identity", async () => {
+  const { contributor } = await contribute(batch((await issue()).code));
+  const before = await counts();
+  await error(await f.request(clearPath(), "POST", contributor, "foreign"), 404, "unknown_review");
+  await error(await f.request(clearPath(), "POST", contributor, "agent"), 403, "forbidden");
+  await error(await f.request(clearPath(), "POST", { ...contributor, extra: true }), 400, "invalid_request");
+  await error(await f.request(clearPath(), "POST", { ...contributor, label: "Other" }), 404, "not_found");
+  expect(await counts()).toEqual(before);
+});
+
+test("clearing over 100 comments sends one thread event for the whole review", async () => {
+  const { reviewId } = await garden();
+  const { code } = await issue(reviewId);
+  const input = { ...batch(code), comments: notes(Array(25).fill(file)) };
+  const { contributor } = await contribute(input, reviewId);
+  for (let i = 0; i < 3; i++) await contribute(input, reviewId);
+  const events: ReviewEvent[] = [];
+  f.deps.events?.subscribe(f.ownerId, reviewId, (event) => events.push(event));
+  const response = await f.request(clearPath(reviewId), "POST", contributor);
+  expect(ClearContributorResult.parse(await response.json())).toEqual({ deleted: 104 });
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({ type: "thread", reviewId, revision: 1 });
+});
+
+test("clearing across grants removes only matching comments, empty threads and all their placements", async () => {
+  const { reviewId } = await garden();
+  const first = await contribute({ ...batch((await issue(reviewId)).code), comments: notes([file]) }, reviewId);
+  expect((await f.request(`/threads/${required(first.posted[0]).threadId}/resolve`)).status).toBe(204);
+  expect((await f.request(grantPath(reviewId), "DELETE")).status).toBe(204);
+  const { code } = await issue(reviewId);
+  const second = await contribute(batch(code), reviewId);
+  const otherLabel = await contribute({ ...batch(code), label: "Other team" }, reviewId);
+  const local = await f.request(postPath(reviewId), "POST", batch(code), "agent");
+  const otherName = ContributionResult.parse(await local.json());
+  await contribute(batch((await issue()).code));
+  await garden("root\nseed\nwet\nleaf\n");
+
+  const events: ReviewEvent[] = [];
+  f.deps.events?.subscribe(f.ownerId, reviewId, (event) => events.push(event));
+  const response = await f.request(clearPath(reviewId), "POST", first.contributor);
+  expect(response.status).toBe(200);
+  expect(ClearContributorResult.parse(await response.json())).toEqual({ deleted: 3 });
+  await error(await f.request(clearPath(reviewId), "POST", first.contributor), 404, "not_found");
+  expect(events).toHaveLength(1);
+  expect(
+    [...first.posted, ...second.posted].map(({ threadId }) => ({ type: "thread", reviewId, revision: 2, threadId })),
+  ).toContainEqual(events[0]);
+  expect(await counts(reviewId)).toEqual({ threads: 2, comments: 2, contributors: 4, placements: 4, grants: 2 });
+  expect((await counts()).comments).toBe(1);
+  const retained = (await view(reviewId, 2)).threads;
+  for (const other of [otherLabel, otherName])
+    expect(retained).toContainEqual(expect.objectContaining({ id: required(other.posted[0]).threadId }));
+});
+
+test("clearing keeps the owner's and agent's replies, thread state and placement", async () => {
+  const { reviewId } = await publishReview(f);
+  const { contributor, posted } = await contribute(batch((await issue(reviewId)).code), reviewId);
+  const { threadId } = required(posted[0]);
+  const owner = await f.comment(threadId, "Please check this.");
+  expect((await f.request(`/reviews/${reviewId}/sends`, "POST", { revision: 1, kind: "go" })).status).toBe(201);
+  const reply = { body: "Checked.", outcome: "explained" };
+  expect((await f.request(`/comments/${owner.commentId}/reply`, "POST", reply, "agent")).status).toBe(201);
+  const before = required((await view(reviewId)).threads[0]);
+  expect((await f.request(clearPath(reviewId), "POST", contributor)).status).toBe(200);
+  expect((await view(reviewId)).threads).toEqual([{ ...before, comments: before.comments.slice(1) }]);
 });
 
 async function inboxItem(id: string = f.reviewId) {
@@ -670,6 +741,18 @@ async function inboxItem(id: string = f.reviewId) {
   });
   return required(ItemQueryResult.parse(await response.json()).items.find((row) => row.id === id));
 }
+
+test("openThreads skips contributor-only threads and counts a mixed thread once", async () => {
+  const input = batch((await issue()).code);
+  const { threadId } = required((await contribute(input)).posted[0]);
+  await contribute(input);
+  expect((await inboxItem()).openThreads).toBe(0);
+  await f.comment(threadId, "Please check this.");
+  await f.comment(threadId, "Check the leaves too.");
+  expect(await inboxItem()).toMatchObject({ openThreads: 1, unsentCount: 2 });
+  expect((await f.request(`/threads/${threadId}/resolve`)).status).toBe(204);
+  expect((await inboxItem()).openThreads).toBe(0);
+});
 
 test("only reviewer feedback counts as a draft or goes to take, even in a contributor's thread", async () => {
   const { code } = await issue();
@@ -702,6 +785,16 @@ async function takeGo(reviewId: string, accepts = ["closed", "contributor"]) {
   if (result.kind !== "go") throw new Error("not go");
   return result;
 }
+
+test("a take accepting contributor skips a second opinion dismissed after Send", async () => {
+  const { posted } = await contribute(batch((await issue()).code));
+  await f.send({ kind: "go", revision: 1, instruction: "Check drainage." });
+  expect((await f.request(`/threads/${required(posted[0]).threadId}/resolve`)).status).toBe(204);
+  const result = await takeGo(f.reviewId, ["contributor"]);
+  expect(result.comments).toEqual([]);
+  expect(result).not.toHaveProperty("contributorContext");
+  expect(result).not.toHaveProperty("contributorContextTrimmed");
+});
 
 test.each([true, false])(
   "a Go separates replied, resolved and untouched second opinions (opt-in %s)",

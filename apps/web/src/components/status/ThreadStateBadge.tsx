@@ -1,5 +1,6 @@
 import type { ThreadState, ThreadView } from "@recense/contract";
 import { isUnsentComment } from "../../lib/comments.ts";
+import type { ThreadCounts } from "../../lib/contributors.ts";
 import { plural } from "../../lib/count.ts";
 
 export type ShownThreadState = ThreadState | "unsent";
@@ -12,22 +13,7 @@ export function threadListGroup(thread: ThreadView): ShownThreadState | "address
   return shownThreadState(thread);
 }
 
-export interface ThreadCounts {
-  unsent: number;
-  open: number;
-  all: number;
-}
-
-export function threadCounts(threads: ThreadView[]): ThreadCounts {
-  let unsent = 0;
-  let open = 0;
-  for (const thread of threads) {
-    const isUnsent = shownThreadState(thread) === "unsent";
-    if (threadListGroup(thread) === "unsent") unsent += 1;
-    if (thread.state !== "resolved" || isUnsent) open += 1;
-  }
-  return { unsent, open, all: threads.length };
-}
+export { type ThreadCounts, threadCounts } from "../../lib/contributors.ts";
 
 export function formatThreadCounts({ unsent, open, all }: ThreadCounts) {
   return {

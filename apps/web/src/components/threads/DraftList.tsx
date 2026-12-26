@@ -17,8 +17,9 @@ function Discard({ draft, className }: { draft: SavedDraft; className?: string }
   );
 }
 
-function UnavailableEdit({ draft, reason }: { draft: SavedDraft; reason: "sent" | "deleted" | "read-only" }) {
+function UnavailableDraft({ draft, reason }: { draft: SavedDraft; reason: "sent" | "deleted" | "read-only" }) {
   const body = loadDraft(draft.key);
+  const state = reason === "read-only" ? "is read-only" : `was ${reason}`;
   const { text, copy, result, status } = useCopyText(body, "text");
   return (
     <>
@@ -26,7 +27,9 @@ function UnavailableEdit({ draft, reason }: { draft: SavedDraft; reason: "sent" 
         <span ref={text}>{body}</span>
       </p>
       <p className="my-2 text-fg-2 [font:var(--type-ui)]">
-        This comment {reason === "read-only" ? "is read-only" : `was ${reason}`}, so this edit can no longer be saved.
+        {draft.threadId
+          ? "This thread was deleted, so this reply can no longer be saved."
+          : `This comment ${state}, so this edit can no longer be saved.`}{" "}
         Copy the text if you need it, then discard it.
       </p>
       <div className="flex flex-wrap items-center gap-2">
@@ -69,6 +72,8 @@ export function DraftList({
     if (takeDraftListRequest(reviewId)) heading?.focus();
   });
   if (!drafts.length) return null;
+  const threadIds =
+    threads && drafts.some((draft) => draft.threadId) ? new Set(threads.map(({ id }) => id)) : undefined;
   const comments = new Map<string, "sent" | "editable" | "read-only">();
   if (threads && drafts.some((draft) => draft.commentId)) {
     for (const thread of threads)
@@ -81,7 +86,12 @@ export function DraftList({
         Unsaved comments<span>{drafts.length}</span>
       </h2>
       {drafts.map((draft) => {
-        const state = draft.commentId && threads ? (comments.get(draft.commentId) ?? "deleted") : "editable";
+        const state =
+          draft.commentId && threads
+            ? (comments.get(draft.commentId) ?? "deleted")
+            : draft.threadId && threadIds && !threadIds.has(draft.threadId)
+              ? "deleted"
+              : "editable";
         const { label, icon } = draft.commentId
           ? { label: "Unsaved edit", icon: Pencil }
           : draft.target
@@ -94,7 +104,7 @@ export function DraftList({
               <span>{label}</span>
             </div>
             {state !== "editable" ? (
-              <UnavailableEdit draft={draft} reason={state} />
+              <UnavailableDraft draft={draft} reason={state} />
             ) : (
               <>
                 <p className="my-2 line-clamp-2 whitespace-pre-wrap wrap-anywhere text-fg-2 [font:var(--type-body)]">

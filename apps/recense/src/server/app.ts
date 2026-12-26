@@ -141,6 +141,7 @@ export const ENDPOINTS = [
   { method: "POST", path: "/api/v1/reviews/:id/grants", scope: "comment" },
   { method: "GET", path: "/api/v1/reviews/:id/grants", scope: "comment" },
   { method: "DELETE", path: "/api/v1/reviews/:id/grants", scope: "comment" },
+  { method: "POST", path: "/api/v1/reviews/:id/contributors/clear", scope: "comment" },
   { method: "POST", path: "/api/v1/reviews/:id/threads", scope: "comment" },
   { method: "POST", path: "/api/v1/threads/:id/comments", scope: "comment" },
   { method: "PATCH", path: "/api/v1/comments/:id", scope: "comment" },

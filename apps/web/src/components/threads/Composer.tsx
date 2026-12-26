@@ -105,7 +105,7 @@ function WritableComposer({
   const key = storageKey ?? (commentId ? editDraftKey(reviewId, commentId) : draftKey(reviewId, target, threadId));
   const owner = useComposerOwner(key, surface, target, threadId, commentId, commentBody);
   const phone = useLayout() === "phone";
-  const saved = useRef(false);
+  const savedKey = useRef<string | null>(null);
   const restored = useRef(false);
   const latestReturnFocus = useRef(returnFocus);
   latestReturnFocus.current = returnFocus;
@@ -115,27 +115,27 @@ function WritableComposer({
     const input = owner.input.current;
     const form = input?.form;
     return () => {
-      const wasSaved = saved.current || (isDraftSaving(key) && !hasDraft(key));
       const restore = latestReturnFocus.current;
       // Passive cleanup runs after the replacement Edit button's ref attaches. An extra microtask
       // lets the sheet's focus trap move lost focus first, obscuring whether this editor owned it.
       if (input && !input.isConnected && !restored.current && canRestoreInlineFocus(form))
-        restore?.(wasSaved)?.focus({ preventScroll: true });
+        restore?.(savedKey.current === key)?.focus({ preventScroll: true });
     };
   }, [key, phone, inline, owner.owns, owner.input]);
   useLayoutEffect(() => {
-    saved.current = false;
+    savedKey.current = null;
     if (!phone) return;
     // A successful compare-and-clear can unmount this editor before onSaved,
     // which runs after invalidation. Keep the close reason for Sheet's callback.
-    return subscribeDrafts(() => {
-      if (isDraftSaving(key) && !hasDraft(key)) saved.current = true;
+    return subscribeDrafts((change) => {
+      if (change?.source === "local" && change.key === key && isDraftSaving(key) && !hasDraft(key))
+        savedKey.current = key;
     });
   }, [key, phone]);
   const cancel = onCancel
     ? () => {
-        saved.current = false;
-        if (!commentId && !loadDraft(key).trim()) clearDraft(key);
+        savedKey.current = null;
+        if (!commentId && !owner.startingText && !loadDraft(key).trim()) clearDraft(key);
         onCancel();
       }
     : undefined;
@@ -150,6 +150,7 @@ function WritableComposer({
       key={key}
       inputRef={owner.input}
       onFocus={owner.claim}
+      startingText={owner.startingText}
       storageKey={key}
       reviewId={reviewId}
       revision={revision}
@@ -195,7 +196,7 @@ function WritableComposer({
         }
         open
         initialFocus={owner.input}
-        returnFocus={() => returnFocus?.(saved.current) ?? null}
+        returnFocus={() => returnFocus?.(savedKey.current === key) ?? null}
         onOpenChange={(open) => {
           if (!open && !isDraftSaving(key)) (onDismiss ?? cancel)?.();
         }}
@@ -211,6 +212,7 @@ function DraftComposer({
   variant,
   inputRef,
   onFocus,
+  startingText,
   storageKey,
   reviewId,
   revision,
@@ -230,6 +232,7 @@ function DraftComposer({
   variant: "anchored" | "embedded" | "sheet" | "card";
   inputRef: RefObject<HTMLTextAreaElement | null>;
   onFocus: () => void;
+  startingText?: string;
   storageKey: string;
   reviewId: string;
   revision: number;
@@ -245,9 +248,13 @@ function DraftComposer({
   onDismiss?: () => void;
 }) {
   const saved = answerNote?.saved ?? answerEdit?.comment;
-  const body = useSyncExternalStore(subscribeDrafts, () =>
+  const stored = useSyncExternalStore(subscribeDrafts, () =>
     hasDraft(storageKey) ? loadDraft(storageKey) : (saved?.body ?? ""),
   );
+  // Post the field as shown, but compare and clear only the draft behind it.
+  // Nothing is stored yet: the hint hides but keeps its place, so the buttons stay.
+  const suggested = !!startingText && !stored.trim();
+  const body = suggested ? startingText : stored;
   const sending = useSyncExternalStore(subscribeDrafts, () => !!commentId && isReviewSending(reviewId));
   const field = useId();
   const [error, setError] = useState<{ message: string; showCurrentAnswer: boolean }>();
@@ -321,7 +328,7 @@ function DraftComposer({
         }
         if (answerEdit) {
           setError(undefined);
-          void write(answerEdit, { body: note, choices }, { key: storageKey, text: body }).then((result) => {
+          void write(answerEdit, { body: note, choices }, { key: storageKey, text: stored }).then((result) => {
             if (result.error) setError({ message: result.error, showCurrentAnswer: !!result.current });
             else if (!hasDraft(storageKey)) onSaved?.();
           });
@@ -336,7 +343,7 @@ function DraftComposer({
                 : `/api/v1/reviews/${encodeURIComponent(reviewId)}/threads`,
             method: commentId ? "PATCH" : "POST",
             body: commentId || threadId ? { body } : { revision, target, body },
-            draft: { key: storageKey, text: body },
+            draft: { key: storageKey, text: stored },
           },
           {
             onSuccess: () => {
@@ -409,7 +416,7 @@ function DraftComposer({
       </div>
       <div className="em-card__foot em-composer__foot">
         {!anchored && (
-          <span className="em-composer__hint">
+          <span className={suggested ? "em-composer__hint invisible" : "em-composer__hint"}>
             <Icon icon={Lock} size={12} />
             Draft kept in this browser
           </span>
