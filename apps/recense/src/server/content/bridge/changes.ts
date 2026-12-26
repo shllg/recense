@@ -386,17 +386,20 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
   const view = geometry();
   const margin = (el: Element | null | undefined) => (el && /^h[234]$/.test(localName(el)) ? "0 0 14px" : "0 0 6px");
   const placements = batch.map((run) => {
-    // Replace in place to keep the order in a shared summary while the label still has a box.
-    const existing = run.label && nodeValue("isConnected", run.label) && view.laidOut(run.label) && parentOf(run.label);
-    if (existing) return { run, parent: existing, margin: margin(existing), replace: run.label };
     const visible = run.targets.find(({ element, pane }) => view.visibleRect(element, pane));
     const anchor = visible ?? run.targets.find(({ element }) => view.laidOut(element)) ?? (run.targets[0] as Target);
     const parent = labelParent(anchor.element, view);
+    const existing = run.label && nodeValue("isConnected", run.label) ? run.label : undefined;
+    const current = existing && parentOf(existing);
+    if (existing && current && view.laidOut(existing))
+      return { run, parent: current, margin: margin(current), replace: existing };
+    // A closed outer details can hide a shared summary. Keep its labels in order even without a box.
+    const replace = current === parent ? existing : undefined;
     const fallback =
       visible && level === "full"
         ? anchor.changedParts.find((part) => part !== parent && view.laidOut(part))
         : undefined;
-    return { run, visible, parent, margin: margin(parent), fallback, fallbackMargin: margin(fallback) };
+    return { run, visible, parent, margin: margin(parent), replace, fallback, fallbackMargin: margin(fallback) };
   });
   const touchLabels: HTMLElement[] = [];
   for (const { run, parent, margin, replace } of placements) {

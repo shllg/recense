@@ -1062,6 +1062,45 @@ test("Full keeps the button order in a summary shared by two runs when the detai
   expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: sprout.threadId }, "*");
 });
 
+test("Full keeps a hidden summary's label order when both links change and then only one changes", () => {
+  const b = scrollPaneBridge(
+    "<details><summary>More</summary><details open>Seeds Sprout<summary>Fold</summary></details></details>",
+  );
+  const outer = b.query("details");
+  const inner = b.query("details details");
+  const summary = b.query("details details > summary");
+  vi.mocked(b.window.Element.prototype.checkVisibility).mockImplementation(function (this: Element) {
+    return outer.hasAttribute("open") || !inner.contains(this);
+  });
+  b.message({
+    type: "recense:changed",
+    level: "full",
+    parts: 3,
+    marks: [
+      { index: 1, revision: 2 },
+      { index: 2, revision: 3 },
+    ],
+  });
+  const order = () =>
+    [...summary.children].map((host) => b.rootOf(host)?.querySelector("span[aria-hidden]")?.textContent);
+  const original = order();
+  expect(original).toEqual(["Changed in rev 3", "Changed in rev 2"]);
+  const fold = answered(1, "Fold", 2);
+  b.message({ type: "recense:highlight", anchors: [fold, answered(2, "Seeds")] });
+  expect(order()).toEqual(original);
+  const buttons = () => [...summary.children].map((host) => required(b.rootOf(host)?.querySelector("button")));
+  const [unchanged, changed] = buttons();
+  b.message({ type: "recense:highlight", anchors: [fold, answered(3, "Sprout")] });
+  expect(order()).toEqual(original);
+  expect(buttons()[0] === unchanged).toBe(true);
+  expect(buttons()[1] === changed).toBe(false);
+  expect(b.marked()).toHaveLength(0);
+  outer.setAttribute("open", "");
+  b.redrawAfterScroll(outer);
+  expect(b.marked()).toHaveLength(2);
+  expect(order()).toEqual(original);
+});
+
 test("Quiet restores a summary shared by its own run and a changed details run", () => {
   const b = bridge('<details>Details<summary aria-description="Author">Fold</summary></details>');
   const summary = b.query("summary");
