@@ -50,7 +50,7 @@ import { declaredHeading } from "../lib/doc-navigation.ts";
 import { docsCount } from "../lib/doc-view.ts";
 import { downloadDocChoices, downloadHasComments, downloadHasDiff } from "../lib/download.ts";
 import { requestDraftList } from "../lib/draft-list-request.ts";
-import { ADOPT_REPLY, draftKey, hasDraft, reconcileDrafts, type SavedDraft, saveDraft } from "../lib/drafts.ts";
+import { draftKey, hasDraft, reconcileDrafts, type SavedDraft, saveDraft } from "../lib/drafts.ts";
 import { usePublishedRevision } from "../lib/events.tsx";
 import { keepItemsOrigin } from "../lib/item-query-url.ts";
 import { useInboxCollapsed, useLayout, usePaneMode } from "../lib/layout.ts";
@@ -267,21 +267,9 @@ function LoadedReview({
   const busy = useReviewBusy(review.id);
   const waiting = !!feedback && (busy || (query.isStale && query.isFetching));
   const currentThreads = !busy && !query.isStale && !query.isRefetchError ? revision?.threads : undefined;
-  // Only a settled, unfiltered read of the newest revision establishes that a reply lost its thread.
-  const currentThreadsById =
-    currentThreads && revision?.seq === ready && query.fetchStatus === "idle" ? filter?.originals : undefined;
   useLayoutEffect(() => {
-    if (!currentThreads) return;
-    const reconcile = () => reconcileDrafts(review.id, currentThreads, currentThreadsById);
-    reconcile();
-    if (!currentThreadsById) return;
-    // The deletion event and a background tab's prefill can arrive in either order.
-    const onStorage = (event: StorageEvent) => {
-      if (event.newValue === ADOPT_REPLY) reconcile();
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, [review.id, currentThreads, currentThreadsById]);
+    if (currentThreads) reconcileDrafts(review.id, currentThreads);
+  }, [review.id, currentThreads]);
   const retry =
     feedback && !waiting && (query.isRefetchError || query.isStale || feedback.total !== review.unsentCount)
       ? () => {
@@ -457,7 +445,7 @@ function LoadedReview({
     <TopicProgress value={topicProgress}>
       <ReviewIssues value={issues}>
         <AnswerControls value={{ openQuestion, waiting, retry, view: revision, ready }}>
-          <ContributorFilter value={filter && { ...filter, currentThreadsById }}>{page}</ContributorFilter>
+          <ContributorFilter value={filter}>{page}</ContributorFilter>
         </AnswerControls>
       </ReviewIssues>
     </TopicProgress>

@@ -21,7 +21,6 @@ export const ContributorFilter = createContext<{
   threads: RevisionView["threads"];
   dismissedThreads: RevisionView["threads"];
   originals: ReadonlyMap<string, ThreadView>;
-  currentThreadsById?: ReadonlyMap<string, ThreadView>;
   hidden: ReadonlySet<string>;
   toggle: (contributor: Contributor) => void;
 } | null>(null);

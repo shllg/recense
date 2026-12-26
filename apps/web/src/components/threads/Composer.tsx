@@ -14,9 +14,7 @@ import { mutationMessage } from "../../api/mutations.ts";
 import { type AnswerEdit, useAnswerProblem, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { useComposerOwner } from "../../lib/composer-owner.ts";
 import {
-  ADOPT_REPLY,
   clearDraft,
-  clearUntouchedReply,
   draftKey,
   editDraftKey,
   hasDraft,
@@ -130,15 +128,14 @@ function WritableComposer({
     if (!phone) return;
     // A successful compare-and-clear can unmount this editor before onSaved,
     // which runs after invalidation. Keep the close reason for Sheet's callback.
-    return subscribeDrafts(() => {
-      if (isDraftSaving(key) && !hasDraft(key)) saved.current = true;
+    return subscribeDrafts((changedKey) => {
+      if (changedKey === key && isDraftSaving(key) && !hasDraft(key)) saved.current = true;
     });
   }, [key, phone]);
   const cancel = onCancel
     ? () => {
         saved.current = false;
-        if (!commentId && threadId) clearUntouchedReply(key);
-        else if (!commentId && !loadDraft(key).trim()) clearDraft(key);
+        if (!commentId && !owner.startingText && !loadDraft(key).trim()) clearDraft(key);
         onCancel();
       }
     : undefined;
@@ -153,6 +150,7 @@ function WritableComposer({
       key={key}
       inputRef={owner.input}
       onFocus={owner.claim}
+      startingText={owner.startingText}
       storageKey={key}
       reviewId={reviewId}
       revision={revision}
@@ -214,6 +212,7 @@ function DraftComposer({
   variant,
   inputRef,
   onFocus,
+  startingText,
   storageKey,
   reviewId,
   revision,
@@ -233,6 +232,7 @@ function DraftComposer({
   variant: "anchored" | "embedded" | "sheet" | "card";
   inputRef: RefObject<HTMLTextAreaElement | null>;
   onFocus: () => void;
+  startingText?: string;
   storageKey: string;
   reviewId: string;
   revision: number;
@@ -248,9 +248,11 @@ function DraftComposer({
   onDismiss?: () => void;
 }) {
   const saved = answerNote?.saved ?? answerEdit?.comment;
-  const body = useSyncExternalStore(subscribeDrafts, () =>
+  const stored = useSyncExternalStore(subscribeDrafts, () =>
     hasDraft(storageKey) ? loadDraft(storageKey) : (saved?.body ?? ""),
   );
+  // Post the field as shown, but compare and clear only the draft behind it.
+  const body = startingText && !stored.trim() ? startingText : stored;
   const sending = useSyncExternalStore(subscribeDrafts, () => !!commentId && isReviewSending(reviewId));
   const field = useId();
   const [error, setError] = useState<{ message: string; showCurrentAnswer: boolean }>();
@@ -324,7 +326,7 @@ function DraftComposer({
         }
         if (answerEdit) {
           setError(undefined);
-          void write(answerEdit, { body: note, choices }, { key: storageKey, text: body }).then((result) => {
+          void write(answerEdit, { body: note, choices }, { key: storageKey, text: stored }).then((result) => {
             if (result.error) setError({ message: result.error, showCurrentAnswer: !!result.current });
             else if (!hasDraft(storageKey)) onSaved?.();
           });
@@ -339,7 +341,7 @@ function DraftComposer({
                 : `/api/v1/reviews/${encodeURIComponent(reviewId)}/threads`,
             method: commentId ? "PATCH" : "POST",
             body: commentId || threadId ? { body } : { revision, target, body },
-            draft: { key: storageKey, text: body },
+            draft: { key: storageKey, text: stored },
           },
           {
             onSuccess: () => {
@@ -374,12 +376,7 @@ function DraftComposer({
         </label>
         <textarea
           ref={inputRef}
-          onFocus={(event) => {
-            // The reviewer adds to Adopt's sentence, so typing starts after it.
-            if (event.currentTarget.value === ADOPT_REPLY)
-              event.currentTarget.setSelectionRange(ADOPT_REPLY.length, ADOPT_REPLY.length);
-            onFocus();
-          }}
+          onFocus={onFocus}
           id={field}
           data-reply-composer={threadId ? true : undefined}
           className="em-composer__input"

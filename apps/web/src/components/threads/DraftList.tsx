@@ -49,13 +49,11 @@ export function DraftList({
   reviewId,
   topics,
   threads,
-  currentThreadsById,
   onResume,
 }: {
   reviewId: string;
   topics?: TopicMeta[];
   threads?: ThreadView[];
-  currentThreadsById?: ReadonlyMap<string, ThreadView>;
   onResume: (draft: SavedDraft) => void;
 }) {
   const [drafts, setDrafts] = useState(() => listDrafts(reviewId));
@@ -89,7 +87,7 @@ export function DraftList({
         const state =
           draft.commentId && threads
             ? (comments.get(draft.commentId) ?? "deleted")
-            : draft.threadId && currentThreadsById && !currentThreadsById.has(draft.threadId)
+            : draft.threadId && threads && !threads.some((thread) => thread.id === draft.threadId)
               ? "deleted"
               : "editable";
         const { label, icon } = draft.commentId

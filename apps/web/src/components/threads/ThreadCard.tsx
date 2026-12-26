@@ -25,13 +25,10 @@ import { claimDraft, useDraftClaim, useEditComposer, useReplyComposer } from "..
 import { contributorOnly } from "../../lib/contributors.ts";
 import { plural } from "../../lib/count.ts";
 import {
-  ADOPT_REPLY,
   clearDraft,
-  clearUntouchedReply,
   draftKey,
   editDraftKey,
   hasDraft,
-  hasDraftText,
   isCleanEdit,
   isReviewSending,
   loadDraft,
@@ -67,6 +64,8 @@ import { Tooltip } from "../ui/Tooltip.tsx";
 import { cn } from "../ui/utils.ts";
 import { Composer } from "./Composer.tsx";
 import { ContributorByline } from "./ContributorByline.tsx";
+
+const ADOPT_REPLY = "I agree with this comment. Please address it.";
 
 export type ThreadProps = {
   surface?: "reading" | "comments" | "diff";
@@ -155,7 +154,7 @@ export function ThreadCard({
   const key = draftKey(reviewId, thread.target, thread.id);
   const keys = [key, ...thread.comments.filter(isUnsentComment).map((comment) => editDraftKey(reviewId, comment.id))];
   const claim = useDraftClaim(keys, surface);
-  const { open: requestedReply, claimedBy, close: closeReply } = useReplyComposer(key, !replyInFooter);
+  const { open: requestedReply, claimedBy, close: closeReply } = useReplyComposer(key, replyInFooter);
   const fullThread = useThreadForActions(thread);
   const opinion = contributorOnly(fullThread);
   // Saving a reply removes the composer and Adopt, so the card takes the focus they leave behind.
@@ -346,14 +345,7 @@ export function ThreadCard({
               {(canReply || resolved) && (
                 <div className={replyOpen ? "em-card__foot" : "contents"}>
                   {opinion && canReply && !replyOpen && (
-                    <Button
-                      size="sm"
-                      disabled={locked}
-                      onClick={() => {
-                        if (!hasDraftText(key)) saveDraft(key, ADOPT_REPLY);
-                        claimDraft(key, surface);
-                      }}
-                    >
+                    <Button size="sm" disabled={locked} onClick={() => claimDraft(key, surface, ADOPT_REPLY)}>
                       Adopt
                     </Button>
                   )}
@@ -364,21 +356,13 @@ export function ThreadCard({
                       size="sm"
                       icon={Reply}
                       disabled={locked}
-                      onClick={() => {
-                        claimDraft(key, surface);
-                      }}
+                      onClick={() => claimDraft(key, surface)}
                     >
                       Reply
                     </Button>
                   )}
                   {opinion && !resolved ? (
-                    <DismissButton
-                      resolution={resolution}
-                      onDismiss={() => {
-                        clearUntouchedReply(key);
-                        closeReply();
-                      }}
-                    />
+                    <DismissButton resolution={resolution} onDismiss={closeReply} />
                   ) : opinion ? (
                     <RestoreButton resolution={resolution} />
                   ) : (

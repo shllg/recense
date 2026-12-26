@@ -1100,7 +1100,7 @@ test.each([false, true])("hostile quotes and bodies stay literal in the thread w
   expect(within(dialog()).getAllByText(hostile)).toHaveLength(2);
   expect(dialog().querySelector("script, img, [onerror]")).toBeNull();
 });
-test("Adopt fills and focuses the mounted phone footer and keeps an edited reply", () => {
+function openPhoneOpinion() {
   phone = true;
   const opinion: ThreadView = {
     ...second,
@@ -1122,15 +1122,67 @@ test("Adopt fills and focuses the mounted phone footer and keeps an edited reply
   const field = sheet.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
   expect(field.closest("footer")?.parentElement).toBe(dialog());
   expect(field.value).toBe("");
+  return { sheet, field, opinion };
+}
+test("Adopt fills and focuses the mounted phone footer and keeps an edited reply", () => {
+  const { sheet, field } = openPhoneOpinion();
   fireEvent.change(field, { target: { value: "x" } });
   fireEvent.change(field, { target: { value: "" } });
   fireEvent.click(sheet.getByRole("button", { name: "Adopt" }));
   expect(field.value).toBe("I agree with this comment. Please address it.");
   expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "" } });
+  expect(field.value).toBe("");
+  fireEvent.click(sheet.getByRole("button", { name: "Adopt" }));
+  expect(field.value).toBe("I agree with this comment. Please address it.");
   fireEvent.change(field, { target: { value: "My own words" } });
   fireEvent.click(sheet.getByRole("button", { name: "Adopt" }));
   expect(field.value).toBe("My own words");
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
+});
+
+test("stepping away from Adopt in the phone sheet leaves the reply empty on return", () => {
+  const { sheet } = openPhoneOpinion();
+  fireEvent.click(sheet.getByRole("button", { name: "Adopt" }));
+  fireEvent.click(sheet.getByRole("button", { name: "Next" }));
+  expect(sheet.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value).toBe("");
+  fireEvent.click(sheet.getByRole("button", { name: "Previous" }));
+  expect(sheet.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value).toBe("");
+});
+
+test("Save posts the unedited Adopt sentence from the phone footer without storing it", async () => {
+  const { sheet, field, opinion } = openPhoneOpinion();
+  const key = draftKey(thread.id, opinion.target, opinion.id);
+  const post = vi.fn(async () => new Response(null, { status: 201 }));
+  vi.stubGlobal("fetch", post);
+  fireEvent.click(sheet.getByRole("button", { name: "Adopt" }));
+  const sentence = field.value;
+  expect(sentence).toBe("I agree with this comment. Please address it.");
+  fireEvent.click(sheet.getByRole("button", { name: "Save comment" }));
+  expect(localStorage.getItem(key)).toBeNull();
+  await waitFor(() => expect(field.value).toBe(""));
+  expect(post).toHaveBeenCalledExactlyOnceWith(
+    `/api/v1/threads/${opinion.id}/comments`,
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ body: sentence }) }),
+  );
+});
+
+test("saving Adopt keeps an identical reply written in another tab during the request", async () => {
+  const { sheet, field, opinion } = openPhoneOpinion();
+  const key = draftKey(thread.id, opinion.target, opinion.id);
+  fireEvent.click(sheet.getByRole("button", { name: "Adopt" }));
+  const sentence = field.value;
+  vi.stubGlobal("fetch", async () => {
+    localStorage.setItem(key, sentence);
+    return new Response(null, { status: 201 });
+  });
+  const save = sheet.getByRole<HTMLButtonElement>("button", { name: "Save comment" });
+  fireEvent.click(save);
+  await waitFor(() => expect(localStorage.getItem(key)).toBe(sentence));
+  await waitFor(() => expect(save.disabled).toBe(false));
+  localStorage.removeItem(key);
+  act(() => window.dispatchEvent(new StorageEvent("storage", { key, newValue: null, storageArea: localStorage })));
+  expect(field.value).toBe("");
 });
 
 test("a phone sheet shows a clamped quote and an unfocused inline reply field without nesting sheets", async () => {

@@ -1,13 +1,22 @@
 import type { Target } from "@recense/contract";
 import { createContext, useContext, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { DiffNavigation } from "./diff-navigation.ts";
-import { clearDraft, hasDraft, hasDraftText, isCleanEdit, isDraftSaving, subscribeDrafts } from "./drafts.ts";
+import {
+  clearDraft,
+  hasDraft,
+  hasDraftText,
+  isCleanEdit,
+  isDraftSaving,
+  refreshBlankReply,
+  subscribeDrafts,
+} from "./drafts.ts";
 
 type Claim = { surface: string; id?: string; pendingFocus?: HTMLTextAreaElement; focusCancelled?: boolean };
 type Entry = {
   members: Map<string, string>;
   cards: Set<string>;
   replyOpen?: boolean;
+  startingText?: string;
   release?: object;
   claim?: Claim;
   handoff?: Claim;
@@ -69,7 +78,7 @@ function onFocusIntent(event: FocusEvent) {
     updatePendingFocus(event.target);
 }
 /** An intent may arrive before its surface mounts (navigation or a lazy pane). */
-export function claimDraft(key: string, surface: string) {
+export function claimDraft(key: string, surface: string, startingText?: string) {
   const edit = edits.get(key);
   if (edit) edit.dismissed = false;
   updatePendingFocus();
@@ -77,6 +86,8 @@ export function claimDraft(key: string, surface: string) {
   const value = entry(key);
   value.release = undefined;
   value.claim = { surface };
+  if (startingText) refreshBlankReply(key);
+  value.startingText = startingText && !hasDraftText(key) ? startingText : undefined;
   value.replyOpen = true;
   notify();
 }
@@ -84,29 +95,41 @@ function closeReply(key: string) {
   const value = entries.get(key);
   if (!value || value.replyOpen === false) return;
   value.replyOpen = false;
+  value.startingText = undefined;
   value.claim = undefined;
   value.handoff = undefined;
   notify();
 }
+function endStartingText(value?: Entry) {
+  if (!value?.startingText) return;
+  value.startingText = undefined;
+  notify();
+}
 /** Cards share visibility; ownership still selects the one editable copy. */
-export function useReplyComposer(key: string, enabled = true) {
+export function useReplyComposer(key: string, inFooter = false) {
   const id = useId();
   const visibility = useContext(ComposerVisibilityContext);
   useSyncExternalStore(subscribe, snapshot, snapshot);
   const value = entries.get(key);
   const open = value?.replyOpen ?? visibility?.get(key) ?? hasDraftText(key);
   useLayoutEffect(() => {
-    if (!enabled) return;
+    // The first edit, even erasing the field, replaces the starting text. A save
+    // can start without a draft, so wait for the successful clear to close it.
+    const unsubscribe = subscribeDrafts((changedKey) => {
+      if (changedKey !== key) return;
+      if (isDraftSaving(key) && !hasDraft(key)) closeReply(key);
+      else endStartingText(entries.get(key));
+    });
+    if (inFooter)
+      return () => {
+        unsubscribe();
+        endStartingText(entries.get(key));
+      };
     const value = entry(key);
     value.release = undefined;
     value.cards.add(id);
     value.replyOpen ??= visibility?.get(key) ?? hasDraftText(key);
     notify();
-    // Close every copy as soon as a successful save clears its draft, even if
-    // query refreshes unmount the submitting composer before its onSaved runs.
-    const unsubscribe = subscribeDrafts(() => {
-      if (isDraftSaving(key) && !hasDraft(key)) closeReply(key);
-    });
     return () => {
       unsubscribe();
       if (value.replyOpen !== undefined) visibility?.set(key, value.replyOpen);
@@ -126,7 +149,7 @@ export function useReplyComposer(key: string, enabled = true) {
       }
       notify();
     };
-  }, [key, id, visibility, enabled]);
+  }, [key, id, visibility, inFooter]);
   return { open, claimedBy: value?.claim?.surface, close: () => closeReply(key) };
 }
 export function isEditComposerOpen(key: string) {
@@ -197,6 +220,12 @@ export function useComposerOwner(
     notify();
     return () => {
       value.members.delete(id);
+      if (!value.members.size && value.startingText) {
+        // A replacement may mount in the same commit, including a Strict Mode replay.
+        queueMicrotask(() => {
+          if (!value.members.size) endStartingText(value);
+        });
+      }
       if (commentId && !value.members.size && isCleanEdit(key, liveBody.current)) {
         // A move between surfaces can mount a replacement in this same commit.
         queueMicrotask(() => {
@@ -279,6 +308,10 @@ export function useComposerOwner(
       else editor?.scrollIntoView?.({ block: "nearest" });
     }
     input.current.focus({ preventScroll: true });
+    if (value?.startingText && !hasDraftText(key)) {
+      const end = value.startingText.length;
+      input.current.setSelectionRange(end, end);
+    }
   });
-  return { owns, claim, input };
+  return { owns, claim, input, startingText: value?.startingText };
 }

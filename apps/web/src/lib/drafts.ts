@@ -2,8 +2,6 @@ import { Target, type ThreadView } from "@recense/contract";
 import { isUnsentComment } from "./comments.ts";
 import { answerBaseline, draftAnswer } from "./questions.ts";
 
-export const ADOPT_REPLY = "I agree with this comment. Please address it.";
-
 const prefix = "recense.draft.";
 const instructionPrefix = "recense.instruction.";
 const baselinePrefix = "recense.answer-baseline.v1.";
@@ -13,11 +11,13 @@ const texts = new Map<string, string | null>();
 const saving = new Set<string>();
 const reviewSaves = new Map<string, number>();
 const sending = new Set<string>();
-const listeners = new Set<() => void>();
+// Local edits and save results carry a key. Save progress and storage events also wake readers.
+type DraftListener = (changedKey?: string) => void;
+const listeners = new Set<DraftListener>();
 export type SavedDraft = { key: string; target: Target | null; threadId?: string; commentId?: string };
 
-function notify() {
-  for (const listener of listeners) listener();
+function notify(changedKey?: string) {
+  for (const listener of listeners) listener(changedKey);
 }
 // The store lives for this tab, including when no composer is mounted.
 window.addEventListener("storage", (event) => {
@@ -70,7 +70,7 @@ export function listDrafts(reviewId: string): SavedDraft[] {
     try {
       const target = Target.parse(JSON.parse(reply ? serialized.slice(0, reply.index) : serialized));
       // Emptying a saved note is an edit, just like emptying a comment in Comments.
-      if (body || (target.kind === "question" && !reply)) drafts.push({ key, target, threadId: reply?.[1] });
+      if (reply ? body.trim() : body || target.kind === "question") drafts.push({ key, target, threadId: reply?.[1] });
     } catch {
       if (body) drafts.push({ key, target: null });
     }
@@ -87,11 +87,7 @@ export function canResumeEdit(key: string, comment?: Comment): comment is Commen
 }
 
 // An edit can outlive Send, and an empty card draft can outlive the note it cleared.
-export function reconcileDrafts(
-  reviewId: string,
-  threads: ThreadView[],
-  currentThreadsById?: ReadonlyMap<string, ThreadView>,
-) {
+export function reconcileDrafts(reviewId: string, threads: ThreadView[]) {
   const drafts = listDrafts(reviewId);
   const comments = new Map<string, Comment>();
   if (drafts.some((draft) => draft.commentId)) {
@@ -110,16 +106,14 @@ export function reconcileDrafts(
         const baseline = answerBaseline(comment);
         if (stored !== baseline) store(baselinePrefix + key, baseline);
       }
-    } else if (threadId) {
-      if (currentThreadsById && !currentThreadsById.has(threadId) && !isDraftSaving(key)) clearUntouchedReply(key);
-    } else if (target?.kind === "question" && !loadDraft(key) && !isDraftSaving(key)) {
+    } else if (target?.kind === "question" && !threadId && !loadDraft(key) && !isDraftSaving(key)) {
       const thread = threads.findLast((t) => t.target.kind === "question" && t.target.questionId === target.questionId);
       if (!draftAnswer(thread)?.body) clearDraft(key);
     }
   }
 }
 
-export function subscribeDrafts(listener: () => void) {
+export function subscribeDrafts(listener: DraftListener) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -148,9 +142,11 @@ export function hasDraft(key: string) {
 export function hasDraftText(key: string) {
   return !!loadDraft(key).trim();
 }
-export function clearUntouchedReply(key: string) {
-  const body = loadDraft(key);
-  if (hasDraft(key) && (!body.trim() || body === ADOPT_REPLY)) clearDraftIfUnchanged(key, body);
+// A storage event from another tab may still be queued when a blank reply opens.
+export function refreshBlankReply(key: string) {
+  if (!texts.has(key) || texts.get(key)?.trim()) return;
+  texts.delete(key);
+  if (hasDraftText(key)) notify();
 }
 function store(key: string, body: string | null) {
   texts.set(key, body);
@@ -212,12 +208,12 @@ export function saveDraft(key: string, body: string, baseline?: string) {
   const name = baselinePrefix + key;
   if (baseline !== undefined && texts.get(name) !== baseline) store(name, baseline);
   store(key, body);
-  notify();
+  notify(key);
 }
 export function clearDraft(key: string) {
   if (editKey.test(key)) store(baselinePrefix + key, null);
   store(key, null);
-  notify();
+  notify(key);
 }
 export function clearDraftIfUnchanged(key: string, submitted: string) {
   const current = texts.get(key);
@@ -234,7 +230,7 @@ export function clearDraftIfUnchanged(key: string, submitted: string) {
     if (editKey.test(key)) store(baselinePrefix + key, pendingRead + (submitted.trim() ? submitted : ""));
     if (newer === current) store(key, newer);
     else texts.set(key, newer);
-    notify();
+    notify(key);
     return false;
   }
   clearDraft(key);

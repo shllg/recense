@@ -432,15 +432,17 @@ You see the comment beside the passage and the summary on the item. A muted **Se
 card shows the verified machine name. The agent chooses the label after “calls itself”.
 The separate +N count shows visible second opinions.
 
-- **Adopt** opens a reply with “I agree with this comment. Please address it.” Edit it before
-  saving, or choose **Reply** to start in your own words. Both keep any draft you already wrote.
-  The saved reply counts as one of your unsent comments.
+- **Adopt** opens a reply with “I agree with this comment. Please address it.” You can save it
+  as written or edit it first. **Reply** starts blank. Both show any draft you already wrote.
+  Closing the reply before you edit it leaves no draft of the suggested sentence. A saved
+  reply counts as one of your unsent comments.
 - **Dismiss** sets a point aside. Choose **Undo** right away or open **Dismissed** in
   **Comments** and choose **Restore** later.
 - Open the contributor count at the top of **Comments** to **Hide** or **Show** a contributor
   across this item in this browser. A direct link still opens the thread. **Delete all…**
   permanently removes that contributor's comments on this item, including dismissed ones.
-  Your own replies stay.
+  Your own saved replies stay. If a thread disappears while you have a draft reply,
+  **Unsaved comments** in **Comments** keeps the text with **Copy text** and **Discard**.
 
 When you press **Send**, the author agent acts only on your own comments and instructions.
 A comment you replied to goes with your reply. Dismissed comments stay out. Other second

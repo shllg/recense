@@ -169,9 +169,9 @@ known exceptions, not to copy.
      the card opens in a sheet. The address never selects a question. **Resume** opens a
      question note on its card and a thread edit or reply in Comments.
      If the comment was sent or deleted, Unsaved comments shows the full edit with
-     **Copy text** and **Discard** in place of **Resume**. A reply whose thread was deleted
-     offers the same choices once the newest revision has loaded. An untouched Adopt
-     sentence on a deleted thread disappears.
+     **Copy text** and **Discard** in place of **Resume**. A reply whose thread is missing
+     from the loaded, unfiltered thread list offers the same choices on every revision.
+     Those controls keep focus and copy status during a background refresh.
      Comments offers **Delete** on every unsent answer, including the newest and answers
      to removed questions. Question threads have the same **Resolve** and **Reopen**
      actions as other threads. The card and summary also show each earlier unsent
@@ -191,8 +191,11 @@ known exceptions, not to copy.
    - **Resolve** and **Reopen** change the thread in place. The view stays put.
      The `r` key resolves the focused card or the open thread (section 7).
    - On a second opinion, **Adopt** opens an editable reply with “I agree with this comment.
-     Please address it.” whenever the draft is blank. **Reply** skips the prefill. **Cancel**,
-     Escape and **Dismiss** clear a blank reply or the exact Adopt sentence and keep other text.
+     Please address it.” and the caret at the end. An existing draft takes precedence.
+     The sentence stays in this tab until the first edit or the reply closes. The suggestion
+     alone never blocks Send or Approve. **Save comment** posts the text shown, even without an edit.
+     Erasing the sentence leaves the field empty. **Reply** skips the prefill.
+     **Cancel**, Escape and **Dismiss** keep any text the reviewer typed.
      **Resume** opens a kept reply on its card in Comments, even under **Dismissed**.
      Saving reopens the thread if needed and makes it a regular one with an unsent reply.
    - **Dismiss** or the resolve key resolves a second opinion and removes it from the reading
@@ -657,7 +660,8 @@ Below 768 px; check at 390×844.
   and controls to Comment and press Enter. Focus entering a field, form, thread popover or open
   overlay in the app ends the offer and brings back the Send bar.
 - A new comment's composer opens in a bottom sheet. In a passage's comment sheet, **Adopt**
-  and **Reply** focus the existing reply field in the footer. Bottom sheets sit above
+  and **Reply** focus the existing reply field in the footer. Closing the sheet or stepping
+  to another thread drops the unedited Adopt sentence. Bottom sheets sit above
   the on-screen keyboard (`--keyboard-inset`), so the keyboard never covers the field.
 - The More menu holds what desktop bars hold. Update items come first when an update waits. On a
   review: on the Diff tab the file list, then Refresh, Search reviews and commands, Copy link,

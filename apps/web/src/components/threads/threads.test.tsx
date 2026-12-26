@@ -16,7 +16,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AnswerControls } from "../../api/use-answer-write.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { plural } from "../../lib/count.ts";
-import { canResumeEdit, draftKey, editDraftKey, hasDraft, loadDraft, saveDraft } from "../../lib/drafts.ts";
+import { canResumeEdit, draftKey, editDraftKey, hasDraft, listDrafts, loadDraft, saveDraft } from "../../lib/drafts.ts";
 import { createLayoutStore, layoutKey } from "../../lib/layout-store.ts";
 import { unsentFeedback } from "../../lib/questions.ts";
 import { cancelThreadActionFocus, useThreadActionFocus } from "../../lib/thread-action-focus.ts";
@@ -140,6 +140,83 @@ test("Adopt focuses the reply with the caret after the prefilled sentence", () =
   expect(field.selectionEnd).toBe(field.value.length);
 });
 
+test("Adopt writes no draft until the first edit and stays empty after erasure", () => {
+  const key = draftKey(id, target, opinion.id);
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(field.value).toBe("I agree with this comment. Please address it.");
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(hasDraft(key)).toBe(false);
+  fireEvent.change(field, { target: { value: "Please check." } });
+  expect(localStorage.getItem(key)).toBe("Please check.");
+  fireEvent.change(field, { target: { value: "" } });
+  expect(field.value).toBe("");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save comment" }).disabled).toBe(true);
+});
+
+test("Adopt shows a stored reply before its storage event arrives", () => {
+  const key = draftKey(id, target, opinion.id);
+  saveDraft(key, "");
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  localStorage.setItem(key, "Typed in another tab");
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value).toBe("Typed in another tab");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(localStorage.getItem(key)).toBe("Typed in another tab");
+});
+
+test("Cancel after Adopt leaves a newer reply in another tab alone", () => {
+  const key = draftKey(id, target, opinion.id);
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  localStorage.setItem(key, "Typed while Adopt was open");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(localStorage.getItem(key)).toBe("Typed while Adopt was open");
+});
+
+test.each(["Cancel", "Escape"])("%s keeps an ordinary reply typed exactly like the Adopt sentence", (action) => {
+  const sentence = "I agree with this comment. Please address it.";
+  mount(card());
+  fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+  fireEvent.change(field, { target: { value: sentence } });
+  if (action === "Escape") fireEvent.keyDown(field, { key: "Escape" });
+  else fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(localStorage.getItem(draftKey(id, target, id))).toBe(sentence);
+});
+
+test("an unedited Adopt reply survives a failed save and posts the sentence on retry", async () => {
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 409 }));
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  const save = screen.getByRole("button", { name: "Save comment" });
+  fireEvent.click(save);
+  await screen.findByRole("alert");
+  const sentence = "I agree with this comment. Please address it.";
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value).toBe(sentence);
+  expect(hasDraft(draftKey(id, target, opinion.id))).toBe(false);
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Reply" })).toBeNull());
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    `/api/v1/threads/${opinion.id}/comments`,
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ body: sentence }) }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value).toBe("");
+});
+
+test("unmounting the last composer ends Adopt", async () => {
+  const view = mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  view.unmount();
+  await act(async () => {});
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  expect(screen.queryByRole("textbox", { name: "Reply" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value).toBe("");
+});
+
 test.each(["Cancel", "Escape", "Dismiss"])("%s clears the untouched Adopt sentence", async (action) => {
   const key = draftKey(id, target, opinion.id);
   mount(<ToastProvider>{card(opinion)}</ToastProvider>);
@@ -157,10 +234,14 @@ test.each(["Cancel", "Escape", "Dismiss"])("%s clears the untouched Adopt senten
 
 test.each(["", "  "])("Adopt fills a blank stored reply (%j)", (text) => {
   mount(<ToastProvider>{card(opinion)}</ToastProvider>);
-  saveDraft(draftKey(id, target, opinion.id), text);
+  const key = draftKey(id, target, opinion.id);
+  saveDraft(key, text);
   fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
   const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
   expect(field.value).toBe("I agree with this comment. Please address it.");
+  expect(localStorage.getItem(key)).toBe(text);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(listDrafts(id)).toEqual([]);
 });
 
 test("Adopt reopens an existing reply without replacing it", () => {
