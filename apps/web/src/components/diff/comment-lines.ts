@@ -1,6 +1,7 @@
 import { LIMITS } from "@recense/contract";
 import { createContext, useCallback, useContext, useLayoutEffect } from "react";
 import { refreshCommentCards, trackCommentCard } from "../../lib/comment-highlights.ts";
+import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import type { DiffPostRender } from "./FileDiff.tsx";
 
 type Lines = { side: "deletions" | "additions"; start: number; end: number };
@@ -85,11 +86,27 @@ export function useCommentCard(threadId: string | null, location?: Location | nu
         end - start < LIMITS.targetLines
           ? { side: side === "old" ? "deletions" : "additions", start, end }
           : null;
-      return trackCommentCard(
+      const stop = trackCommentCard(
         card,
         threadId,
         lines && range ? (active) => lines.setActive(card, active ? range : null) : undefined,
       );
+      return () => {
+        stop?.();
+        // Loading the file replaces the pending card with a new one in the line annotation.
+        if (!threadId || document.activeElement !== card || !card.closest("[data-slot-pending]")) return;
+        const pane = card.closest(".em-diff-pane");
+        queueMicrotask(() => {
+          if (!pane?.isConnected || card.isConnected || document.activeElement !== document.body) return;
+          const replacement = document.getElementById(card.id);
+          if (
+            replacement?.hasAttribute("data-thread-card") &&
+            replacement.closest(".em-diff-pane") === pane &&
+            !replacement.closest("[hidden], [inert]")
+          )
+            focusReadingTarget(replacement);
+        });
+      };
     },
     [threadId, lines, kind, side, start, end],
   );
