@@ -467,7 +467,7 @@ function Comment({
               onOpenChange={(open) => {
                 if (!open && !mutation.isPending) setDeleting(undefined);
               }}
-              title="Delete this comment?"
+              title={question || comment.answer ? "Delete this answer?" : "Delete this comment?"}
               description="It has not been sent yet. This cannot be undone."
               actions={
                 <>
