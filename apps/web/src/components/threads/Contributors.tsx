@@ -83,10 +83,20 @@ export function Contributors({
           }}
           actions={
             <>
-              <Button data-autofocus disabled={mutation.isPending} onClick={() => setDeleting(undefined)}>
+              <Button
+                data-autofocus
+                className="any-pointer-coarse:min-h-(--touch-min)"
+                disabled={mutation.isPending}
+                onClick={() => setDeleting(undefined)}
+              >
                 Cancel
               </Button>
-              <Button variant="danger" loading={mutation.isPending} onClick={remove}>
+              <Button
+                variant="danger"
+                className="any-pointer-coarse:min-h-(--touch-min)"
+                loading={mutation.isPending}
+                onClick={remove}
+              >
                 Delete all
               </Button>
             </>

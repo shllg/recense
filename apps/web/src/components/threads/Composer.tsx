@@ -41,6 +41,8 @@ type AnswerNote = {
   write: (text: string, choices: string[]) => Promise<void>;
 };
 
+export const ADOPT_REPLY = "I agree with this comment. Please address it.";
+
 export function canRestoreInlineFocus(composer: HTMLElement | null | undefined) {
   const active = document.activeElement;
   return !active || active === document.body || !!composer?.contains(active);
@@ -371,7 +373,12 @@ function DraftComposer({
         </label>
         <textarea
           ref={inputRef}
-          onFocus={onFocus}
+          onFocus={(event) => {
+            // The reviewer adds to Adopt's sentence, so typing starts after it.
+            if (event.currentTarget.value === ADOPT_REPLY)
+              event.currentTarget.setSelectionRange(ADOPT_REPLY.length, ADOPT_REPLY.length);
+            onFocus();
+          }}
           id={field}
           data-reply-composer={threadId ? true : undefined}
           className="em-composer__input"

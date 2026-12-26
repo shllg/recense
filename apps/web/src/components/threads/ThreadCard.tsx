@@ -16,7 +16,7 @@ import {
   Unlink,
   User,
 } from "lucide-react";
-import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { mutationMessage } from "../../api/mutations.ts";
 import { AnswerControls, useAnswerLocked, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { useCommentOffers } from "../../lib/comment-offer.tsx";
@@ -61,7 +61,7 @@ import { Menu } from "../ui/Menu.tsx";
 import { useToast } from "../ui/Toast.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
 import { cn } from "../ui/utils.ts";
-import { Composer } from "./Composer.tsx";
+import { ADOPT_REPLY, Composer } from "./Composer.tsx";
 import { ContributorByline } from "./ContributorByline.tsx";
 
 export type ThreadProps = {
@@ -153,6 +153,14 @@ export function ThreadCard({
   const claim = useDraftClaim(keys, surface);
   const { open: requestedReply, close: closeReply } = useReplyComposer(key, !replyInFooter);
   const opinion = contributorOnly(thread);
+  // Saving a reply removes the composer and Adopt, so the card takes the focus they leave behind.
+  // The composer can unmount before its onSaved runs.
+  const adopted = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (opinion || !adopted.current) return;
+    if (document.activeElement === document.body) adopted.current.focus({ preventScroll: true });
+    adopted.current = null;
+  }, [opinion]);
   const replyOpen = !readOnly && requestedReply && !replyInFooter && !(opinion && thread.state === "resolved");
   const replyButton = useThreadActionFocus(reviewId, thread.id, surface, "reply", replyOpen);
   const [collapse, setCollapsed] = useState(
@@ -195,6 +203,9 @@ export function ThreadCard({
       ref={highlightCard}
       data-thread-card
       data-contributor-only={opinion ? "" : undefined}
+      onSubmitCapture={(event) => {
+        if (opinion) adopted.current = event.currentTarget;
+      }}
       tabIndex={-1}
       id={cardId}
       className="em-card em-thread"
@@ -330,7 +341,7 @@ export function ThreadCard({
                       size="sm"
                       disabled={locked}
                       onClick={() => {
-                        if (!hasDraft(key)) saveDraft(key, "I agree with this comment. Please address it.");
+                        if (!hasDraft(key)) saveDraft(key, ADOPT_REPLY);
                         claimDraft(key, surface);
                       }}
                     >
@@ -353,11 +364,13 @@ export function ThreadCard({
                   )}
                   {opinion && !resolved ? (
                     <DismissButton resolution={resolution} />
+                  ) : opinion ? (
+                    <RestoreButton resolution={resolution} />
                   ) : (
                     <ResolutionButton
                       resolution={resolution}
                       onClick={resolution.activate}
-                      label={resolved ? (opinion ? "Restore" : "Reopen") : "Resolve"}
+                      label={resolved ? "Reopen" : "Resolve"}
                     />
                   )}
                 </div>
@@ -412,6 +425,23 @@ function ResolutionButton({
       </Button>
     </Tooltip>
   );
+}
+
+function RestoreButton({ resolution }: { resolution: Resolution }) {
+  const restore = async () => {
+    const card = resolution.button.current?.closest<HTMLElement>("[data-thread-card]");
+    const list = card?.closest<HTMLElement>("[data-comments-list]");
+    try {
+      await resolution.undo();
+    } catch {
+      return; // The card displays the mutation error.
+    }
+    // The card leaves the Dismissed fold for its group, so focus follows it there.
+    requestAnimationFrame(() => {
+      if (card && document.activeElement === document.body) list?.querySelector<HTMLElement>(`#${card.id}`)?.focus();
+    });
+  };
+  return <ResolutionButton resolution={resolution} onClick={restore} label="Restore" />;
 }
 
 function DismissButton({ resolution }: { resolution: Resolution }) {
