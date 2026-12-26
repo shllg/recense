@@ -127,7 +127,7 @@ export function useReplyComposer(key: string, enabled = true) {
       notify();
     };
   }, [key, id, visibility, enabled]);
-  return { open, close: () => closeReply(key) };
+  return { open, claimedBy: value?.claim?.surface, close: () => closeReply(key) };
 }
 export function isEditComposerOpen(key: string) {
   return !edits.get(key)?.dismissed;

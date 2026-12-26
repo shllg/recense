@@ -678,6 +678,20 @@ test("clearing requires the owner's reviewer session and a strict contributor id
   expect(await counts()).toEqual(before);
 });
 
+test("clearing over 100 comments sends one thread event for the whole review", async () => {
+  const { reviewId } = await garden();
+  const { code } = await issue(reviewId);
+  const input = { ...batch(code), comments: notes(Array(25).fill(file)) };
+  const { contributor } = await contribute(input, reviewId);
+  for (let i = 0; i < 3; i++) await contribute(input, reviewId);
+  const events: ReviewEvent[] = [];
+  f.deps.events?.subscribe(f.ownerId, reviewId, (event) => events.push(event));
+  const response = await f.request(clearPath(reviewId), "POST", contributor);
+  expect(ClearContributorResult.parse(await response.json())).toEqual({ deleted: 104 });
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({ type: "thread", reviewId, revision: 1 });
+});
+
 test("clearing across grants removes only matching comments, empty threads and all their placements", async () => {
   const { reviewId } = await garden();
   const first = await contribute({ ...batch((await issue(reviewId)).code), comments: notes([file]) }, reviewId);
@@ -697,9 +711,10 @@ test("clearing across grants removes only matching comments, empty threads and a
   expect(response.status).toBe(200);
   expect(ClearContributorResult.parse(await response.json())).toEqual({ deleted: 3 });
   await error(await f.request(clearPath(reviewId), "POST", first.contributor), 404, "not_found");
-  expect(events).toHaveLength(3);
-  for (const { threadId, commentId } of [...first.posted, ...second.posted])
-    expect(events).toContainEqual({ type: "thread", reviewId, revision: 2, threadId, commentId });
+  expect(events).toHaveLength(1);
+  expect(
+    [...first.posted, ...second.posted].map(({ threadId }) => ({ type: "thread", reviewId, revision: 2, threadId })),
+  ).toContainEqual(events[0]);
   expect(await counts(reviewId)).toEqual({ threads: 2, comments: 2, contributors: 4, placements: 4, grants: 2 });
   expect((await counts()).comments).toBe(1);
   const retained = (await view(reviewId, 2)).threads;

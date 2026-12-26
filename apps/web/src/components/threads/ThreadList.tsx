@@ -74,7 +74,13 @@ export function ThreadList({
       data-comments-list
       className="space-y-6 px-4 pt-4 pb-8 md:mx-auto md:max-w-[calc(1000px+88px)] md:pt-7 md:pr-8 md:pb-[72px] md:pl-14"
     >
-      <DraftList reviewId={reviewId} topics={topics} threads={all} onResume={onResume} />
+      <DraftList
+        reviewId={reviewId}
+        topics={topics}
+        threads={all}
+        currentThreadsById={filter?.currentThreadsById}
+        onResume={onResume}
+      />
       {filter && <Contributors reviewId={reviewId} filter={filter} returnFocus={root} />}
       {threads.length > 0 && (
         <div className="flex items-center gap-3">

@@ -358,6 +358,11 @@ export async function snapshot(
     .from(threads)
     .where(and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId)))
     .orderBy(sql`${threads}.rowid`);
+  // Clears keep grant identities locally. Only contributors referenced by comments travel.
+  const referenced = q
+    .select({ id: comments.contributorId })
+    .from(comments)
+    .where(and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId)));
   const contributorRows = await q
     .select({
       id: contributors.id,
@@ -367,7 +372,9 @@ export async function snapshot(
       createdAt: contributors.createdAt,
     })
     .from(contributors)
-    .where(and(eq(contributors.ownerId, ownerId), eq(contributors.reviewId, reviewId)))
+    .where(
+      and(eq(contributors.ownerId, ownerId), eq(contributors.reviewId, reviewId), inArray(contributors.id, referenced)),
+    )
     .orderBy(sql`${contributors}.rowid`);
   const commentRows = await q
     .select()

@@ -140,6 +140,29 @@ test("Adopt focuses the reply with the caret after the prefilled sentence", () =
   expect(field.selectionEnd).toBe(field.value.length);
 });
 
+test.each(["Cancel", "Escape", "Dismiss"])("%s clears the untouched Adopt sentence", async (action) => {
+  const key = draftKey(id, target, opinion.id);
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  const field = screen.getByRole("textbox", { name: "Reply" });
+  if (action === "Escape") fireEvent.keyDown(field, { key: "Escape" });
+  else fireEvent.click(screen.getByRole("button", { name: action }));
+  if (action === "Dismiss") await screen.findByText("Comment dismissed");
+  expect(hasDraft(key)).toBe(false);
+  if (action !== "Dismiss") {
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value).toBe("");
+  }
+});
+
+test.each(["", "  "])("Adopt fills a blank stored reply (%j)", (text) => {
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  saveDraft(draftKey(id, target, opinion.id), text);
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(field.value).toBe("I agree with this comment. Please address it.");
+});
+
 test("Adopt reopens an existing reply without replacing it", () => {
   mount(<ToastProvider>{card(opinion)}</ToastProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Reply" }));

@@ -29,10 +29,10 @@ export function secondOpinionRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     const { ownerId } = c.get("principal");
     const reviewId = c.req.param("id");
     const request = parseBody(c, ClearContributorRequest);
-    const { deleted, newest } = await clearContributor(ownerId, deps.db, reviewId, request);
-    for (const { threadId, commentId } of deleted)
-      deps.events?.emit(ownerId, { type: "thread", reviewId, revision: newest, threadId, commentId });
-    return c.json(ClearContributorResult.parse({ deleted: deleted.length }));
+    const { deleted, newest, threadId } = await clearContributor(ownerId, deps.db, reviewId, request);
+    // One thread event refreshes the whole review without filling the stream's queue.
+    deps.events?.emit(ownerId, { type: "thread", reviewId, revision: newest, threadId });
+    return c.json(ClearContributorResult.parse({ deleted }));
   });
   app.post("/api/v1/reviews/:id/contributions", async (c) => {
     const principal = c.get("principal");

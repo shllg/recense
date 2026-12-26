@@ -137,8 +137,9 @@ export function clearContributor(ownerId: string, db: Db, reviewId: string, { na
           inArray(comments.contributorId, matching),
         ),
       )
-      .returning({ threadId: comments.threadId, commentId: comments.id });
-    if (!deleted.length) throw new ApiError("not_found");
+      .returning({ threadId: comments.threadId });
+    const first = deleted[0];
+    if (!first) throw new ApiError("not_found");
     const touched = deleted.map((row) => row.threadId);
     const empty = and(
       eq(threads.ownerId, ownerId),
@@ -153,7 +154,11 @@ export function clearContributor(ownerId: string, db: Db, reviewId: string, { na
         and(eq(placements.ownerId, ownerId), eq(placements.reviewId, reviewId), inArray(placements.threadId, emptyIds)),
       );
     await q.delete(threads).where(empty);
-    return { deleted, newest: (await newestRevision(ownerId, q, reviewId)).seq };
+    return {
+      deleted: deleted.length,
+      threadId: first.threadId,
+      newest: (await newestRevision(ownerId, q, reviewId)).seq,
+    };
   });
 }
 

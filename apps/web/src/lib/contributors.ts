@@ -87,9 +87,15 @@ export function threadCounts(threads: ThreadView[]): ThreadCounts {
 }
 
 export function countsByPlace(threads: ThreadView[], place: (thread: ThreadView) => string | null | undefined) {
-  const counts = new Map<string, ThreadCounts>();
-  for (const [key, group] of Map.groupBy(threads, place)) {
-    if (key) counts.set(key, threadCounts(group));
+  const groups = new Map<string, ThreadView[]>();
+  for (const thread of threads) {
+    const key = place(thread);
+    if (!key) continue;
+    const group = groups.get(key);
+    if (group) group.push(thread);
+    else groups.set(key, [thread]);
   }
+  const counts = new Map<string, ThreadCounts>();
+  for (const [key, group] of groups) counts.set(key, threadCounts(group));
   return counts;
 }

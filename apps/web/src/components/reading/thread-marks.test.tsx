@@ -1122,6 +1122,8 @@ test("Adopt fills and focuses the mounted phone footer and keeps an edited reply
   const field = sheet.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
   expect(field.closest("footer")?.parentElement).toBe(dialog());
   expect(field.value).toBe("");
+  fireEvent.change(field, { target: { value: "x" } });
+  fireEvent.change(field, { target: { value: "" } });
   fireEvent.click(sheet.getByRole("button", { name: "Adopt" }));
   expect(field.value).toBe("I agree with this comment. Please address it.");
   expect(document.activeElement).toBe(field);

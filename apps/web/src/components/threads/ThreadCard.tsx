@@ -25,10 +25,13 @@ import { claimDraft, useDraftClaim, useEditComposer, useReplyComposer } from "..
 import { contributorOnly } from "../../lib/contributors.ts";
 import { plural } from "../../lib/count.ts";
 import {
+  ADOPT_REPLY,
   clearDraft,
+  clearUntouchedReply,
   draftKey,
   editDraftKey,
   hasDraft,
+  hasDraftText,
   isCleanEdit,
   isReviewSending,
   loadDraft,
@@ -43,6 +46,7 @@ import { ReviewIssues } from "../../lib/review-issues.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
 import { useThreadJump } from "../../lib/thread-jump.ts";
 import { type ThreadPlaceOptions, threadPlaceDestination } from "../../lib/thread-places.ts";
+import { useThreadForActions } from "../../lib/use-contributor-filter.ts";
 import { useThreadResolution } from "../../lib/use-thread-resolution.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { useCommentCard } from "../diff/comment-lines.ts";
@@ -61,7 +65,7 @@ import { Menu } from "../ui/Menu.tsx";
 import { useToast } from "../ui/Toast.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
 import { cn } from "../ui/utils.ts";
-import { ADOPT_REPLY, Composer } from "./Composer.tsx";
+import { Composer } from "./Composer.tsx";
 import { ContributorByline } from "./ContributorByline.tsx";
 
 export type ThreadProps = {
@@ -151,8 +155,9 @@ export function ThreadCard({
   const key = draftKey(reviewId, thread.target, thread.id);
   const keys = [key, ...thread.comments.filter(isUnsentComment).map((comment) => editDraftKey(reviewId, comment.id))];
   const claim = useDraftClaim(keys, surface);
-  const { open: requestedReply, close: closeReply } = useReplyComposer(key, !replyInFooter);
-  const opinion = contributorOnly(thread);
+  const { open: requestedReply, claimedBy, close: closeReply } = useReplyComposer(key, !replyInFooter);
+  const fullThread = useThreadForActions(thread);
+  const opinion = contributorOnly(fullThread);
   // Saving a reply removes the composer and Adopt, so the card takes the focus they leave behind.
   // The composer can unmount before its onSaved runs.
   const adopted = useRef<HTMLElement>(null);
@@ -161,7 +166,11 @@ export function ThreadCard({
     if (document.activeElement === document.body) adopted.current.focus({ preventScroll: true });
     adopted.current = null;
   }, [opinion]);
-  const replyOpen = !readOnly && requestedReply && !replyInFooter && !(opinion && thread.state === "resolved");
+  const replyOpen =
+    !readOnly &&
+    requestedReply &&
+    !replyInFooter &&
+    (!opinion || thread.state !== "resolved" || claimedBy === "comments");
   const replyButton = useThreadActionFocus(reviewId, thread.id, surface, "reply", replyOpen);
   const [collapse, setCollapsed] = useState(
     () => surface === "comments" && thread.state === "resolved" && !keys.some((key) => loadDraft(key).trim()),
@@ -195,8 +204,8 @@ export function ThreadCard({
     </pre>
   ) : null;
   useThreadComposer(replyOpen && !collapsed);
-  const canReply = canReplyToThread(thread);
-  const resolution = useThreadResolution(reviewId, thread, !readOnly && !locked && (canReply || resolved));
+  const canReply = canReplyToThread(fullThread);
+  const resolution = useThreadResolution(reviewId, fullThread, !readOnly && !locked && (canReply || resolved));
   const answerLink = !!question && !!openQuestion && thread.placement.status === "placed";
   return (
     <article
@@ -341,7 +350,7 @@ export function ThreadCard({
                       size="sm"
                       disabled={locked}
                       onClick={() => {
-                        if (!hasDraft(key)) saveDraft(key, ADOPT_REPLY);
+                        if (!hasDraftText(key)) saveDraft(key, ADOPT_REPLY);
                         claimDraft(key, surface);
                       }}
                     >
@@ -363,7 +372,13 @@ export function ThreadCard({
                     </Button>
                   )}
                   {opinion && !resolved ? (
-                    <DismissButton resolution={resolution} />
+                    <DismissButton
+                      resolution={resolution}
+                      onDismiss={() => {
+                        clearUntouchedReply(key);
+                        closeReply();
+                      }}
+                    />
                   ) : opinion ? (
                     <RestoreButton resolution={resolution} />
                   ) : (
@@ -427,24 +442,67 @@ function ResolutionButton({
   );
 }
 
+async function restoreOpinion(
+  resolution: Resolution,
+  card: HTMLElement | null | undefined,
+  pane: HTMLElement | null | undefined,
+  fallback?: HTMLElement,
+) {
+  const from = document.activeElement;
+  if (
+    !card ||
+    !pane?.isConnected ||
+    (from !== document.body &&
+      !card.contains(from) &&
+      from !== fallback &&
+      from !== pane.querySelector("[data-dismissed] > summary"))
+  )
+    return resolution.undo();
+
+  // The refetch may settle on either side of the commit that moves the card.
+  let pending = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    pending = false;
+    observer.disconnect();
+    document.removeEventListener("focusin", stop, true);
+    clearTimeout(timer);
+  };
+  const focus = () => {
+    const restored = pane.querySelector<HTMLElement>(`#${card.id}`);
+    if (!pending || !restored || restored === card || restored.closest("[data-dismissed]")) return;
+    stop();
+    if (
+      pane.isConnected &&
+      !restored.closest("[hidden], [inert]") &&
+      (document.activeElement === document.body || document.activeElement === from)
+    )
+      restored.focus();
+  };
+  const observer = new MutationObserver(focus);
+  document.addEventListener("focusin", stop, true);
+  observer.observe(pane, { childList: true, subtree: true });
+  try {
+    await resolution.undo();
+    // A hidden or unmounted surface may never receive a replacement.
+    if (pending) timer = setTimeout(stop, 1000);
+  } catch (error) {
+    stop();
+    throw error;
+  }
+}
+
 function RestoreButton({ resolution }: { resolution: Resolution }) {
-  const restore = async () => {
+  const restore = () => {
     const card = resolution.button.current?.closest<HTMLElement>("[data-thread-card]");
     const list = card?.closest<HTMLElement>("[data-comments-list]");
-    try {
-      await resolution.undo();
-    } catch {
-      return; // The card displays the mutation error.
-    }
-    // The card leaves the Dismissed fold for its group, so focus follows it there.
-    requestAnimationFrame(() => {
-      if (card && document.activeElement === document.body) list?.querySelector<HTMLElement>(`#${card.id}`)?.focus();
-    });
+    // The card displays the mutation error.
+    void restoreOpinion(resolution, card, list).catch(() => {});
   };
   return <ResolutionButton resolution={resolution} onClick={restore} label="Restore" />;
 }
 
-function DismissButton({ resolution }: { resolution: Resolution }) {
+function DismissButton({ resolution, onDismiss }: { resolution: Resolution; onDismiss: () => void }) {
   const toast = useToast();
   const dismiss = async () => {
     const card = resolution.button.current?.closest<HTMLElement>("[data-thread-card]");
@@ -457,22 +515,32 @@ function DismissButton({ resolution }: { resolution: Resolution }) {
     try {
       // The refresh can unmount this card before a per-call mutation callback could run.
       await resolution.dismiss();
+      onDismiss();
     } catch {
       return; // The card displays the mutation error.
     }
+    let fallback: HTMLElement | undefined;
+    let undone = false;
     toast.show({
       title: "Comment dismissed",
       action: {
         label: "Undo",
         onSelect: () => {
-          void resolution.undo().catch((error) => toast.show({ tone: "danger", title: mutationMessage(error) }));
+          undone = true;
+          void restoreOpinion(resolution, card, pane, fallback).catch((error) =>
+            toast.show({ tone: "danger", title: mutationMessage(error) }),
+          );
         },
       },
     });
     requestAnimationFrame(() => {
-      if (!pane?.isConnected || (document.activeElement !== document.body && !card?.contains(document.activeElement)))
+      if (
+        undone ||
+        !pane?.isConnected ||
+        (document.activeElement !== document.body && !card?.contains(document.activeElement))
+      )
         return;
-      const fallback = neighbour?.isConnected
+      fallback = neighbour?.isConnected
         ? neighbour
         : (pane.querySelector<HTMLElement>("[data-dismissed] > summary") ?? pane);
       if (!fallback.hasAttribute("tabindex") && fallback.tabIndex < 0) fallback.tabIndex = -1;

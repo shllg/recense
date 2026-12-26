@@ -169,7 +169,9 @@ known exceptions, not to copy.
      the card opens in a sheet. The address never selects a question. **Resume** opens a
      question note on its card and a thread edit or reply in Comments.
      If the comment was sent or deleted, Unsaved comments shows the full edit with
-     **Copy text** and **Discard** in place of **Resume**.
+     **Copy text** and **Discard** in place of **Resume**. A reply whose thread was deleted
+     offers the same choices once the newest revision has loaded. An untouched Adopt
+     sentence on a deleted thread disappears.
      Comments offers **Delete** on every unsent answer, including the newest and answers
      to removed questions. Question threads have the same **Resolve** and **Reopen**
      actions as other threads. The card and summary also show each earlier unsent
@@ -189,15 +191,19 @@ known exceptions, not to copy.
    - **Resolve** and **Reopen** change the thread in place. The view stays put.
      The `r` key resolves the focused card or the open thread (section 7).
    - On a second opinion, **Adopt** opens an editable reply with “I agree with this comment.
-     Please address it.” or the reviewer's existing draft. **Reply** skips the prefill. Saving
-     makes the thread a regular one with an unsent reply.
+     Please address it.” whenever the draft is blank. **Reply** skips the prefill. **Cancel**,
+     Escape and **Dismiss** clear a blank reply or the exact Adopt sentence and keep other text.
+     **Resume** opens a kept reply on its card in Comments, even under **Dismissed**.
+     Saving reopens the thread if needed and makes it a regular one with an unsent reply.
    - **Dismiss** or the resolve key resolves a second opinion and removes it from the reading
      surfaces. “Comment dismissed” offers **Undo**. The closed **Dismissed** fold in Comments
      shows the count and offers **Restore** on each card. A link to one opens that fold.
+     Focus follows the restored card on **Restore** or **Undo** unless the reader moved it.
    - Above the Comments list, a fold counts contributor comments, including those in mixed and
      dismissed threads, and says how many are hidden. Each contributor has **Hide** or **Show**
      and **Delete all…**. The dialog confirms that the reviewer's replies stay. Hiding removes
-     only that contributor's comments across the item. A direct link still shows its thread.
+     only that contributor's comments across the item. Threads with a reviewer reply keep
+     their actions. A direct link still shows its thread.
    - Counts on tabs, files, topics, docs, passage chips and group headings keep threads with
      only contributor comments separate. A muted +N beside the regular count announces
      “3 from a contributor” or “3 from 2 contributors”. Only visible second opinions count.

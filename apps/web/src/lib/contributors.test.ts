@@ -5,6 +5,7 @@ import {
   contributorKey,
   contributorOnly,
   contributorRows,
+  countsByPlace,
   dismissed,
   opinionLabel,
   threadCounts,
@@ -44,6 +45,32 @@ test("only nonempty contributor threads count separately, even across grants", (
   expect(opinionLabel({ count: 3, contributors: 2 })).toBe("3 from 2 contributors");
   expect(opinionLabel({ count: 3, contributors: 1 })).toBe("3 from a contributor");
   expect(contributorRows(threads, new Set()).rows.get(contributorKey(first))?.count).toBe(3);
+});
+
+test("place counts group threads without Map.groupBy", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Map, "groupBy");
+  try {
+    Reflect.deleteProperty(Map, "groupBy");
+    const skipped = opinion();
+    const counts = countsByPlace([opinion(), opinion(second), skipped], (thread) =>
+      thread === skipped ? null : "file",
+    );
+    expect([...counts]).toEqual([["file", { all: 0, open: 0, unsent: 0, opinions: { count: 2, contributors: 2 } }]]);
+  } finally {
+    if (descriptor) Object.defineProperty(Map, "groupBy", descriptor);
+  }
+});
+
+test("batched contributor toggles keep both choices on screen and after reload", () => {
+  const id = crypto.randomUUID();
+  const { result } = renderHook(() => useHiddenContributors(id));
+  act(() => {
+    result.current.toggle(first);
+    result.current.toggle(second);
+  });
+  const both = new Set([contributorKey(first), contributorKey(second)]);
+  expect(result.current.hidden).toEqual(both);
+  expect(renderHook(() => useHiddenContributors(id)).result.current.hidden).toEqual(both);
 });
 
 test("hiding a pair preserves the other contributors, reviewer and agent in mixed threads", () => {

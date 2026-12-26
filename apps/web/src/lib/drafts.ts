@@ -2,6 +2,8 @@ import { Target, type ThreadView } from "@recense/contract";
 import { isUnsentComment } from "./comments.ts";
 import { answerBaseline, draftAnswer } from "./questions.ts";
 
+export const ADOPT_REPLY = "I agree with this comment. Please address it.";
+
 const prefix = "recense.draft.";
 const instructionPrefix = "recense.instruction.";
 const baselinePrefix = "recense.answer-baseline.v1.";
@@ -85,7 +87,11 @@ export function canResumeEdit(key: string, comment?: Comment): comment is Commen
 }
 
 // An edit can outlive Send, and an empty card draft can outlive the note it cleared.
-export function reconcileDrafts(reviewId: string, threads: ThreadView[]) {
+export function reconcileDrafts(
+  reviewId: string,
+  threads: ThreadView[],
+  currentThreadsById?: ReadonlyMap<string, ThreadView>,
+) {
   const drafts = listDrafts(reviewId);
   const comments = new Map<string, Comment>();
   if (drafts.some((draft) => draft.commentId)) {
@@ -104,7 +110,9 @@ export function reconcileDrafts(reviewId: string, threads: ThreadView[]) {
         const baseline = answerBaseline(comment);
         if (stored !== baseline) store(baselinePrefix + key, baseline);
       }
-    } else if (target?.kind === "question" && !threadId && !loadDraft(key) && !isDraftSaving(key)) {
+    } else if (threadId) {
+      if (currentThreadsById && !currentThreadsById.has(threadId) && !isDraftSaving(key)) clearUntouchedReply(key);
+    } else if (target?.kind === "question" && !loadDraft(key) && !isDraftSaving(key)) {
       const thread = threads.findLast((t) => t.target.kind === "question" && t.target.questionId === target.questionId);
       if (!draftAnswer(thread)?.body) clearDraft(key);
     }
@@ -139,6 +147,10 @@ export function hasDraft(key: string) {
 }
 export function hasDraftText(key: string) {
   return !!loadDraft(key).trim();
+}
+export function clearUntouchedReply(key: string) {
+  const body = loadDraft(key);
+  if (hasDraft(key) && (!body.trim() || body === ADOPT_REPLY)) clearDraftIfUnchanged(key, body);
 }
 function store(key: string, body: string | null) {
   texts.set(key, body);

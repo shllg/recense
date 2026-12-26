@@ -14,7 +14,9 @@ import { mutationMessage } from "../../api/mutations.ts";
 import { type AnswerEdit, useAnswerProblem, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { useComposerOwner } from "../../lib/composer-owner.ts";
 import {
+  ADOPT_REPLY,
   clearDraft,
+  clearUntouchedReply,
   draftKey,
   editDraftKey,
   hasDraft,
@@ -40,8 +42,6 @@ type AnswerNote = {
   error?: string;
   write: (text: string, choices: string[]) => Promise<void>;
 };
-
-export const ADOPT_REPLY = "I agree with this comment. Please address it.";
 
 export function canRestoreInlineFocus(composer: HTMLElement | null | undefined) {
   const active = document.activeElement;
@@ -137,7 +137,8 @@ function WritableComposer({
   const cancel = onCancel
     ? () => {
         saved.current = false;
-        if (!commentId && !loadDraft(key).trim()) clearDraft(key);
+        if (!commentId && threadId) clearUntouchedReply(key);
+        else if (!commentId && !loadDraft(key).trim()) clearDraft(key);
         onCancel();
       }
     : undefined;

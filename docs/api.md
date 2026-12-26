@@ -4268,6 +4268,8 @@ It takes a strict `ClearContributorRequest = { name, label }` following the `Con
 It deletes every contributor comment on this item matching both fields across all grants.
 It removes any threads this empties and their placements. Other comments, including reviewer
 and agent replies, stay in their threads. Contributors and grants stay on the item.
+A successful clear emits one `thread` event naming one affected thread. Clients refresh the
+review's revisions and inbox for the whole batch.
 The response is 200 `ClearContributorResult = { deleted: number }`, the number of comments
 deleted. If no comments match, the server returns `404 not_found`. A missing or foreign item gives
 `404 unknown_review`. Moved and binned items give `409 review_moved` and `409 review_in_bin`.

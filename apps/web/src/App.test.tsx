@@ -7774,6 +7774,28 @@ test.each([1280, 390])("contributor filters separate tab, group, file and diff c
   expect(reloaded.queryByText("Check the path")).toBeNull();
 });
 
+test("hiding a contributor keeps Reply, Resolve and r for an unsent adoption", async () => {
+  const thread = opinionThread("Routes", "Review routing", reviewComment());
+  thread.comments.push(...reviewComment().comments);
+  openingRevision({ threads: [thread] });
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByText("1 from a contributor", { selector: "summary" }));
+  fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+  expect(screen.queryByText("Review routing")).toBeNull();
+  const reply = screen.getByRole("button", { name: "Reply" });
+  const resolve = screen.getByRole<HTMLButtonElement>("button", { name: "Resolve" });
+  expect(resolve.disabled).toBe(false);
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  act(() => reply.focus());
+  expect(fireEvent.keyDown(reply, { key: "r" })).toBe(false);
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/v1/threads/${thread.id}/resolve`,
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+});
+
 test("Adopt saves an editable, unsent reviewer reply", async () => {
   const thread = opinionThread("Routes", "Please check", reviewComment());
   review = { ...item, unsentCount: 0 };
@@ -7813,6 +7835,57 @@ test("Adopt saves an editable, unsent reviewer reply", async () => {
   expect(screen.getByText("You")).toBeTruthy();
 });
 
+test("Resume opens a kept reply on a dismissed opinion and saving reopens its thread", async () => {
+  const thread = opinionThread("Routes", "Review routing", reviewComment());
+  openingRevision({ threads: [thread] });
+  const fallback = fetchMock.getMockImplementation();
+  const path = `/api/v1/threads/${thread.id}`;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url === `${path}/resolve`) {
+      thread.state = "resolved";
+      return new Response(null, { status: 204 });
+    }
+    if (url === `${path}/comments`) {
+      thread.state = "open";
+      const commentId = crypto.randomUUID();
+      thread.comments.push({
+        id: commentId,
+        author: "user",
+        body: JSON.parse(String(init?.body)).body,
+        sent: false,
+        sentOn: null,
+      });
+      return Response.json({ commentId }, { status: 201 });
+    }
+    return fallback?.(url, init) ?? Response.error();
+  });
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByRole("button", { name: "Adopt" }));
+  const text = "I agree with this comment. Please address it. Check redirects too.";
+  fireEvent.change(screen.getByRole("textbox", { name: "Reply" }), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await screen.findByText("Comment dismissed");
+  const fold = (await screen.findByText("Dismissed (1)")).closest("details");
+  expect(fold?.open).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+  await waitFor(() => expect(screen.getByText("Dismissed (1)").closest("details")?.open).toBe(true));
+  const reply = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(reply.closest("details")?.open).toBe(true);
+  expect(reply.value).toBe(text);
+  expect(document.activeElement).toBe(reply);
+  fireEvent.keyDown(reply, { key: "Escape" });
+  fireEvent.click(screen.getByText("Dismissed (1)"));
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+  const again = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(again.closest("details")?.open).toBe(true);
+  expect(again.value).toBe(text);
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  await screen.findByText(text, { selector: ".em-comment__body" });
+  expect(screen.queryByText("Dismissed (1)")).toBeNull();
+  expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
+  expect(listDrafts(id)).toEqual([]);
+});
+
 test("Dismiss and r resolve one opinion, focus its neighbour and support Undo and Restore", async () => {
   const thread = opinionThread("Routes", "Review routing", reviewComment());
   const other = opinionThread("Storage", "Check storage", reviewComment());
@@ -7840,14 +7913,7 @@ test("Dismiss and r resolve one opinion, focus its neighbour and support Undo an
     expect(screen.getByText("Check storage").closest("details")).toBeNull();
     await screen.findByText("Comment dismissed");
     await waitFor(() => expect(document.activeElement?.id).toBe(`thread-${other.id}`));
-    if (action === "Restore") {
-      fireEvent.click(summary);
-      // In happy-dom a frame can run before the query refresh mounts the card in its group.
-      vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-      onTestFinished(() => {
-        vi.useRealTimers();
-      });
-    }
+    if (action === "Restore") fireEvent.click(summary);
     const reopen = screen.getByRole("button", { name: action });
     act(() => reopen.focus());
     fireEvent.click(reopen);
@@ -7855,15 +7921,142 @@ test("Dismiss and r resolve one opinion, focus its neighbour and support Undo an
     const group = within(screen.getByRole("region", { name: "Whole review" }));
     const restored = group.getByText("Review routing");
     expect(restored.closest("details")).toBeNull();
-    if (action === "Restore") {
-      act(() => vi.advanceTimersToNextFrame());
-      expect(document.activeElement).toBe(restored.closest("article"));
-    }
+    if (action === "Restore") expect(document.activeElement).toBe(restored.closest("article"));
   }
   for (const name of ["resolve", "reopen"])
     expect(
       fetchMock.mock.calls.filter(([url, init]) => url === `${path}/${name}` && init?.method === "POST"),
     ).toHaveLength(2);
+});
+
+test.each(["Restore", "Undo"])(
+  "%s follows the only opinion into its group unless the reader moves focus",
+  async (action) => {
+    const thread = opinionThread("Routes", "Review routing", reviewComment());
+    openingRevision({ threads: [thread] });
+    const fallback = fetchMock.getMockImplementation();
+    const path = `/api/v1/threads/${thread.id}`;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== `${path}/resolve` && url !== `${path}/reopen`) return fallback?.(url, init) ?? Response.error();
+      thread.state = url.endsWith("/resolve") ? "resolved" : "open";
+      return new Response(null, { status: 204 });
+    });
+    mount(`/r/${id}?tab=comments`);
+    await screen.findByText("1 from a contributor", { selector: "summary" });
+    const elsewhere = screen.getByRole("tab", { name: /^Comments/ });
+    for (const move of [true, false]) {
+      const dismiss = within(screen.getByRole("region", { name: "Whole review" })).getByRole("button", {
+        name: "Dismiss",
+      });
+      act(() => dismiss.focus());
+      fireEvent.click(dismiss);
+      await screen.findByText("Comment dismissed");
+      const summary = await screen.findByText("Dismissed (1)");
+      summary.tabIndex = 0;
+      act(() => summary.focus());
+      if (action === "Restore") fireEvent.click(summary);
+      const button = screen.getByRole("button", { name: action });
+      act(() => button.focus());
+      // Let a frame run before the query observer's next task can commit the replacement.
+      const frame = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((callback) => {
+        queueMicrotask(() => callback(performance.now()));
+        return 1;
+      });
+      fireEvent.click(button);
+      if (move) act(() => elsewhere.focus());
+      await waitFor(() => expect(summary.isConnected).toBe(false));
+      const card = screen.getByText("Review routing").closest("article");
+      expect(card?.closest("section")?.getAttribute("aria-label")).toBe("Whole review");
+      if (move) expect(document.activeElement === elsewhere).toBe(true);
+      else expect(document.activeElement?.id).toBe(card?.id);
+      frame.mockRestore();
+    }
+  },
+);
+
+test.each(["Delete all", "remote clear"])(
+  "%s leaves deleted-thread replies available to copy and discard",
+  async (action) => {
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const thread = opinionThread("Routes", "Review routing");
+    const prefilled = opinionThread("Routes", "Second point", reviewComment());
+    const threads = [thread, prefilled];
+    const text = "Keep this reply.\nSecond line.\nInclude the last line too.";
+    saveDraft(draftKey(id, thread.target, thread.id), text);
+    saveDraft(draftKey(id, prefilled.target, prefilled.id), "I agree with this comment. Please address it.");
+    withDiff(threads);
+    const fallback = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!url.endsWith("/contributors/clear")) return fallback?.(url, init) ?? Response.error();
+      threads.length = 0;
+      return Response.json({ deleted: 2 });
+    });
+    mount(`/r/${id}?tab=comments`);
+    const summary = await screen.findByText("2 from a contributor", { selector: "summary" });
+    expect(screen.getAllByRole("button", { name: "Resume" })).toHaveLength(2);
+    if (action === "Delete all") {
+      fireEvent.click(summary);
+      fireEvent.click(screen.getByRole("button", { name: "Delete all…" }));
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete all" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    } else {
+      threads.length = 0;
+      fetchMock.mockClear();
+      act(() => Events.opened[0]?.emit("thread", { reviewId: id, revision: 1, threadId: thread.id }));
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/reviews")).toBe(true));
+    }
+    await waitFor(() => expect(summary.isConnected).toBe(false));
+    const drafts = within(screen.getByRole("region", { name: "Unsaved comments" }));
+    expect(drafts.queryAllByRole("button", { name: "Resume" })).toHaveLength(0);
+    expect(listDrafts(id)).toMatchObject([{ threadId: thread.id }]);
+    expect(drafts.getByText(text, { collapseWhitespace: false }).closest("p")?.className).not.toContain("line-clamp");
+    fireEvent.click(drafts.getByRole("button", { name: "Copy text" }));
+    await drafts.findByText("Text copied");
+    expect(copy).toHaveBeenCalledWith(text);
+    fireEvent.click(drafts.getByRole("button", { name: "Discard" }));
+    expect(listDrafts(id)).toEqual([]);
+  },
+);
+
+test("only a settled newest revision can identify missing replies, even with a hidden contributor", async () => {
+  newest = 2;
+  const thread = opinionThread("Routes", "Hidden point", reviewComment());
+  const missing = opinionThread("Routes", "Deleted point", reviewComment());
+  const key = draftKey(id, thread.target, thread.id);
+  const removed = draftKey(id, missing.target, missing.id);
+  const sentence = "I agree with this comment. Please address it.";
+  saveDraft(key, sentence);
+  saveDraft(removed, sentence);
+  localStorage.setItem(
+    hiddenContributorsKey,
+    JSON.stringify([[id, contributorKey({ name: "Workshop", label: "Routes" })]]),
+  );
+  const response = Promise.withResolvers<Response>();
+  const fallback = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((url, init) =>
+    url.endsWith("/revisions/2") ? response.promise : (fallback?.(url, init) ?? Promise.resolve(Response.error())),
+  );
+  client.setQueryData(["revision", id, 2], { ...revision, seq: 2 });
+  await client.invalidateQueries({ queryKey: ["revision", id, 2], refetchType: "none" });
+  mount(`/r/${id}?rev=1&tab=comments`);
+  await screen.findByRole("region", { name: "Unsaved comments" });
+  expect(screen.getAllByRole("button", { name: "Resume" })).toHaveLength(2);
+  await chooseRevision(2);
+  await waitFor(() => expect(client.isFetching({ queryKey: ["revision", id, 2] })).toBe(1));
+  expect(listDrafts(id)).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "Copy text" })).toBeNull();
+  await act(async () => response.resolve(Response.json({ ...revision, seq: 2, threads: [thread] })));
+  await screen.findByText(/1 hidden/, { selector: "summary" });
+  expect(localStorage.getItem(removed)).toBeNull();
+  expect(localStorage.getItem(key)).toBe(sentence);
+  expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy text" })).toBeNull();
+  // A background tab may deliver its draft after the deletion has already refreshed here.
+  localStorage.setItem(removed, sentence);
+  act(() =>
+    window.dispatchEvent(new StorageEvent("storage", { key: removed, newValue: sentence, storageArea: localStorage })),
+  );
+  expect(localStorage.getItem(removed)).toBeNull();
 });
 
 test.each([true, false])("Delete all confirms one contributor and preserves replies (failure=%s)", async (fails) => {
