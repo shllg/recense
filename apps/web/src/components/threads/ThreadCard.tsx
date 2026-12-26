@@ -448,6 +448,10 @@ function ResolutionButton({
   );
 }
 
+function threadChip(root: ParentNode, card: HTMLElement) {
+  return root.querySelector<HTMLElement>(`[data-thread-chip~="${card.id}"]`);
+}
+
 async function restoreOpinion(
   resolution: Resolution,
   card: HTMLElement | null | undefined,
@@ -476,9 +480,7 @@ async function restoreOpinion(
   };
   const focus = () => {
     // A dismissed passage closes its popover. Its chip can represent several threads.
-    const restored =
-      pane.querySelector<HTMLElement>(`#${card.id}`) ??
-      pane.querySelector<HTMLElement>(`[data-thread-chip~="${card.id}"]`);
+    const restored = pane.querySelector<HTMLElement>(`#${card.id}`) ?? threadChip(pane, card);
     if (!pending || !restored || restored === card || restored.closest("[data-dismissed]")) return;
     stop();
     if (
@@ -515,7 +517,9 @@ function DismissButton({ resolution, onDismiss }: { resolution: Resolution; onDi
   const toast = useToast();
   const dismiss = async () => {
     const card = resolution.button.current?.closest<HTMLElement>("[data-thread-card]");
-    const pane = card?.closest<HTMLElement>(
+    // The phone sheet is portalled outside the reader. Its chip still belongs to the reading column.
+    const chip = card?.closest("[data-reading-thread-sheet]") ? threadChip(document, card) : null;
+    const pane = (chip ?? card)?.closest<HTMLElement>(
       "[data-comments-list], .em-html-doc, .em-reading-column, [data-diff-scroll], [role=dialog]:not([data-reading-thread-popover]), [data-reading-scroll]",
     );
     const cards = pane?.querySelectorAll<HTMLElement>("section > [data-thread-card]");
@@ -528,7 +532,8 @@ function DismissButton({ resolution, onDismiss }: { resolution: Resolution; onDi
     } catch {
       return; // The card displays the mutation error.
     }
-    let fallback: HTMLElement | undefined;
+    // The sheet returns focus to the column itself when its chip disappears.
+    let fallback = chip && pane ? pane : undefined;
     let undone = false;
     toast.show({
       title: "Comment dismissed",
@@ -542,6 +547,7 @@ function DismissButton({ resolution, onDismiss }: { resolution: Resolution; onDi
         },
       },
     });
+    if (chip) return;
     requestAnimationFrame(() => {
       if (
         undone ||

@@ -140,6 +140,15 @@ test("Adopt focuses the reply with the caret after the prefilled sentence", () =
   expect(field.selectionEnd).toBe(field.value.length);
 });
 
+test("Adopt hides the draft hint until the first edit", () => {
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  const hint = () => screen.getByText("Draft kept in this browser");
+  expect(hint().classList.contains("invisible")).toBe(true);
+  fireEvent.change(screen.getByRole("textbox", { name: "Reply" }), { target: { value: "Please check." } });
+  expect(hint().classList.contains("invisible")).toBe(false);
+});
+
 test("Adopt writes no draft until the first edit and stays empty after erasure", () => {
   const key = draftKey(id, target, opinion.id);
   mount(<ToastProvider>{card(opinion)}</ToastProvider>);

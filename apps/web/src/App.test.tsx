@@ -7995,9 +7995,10 @@ test.each([false, true])("Resume and save a reply under Dismissed (focus moved=%
   expect(listDrafts(id)).toEqual([]);
 });
 
-test.each([false, true])(
-  "Undo in a passage returns to the restored chip without reopening it (moved=%s)",
-  async (move) => {
+test.each([1280, 390].flatMap((size) => [false, true].map((move) => ({ size, move }))))(
+  "Undo in a passage returns to the restored chip without reopening it at $size px (moved=$move)",
+  async ({ size, move }) => {
+    width = size;
     vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([
       new DOMRect(0, 100, 200, 20),
     ] as unknown as DOMRectList);
@@ -8021,13 +8022,17 @@ test.each([false, true])(
     mount(`/r/${id}?tab=writeup`);
     const chip = await screen.findByRole("button", { name: "1 from a contributor" });
     fireEvent.click(chip);
-    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+    const dismiss = within(dialog).getByRole("button", { name: "Dismiss" });
     act(() => dismiss.focus());
     fireEvent.click(dismiss);
     const undo = await screen.findByRole("button", { name: "Undo" });
-    await waitFor(() => expect(document.activeElement?.matches(".em-reading-column")).toBe(true));
+    await waitFor(() => {
+      expect(dialog.isConnected).toBe(false);
+      expect(document.activeElement?.matches(".em-reading-column")).toBe(true);
+    });
     expect(chip.isConnected).toBe(false);
-    const elsewhere = screen.getByRole("tab", { name: "Writeup" });
+    const elsewhere = screen.getByRole(size < 768 ? "link" : "tab", { name: "Writeup" });
     act(() => undo.focus());
     fireEvent.click(undo);
     if (move) act(() => elsewhere.focus());
