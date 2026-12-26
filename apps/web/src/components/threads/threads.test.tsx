@@ -155,6 +155,54 @@ test("Adopt writes no draft until the first edit and stays empty after erasure",
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save comment" }).disabled).toBe(true);
 });
 
+function otherTabChanges(key: string | null, newValue: string | null) {
+  const oldValue = key === null ? null : localStorage.getItem(key);
+  if (key === null) localStorage.clear();
+  else if (newValue === null) localStorage.removeItem(key);
+  else localStorage.setItem(key, newValue);
+  fireEvent(window, new StorageEvent("storage", { key, oldValue, newValue, storageArea: localStorage }));
+}
+
+test.each(["erases", "saves"])("Adopt stays empty after another tab types then %s the reply", (action) => {
+  const key = draftKey(id, target, opinion.id);
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  otherTabChanges(key, "Check the path");
+  expect(field.value).toBe("Check the path");
+  otherTabChanges(key, action === "erases" ? "" : null);
+  expect(field.isConnected).toBe(true);
+  expect(field.value).toBe("");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save comment" }).disabled).toBe(true);
+});
+
+test("an unrelated draft leaves Adopt alone, but clearing storage ends the suggestion", () => {
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  otherTabChanges(draftKey(id, target, crypto.randomUUID()), "Another reply");
+  expect(field.value).toBe("I agree with this comment. Please address it.");
+  otherTabChanges(null, null);
+  expect(field.value).toBe("");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save comment" }).disabled).toBe(true);
+});
+
+test("removing a reply in another tab ends Adopt without completing this tab's save", async () => {
+  const key = draftKey(id, target, opinion.id);
+  saveDraft(key, "");
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  otherTabChanges(key, null);
+  const value = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value;
+  await act(async () => pending.resolve(new Response(null, { status: 201 })));
+  expect(value).toBe("");
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Reply" })).toBeNull());
+});
+
 test("Adopt shows a stored reply before its storage event arrives", () => {
   const key = draftKey(id, target, opinion.id);
   saveDraft(key, "");
@@ -1848,6 +1896,23 @@ function InlineEditor({ returnFocus }: { returnFocus: (saved: boolean) => HTMLEl
     </>
   );
 }
+
+test("a remote clear during a phone edit save does not report a successful save on unmount", async () => {
+  width = 390;
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  const returnFocus = vi.fn(() => null);
+  const view = mount(<InlineEditor returnFocus={returnFocus} />);
+  const input = screen.getByRole("textbox", { name: "Edit comment" });
+  act(() => input.focus());
+  fireEvent.change(input, { target: { value: "Local edit" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  otherTabChanges(editDraftKey(id, id), null);
+  view.unmount();
+  await act(async () => pending.resolve(new Response(null, { status: 409 })));
+  expect(returnFocus).toHaveBeenCalledWith(false);
+});
 
 test.each(["Cancel", "Escape", "Save changes"])(
   "an inline phone composer returns focus with the saved flag after %s",

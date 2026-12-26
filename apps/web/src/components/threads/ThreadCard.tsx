@@ -154,17 +154,28 @@ export function ThreadCard({
   const key = draftKey(reviewId, thread.target, thread.id);
   const keys = [key, ...thread.comments.filter(isUnsentComment).map((comment) => editDraftKey(reviewId, comment.id))];
   const claim = useDraftClaim(keys, surface);
-  const { open: requestedReply, claimedBy, close: closeReply } = useReplyComposer(key, replyInFooter);
+  const {
+    open: requestedReply,
+    claimedBy,
+    close: closeReply,
+    adoptingCard,
+    markAdoption,
+  } = useReplyComposer(key, replyInFooter);
   const fullThread = useThreadForActions(thread);
   const opinion = contributorOnly(fullThread);
-  // Saving a reply removes the composer and Adopt, so the card takes the focus they leave behind.
-  // The composer can unmount before its onSaved runs.
-  const adopted = useRef<HTMLElement>(null);
+  // A saved reply can focus the dismissed card before the refresh moves it into its group.
   useLayoutEffect(() => {
-    if (opinion || !adopted.current) return;
-    if (document.activeElement === document.body) adopted.current.focus({ preventScroll: true });
-    adopted.current = null;
-  }, [opinion]);
+    if (!opinion || thread.state !== "resolved") return;
+    return () => {
+      const card = document.activeElement;
+      if (card?.id !== cardId) return;
+      const list = card.closest("[data-comments-list]");
+      queueMicrotask(() => {
+        if (!list?.isConnected || card.isConnected || document.activeElement !== document.body) return;
+        list.querySelector<HTMLElement>(`#${cardId}`)?.focus({ preventScroll: true });
+      });
+    };
+  }, [cardId, opinion, thread.state]);
   const replyOpen =
     !readOnly &&
     requestedReply &&
@@ -212,7 +223,12 @@ export function ThreadCard({
       data-thread-card
       data-contributor-only={opinion ? "" : undefined}
       onSubmitCapture={(event) => {
-        if (opinion) adopted.current = event.currentTarget;
+        if (!opinion) return;
+        markAdoption(cardId);
+        // Keep focus inside the composer when Save becomes disabled.
+        const active = document.activeElement;
+        if (active instanceof HTMLButtonElement && active.form === event.target)
+          active.form.querySelector("textarea")?.focus({ preventScroll: true });
       }}
       tabIndex={-1}
       id={cardId}
@@ -387,7 +403,13 @@ export function ThreadCard({
                   answerEdit={question && { target: question, threadId: thread.id, source: "comments" }}
                   onSaved={closeReply}
                   onCancel={closeReply}
-                  returnFocus={replyButton.returnFocus}
+                  returnFocus={(saved) => {
+                    if (!saved || adoptingCard !== cardId) return replyButton.returnFocus(saved);
+                    // The phone sheet closes outside the card and may outlive a regrouping.
+                    const active = document.activeElement;
+                    if (active instanceof HTMLElement && active !== document.body) return active;
+                    return document.getElementById(cardId);
+                  }}
                 />
               )}
             </footer>
@@ -453,7 +475,10 @@ async function restoreOpinion(
     clearTimeout(timer);
   };
   const focus = () => {
-    const restored = pane.querySelector<HTMLElement>(`#${card.id}`);
+    // A dismissed passage closes its popover. Its chip can represent several threads.
+    const restored =
+      pane.querySelector<HTMLElement>(`#${card.id}`) ??
+      pane.querySelector<HTMLElement>(`[data-thread-chip~="${card.id}"]`);
     if (!pending || !restored || restored === card || restored.closest("[data-dismissed]")) return;
     stop();
     if (
@@ -465,7 +490,7 @@ async function restoreOpinion(
   };
   const observer = new MutationObserver(focus);
   document.addEventListener("focusin", stop, true);
-  observer.observe(pane, { childList: true, subtree: true });
+  observer.observe(pane, { childList: true, subtree: true, attributeFilter: ["data-thread-chip"] });
   try {
     await resolution.undo();
     // A hidden or unmounted surface may never receive a replacement.

@@ -11,13 +11,14 @@ const texts = new Map<string, string | null>();
 const saving = new Set<string>();
 const reviewSaves = new Map<string, number>();
 const sending = new Set<string>();
-// Local edits and save results carry a key. Save progress and storage events also wake readers.
-type DraftListener = (changedKey?: string) => void;
+// Progress has no change. A null storage key means another tab cleared all drafts.
+type DraftChange = { key: string | null; source: "local" | "storage" };
+type DraftListener = (change?: DraftChange) => void;
 const listeners = new Set<DraftListener>();
 export type SavedDraft = { key: string; target: Target | null; threadId?: string; commentId?: string };
 
-function notify(changedKey?: string) {
-  for (const listener of listeners) listener(changedKey);
+function notify(change?: DraftChange) {
+  for (const listener of listeners) listener(change);
 }
 // The store lives for this tab, including when no composer is mounted.
 window.addEventListener("storage", (event) => {
@@ -34,7 +35,7 @@ window.addEventListener("storage", (event) => {
   ) {
     texts.set(event.key, event.newValue);
   } else return;
-  notify();
+  notify({ key: event.key, source: "storage" });
 });
 
 export function draftKey(reviewId: string, target: Target, threadId?: string) {
@@ -208,12 +209,12 @@ export function saveDraft(key: string, body: string, baseline?: string) {
   const name = baselinePrefix + key;
   if (baseline !== undefined && texts.get(name) !== baseline) store(name, baseline);
   store(key, body);
-  notify(key);
+  notify({ key, source: "local" });
 }
 export function clearDraft(key: string) {
   if (editKey.test(key)) store(baselinePrefix + key, null);
   store(key, null);
-  notify(key);
+  notify({ key, source: "local" });
 }
 export function clearDraftIfUnchanged(key: string, submitted: string) {
   const current = texts.get(key);
@@ -230,7 +231,7 @@ export function clearDraftIfUnchanged(key: string, submitted: string) {
     if (editKey.test(key)) store(baselinePrefix + key, pendingRead + (submitted.trim() ? submitted : ""));
     if (newer === current) store(key, newer);
     else texts.set(key, newer);
-    notify(key);
+    notify({ key, source: "local" });
     return false;
   }
   clearDraft(key);

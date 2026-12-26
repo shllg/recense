@@ -17,6 +17,7 @@ type Entry = {
   cards: Set<string>;
   replyOpen?: boolean;
   startingText?: string;
+  adoptingCard?: string;
   release?: object;
   claim?: Claim;
   handoff?: Claim;
@@ -96,6 +97,7 @@ function closeReply(key: string) {
   if (!value || value.replyOpen === false) return;
   value.replyOpen = false;
   value.startingText = undefined;
+  value.adoptingCard = undefined;
   value.claim = undefined;
   value.handoff = undefined;
   notify();
@@ -115,10 +117,18 @@ export function useReplyComposer(key: string, inFooter = false) {
   useLayoutEffect(() => {
     // The first edit, even erasing the field, replaces the starting text. A save
     // can start without a draft, so wait for the successful clear to close it.
-    const unsubscribe = subscribeDrafts((changedKey) => {
-      if (changedKey !== key) return;
-      if (isDraftSaving(key) && !hasDraft(key)) closeReply(key);
-      else endStartingText(entries.get(key));
+    const unsubscribe = subscribeDrafts((change) => {
+      if (!change || (change.key !== key && change.key !== null)) return;
+      const current = entries.get(key);
+      if (change.source === "local" && isDraftSaving(key) && !hasDraft(key)) {
+        // A live update can turn the opinion into a regular thread before the field goes away.
+        if (current?.adoptingCard) {
+          const form = document.activeElement?.closest("form[data-reply]");
+          const card = form?.closest<HTMLElement>("[data-thread-card]");
+          if (card?.id === current.adoptingCard) card.focus({ preventScroll: true });
+        }
+        closeReply(key);
+      } else endStartingText(current);
     });
     if (inFooter)
       return () => {
@@ -150,7 +160,16 @@ export function useReplyComposer(key: string, inFooter = false) {
       notify();
     };
   }, [key, id, visibility, inFooter]);
-  return { open, claimedBy: value?.claim?.surface, close: () => closeReply(key) };
+  return {
+    open,
+    claimedBy: value?.claim?.surface,
+    close: () => closeReply(key),
+    adoptingCard: value?.adoptingCard,
+    markAdoption: (cardId: string) => {
+      entry(key).adoptingCard = cardId;
+      notify();
+    },
+  };
 }
 export function isEditComposerOpen(key: string) {
   return !edits.get(key)?.dismissed;

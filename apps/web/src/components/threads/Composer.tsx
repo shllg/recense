@@ -105,7 +105,7 @@ function WritableComposer({
   const key = storageKey ?? (commentId ? editDraftKey(reviewId, commentId) : draftKey(reviewId, target, threadId));
   const owner = useComposerOwner(key, surface, target, threadId, commentId, commentBody);
   const phone = useLayout() === "phone";
-  const saved = useRef(false);
+  const savedKey = useRef<string | null>(null);
   const restored = useRef(false);
   const latestReturnFocus = useRef(returnFocus);
   latestReturnFocus.current = returnFocus;
@@ -115,26 +115,26 @@ function WritableComposer({
     const input = owner.input.current;
     const form = input?.form;
     return () => {
-      const wasSaved = saved.current || (isDraftSaving(key) && !hasDraft(key));
       const restore = latestReturnFocus.current;
       // Passive cleanup runs after the replacement Edit button's ref attaches. An extra microtask
       // lets the sheet's focus trap move lost focus first, obscuring whether this editor owned it.
       if (input && !input.isConnected && !restored.current && canRestoreInlineFocus(form))
-        restore?.(wasSaved)?.focus({ preventScroll: true });
+        restore?.(savedKey.current === key)?.focus({ preventScroll: true });
     };
   }, [key, phone, inline, owner.owns, owner.input]);
   useLayoutEffect(() => {
-    saved.current = false;
+    savedKey.current = null;
     if (!phone) return;
     // A successful compare-and-clear can unmount this editor before onSaved,
     // which runs after invalidation. Keep the close reason for Sheet's callback.
-    return subscribeDrafts((changedKey) => {
-      if (changedKey === key && isDraftSaving(key) && !hasDraft(key)) saved.current = true;
+    return subscribeDrafts((change) => {
+      if (change?.source === "local" && change.key === key && isDraftSaving(key) && !hasDraft(key))
+        savedKey.current = key;
     });
   }, [key, phone]);
   const cancel = onCancel
     ? () => {
-        saved.current = false;
+        savedKey.current = null;
         if (!commentId && !owner.startingText && !loadDraft(key).trim()) clearDraft(key);
         onCancel();
       }
@@ -196,7 +196,7 @@ function WritableComposer({
         }
         open
         initialFocus={owner.input}
-        returnFocus={() => returnFocus?.(saved.current) ?? null}
+        returnFocus={() => returnFocus?.(savedKey.current === key) ?? null}
         onOpenChange={(open) => {
           if (!open && !isDraftSaving(key)) (onDismiss ?? cancel)?.();
         }}

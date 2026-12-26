@@ -7833,6 +7833,37 @@ test.each(["Close", "Escape"])(
   },
 );
 
+test("Send leaves an open unedited Adopt reply for the reviewer to save afterwards", async () => {
+  const thread = opinionThread("Routes", "Please check", reviewComment());
+  const sentence = "I agree with this comment. Please address it.";
+  review = { ...item, unsentCount: 0 };
+  saveDraft(instructionKey(id), "Please continue");
+  openingRevision({ threads: [thread] });
+  const fallback = fetchMock.getMockImplementation();
+  const send = `/api/v1/reviews/${id}/sends`;
+  const reply = `/api/v1/threads/${thread.id}/comments`;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url === send || url === reply) return new Response(null, { status: 201 });
+    return fallback?.(url, init) ?? Response.error();
+  });
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByRole("button", { name: "Adopt" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(field.value).toBe(sentence);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await sentToast();
+  expect(fetchMock).toHaveBeenCalledWith(send, expect.objectContaining({ method: "POST" }));
+  expect(fetchMock.mock.calls.some(([url]) => url === reply)).toBe(false);
+  expect(field.isConnected).toBe(true);
+  expect(field.value).toBe(sentence);
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  await waitFor(() => expect(field.isConnected).toBe(false));
+  expect(fetchMock).toHaveBeenCalledWith(
+    reply,
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ body: sentence }) }),
+  );
+});
+
 test("Adopt saves an editable, unsent reviewer reply", async () => {
   const thread = opinionThread("Routes", "Please check", reviewComment());
   review = { ...item, unsentCount: 0 };
@@ -7872,7 +7903,45 @@ test("Adopt saves an editable, unsent reviewer reply", async () => {
   expect(screen.getByText("You")).toBeTruthy();
 });
 
-test("Resume opens a kept reply on a dismissed opinion and saving reopens its thread", async () => {
+test.each(["reply", "button", "elsewhere", "phone"])(
+  "a live reply arriving before Save preserves focus (%s)",
+  async (focus) => {
+    if (focus === "phone") width = 390;
+    const thread = opinionThread("Routes", "Please check", reviewComment());
+    openingRevision({ threads: [thread] });
+    const fallback = fetchMock.getMockImplementation();
+    const pending = Promise.withResolvers<Response>();
+    const path = `/api/v1/threads/${thread.id}/comments`;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== path) return fallback?.(url, init) ?? Response.error();
+      thread.comments.push(...reviewComment().comments);
+      return pending.promise;
+    });
+    mount(`/r/${id}?tab=comments`);
+    fireEvent.click(await screen.findByRole("button", { name: "Adopt" }));
+    const field = screen.getByRole("textbox", { name: "Reply" });
+    fireEvent.change(field, { target: { value: "Check again" } });
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save comment" });
+    if (focus === "button") act(() => save.focus());
+    act(() => {
+      save.click();
+      // Simulate the blur when the browser disables the focused submit button.
+      if (focus === "button") save.blur();
+    });
+    await waitFor(() => expect(thread.comments).toHaveLength(2));
+    act(() => Events.opened[0]?.emit("thread", { reviewId: id, revision: 1, threadId: thread.id }));
+    const reply = await screen.findByText("Check again", { selector: ".em-comment__body" });
+    expect(document.activeElement).toBe(field);
+    const destination =
+      focus === "elsewhere" ? screen.getByRole("tab", { name: /^Comments/ }) : reply.closest("article");
+    if (focus === "elsewhere") act(() => destination?.focus());
+    await act(async () => pending.resolve(new Response(null, { status: 201 })));
+    await waitFor(() => expect(field.isConnected).toBe(false));
+    await waitFor(() => expect(document.activeElement === destination).toBe(true));
+  },
+);
+
+test.each([false, true])("Resume and save a reply under Dismissed (focus moved=%s)", async (move) => {
   const thread = opinionThread("Routes", "Review routing", reviewComment());
   openingRevision({ threads: [thread] });
   const fallback = fetchMock.getMockImplementation();
@@ -7916,12 +7985,57 @@ test("Resume opens a kept reply on a dismissed opinion and saving reopens its th
   const again = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
   expect(again.closest("details")?.open).toBe(true);
   expect(again.value).toBe(text);
+  const elsewhere = screen.getByRole("tab", { name: /^Comments/ });
   fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
-  await screen.findByText(text, { selector: ".em-comment__body" });
+  if (move) act(() => elsewhere.focus());
+  const saved = await screen.findByText(text, { selector: ".em-comment__body" });
+  expect(document.activeElement === (move ? elsewhere : saved.closest("article"))).toBe(true);
   expect(screen.queryByText("Dismissed (1)")).toBeNull();
   expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
   expect(listDrafts(id)).toEqual([]);
 });
+
+test.each([false, true])(
+  "Undo in a passage returns to the restored chip without reopening it (moved=%s)",
+  async (move) => {
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([
+      new DOMRect(0, 100, 200, 20),
+    ] as unknown as DOMRectList);
+    const thread = opinionThread("Routes", "Check the seeds", {
+      ...reviewComment(),
+      target: draftTarget,
+      placement: { status: "placed", location: { kind: "writeup-span", blockId: draftBlock.id, start: 8, end: 12 } },
+    });
+    openingRevision({
+      threads: [thread],
+      writeupEmpty: false,
+      writeup: { sections: [{ key: "overview", label: "Overview", topic: null, blocks: [draftBlock] }] },
+    });
+    const fallback = fetchMock.getMockImplementation();
+    const path = `/api/v1/threads/${thread.id}`;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== `${path}/resolve` && url !== `${path}/reopen`) return fallback?.(url, init) ?? Response.error();
+      thread.state = url.endsWith("/resolve") ? "resolved" : "open";
+      return new Response(null, { status: 204 });
+    });
+    mount(`/r/${id}?tab=writeup`);
+    const chip = await screen.findByRole("button", { name: "1 from a contributor" });
+    fireEvent.click(chip);
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    act(() => dismiss.focus());
+    fireEvent.click(dismiss);
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await waitFor(() => expect(document.activeElement?.matches(".em-reading-column")).toBe(true));
+    expect(chip.isConnected).toBe(false);
+    const elsewhere = screen.getByRole("tab", { name: "Writeup" });
+    act(() => undo.focus());
+    fireEvent.click(undo);
+    if (move) act(() => elsewhere.focus());
+    const restored = await screen.findByRole("button", { name: "1 from a contributor" });
+    await waitFor(() => expect(document.activeElement === (move ? elsewhere : restored)).toBe(true));
+    expect(screen.queryByRole("dialog", { name: "Comment thread" })).toBeNull();
+  },
+);
 
 test("Dismiss and r resolve one opinion, focus its neighbour and support Undo and Restore", async () => {
   const thread = opinionThread("Routes", "Review routing", reviewComment());

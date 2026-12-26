@@ -201,7 +201,8 @@ known exceptions, not to copy.
    - **Dismiss** or the resolve key resolves a second opinion and removes it from the reading
      surfaces. “Comment dismissed” offers **Undo**. The closed **Dismissed** fold in Comments
      shows the count and offers **Restore** on each card. A link to one opens that fold.
-     Focus follows the restored card on **Restore** or **Undo** unless the reader moved it.
+     Unless the reader moved focus, **Restore** and **Undo** focus the restored card or,
+     for a closed passage popover, its chip. **Undo** leaves the popover closed.
    - Above the Comments list, a fold counts contributor comments, including those in mixed and
      dismissed threads, and says how many are hidden. Each contributor has **Hide** or **Show**
      and **Delete all…**. The dialog confirms that the reviewer's replies stay. Hiding removes

@@ -42,7 +42,7 @@ export function ReadingThreads({
           <button
             key={first.thread.id}
             type="button"
-            data-thread-chip
+            data-thread-chip={chip.entries.map(({ thread }) => `thread-${thread.id}`).join(" ")}
             className="em-thread-chip"
             style={{ top: chip.top }}
             ref={(element) => {

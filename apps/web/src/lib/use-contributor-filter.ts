@@ -1,5 +1,5 @@
 import { type Contributor, LIMITS, type RevisionView, type ThreadView, z } from "@recense/contract";
-import { createContext, use, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, use, useMemo, useRef, useState } from "react";
 import { contributorKey, visibleThreads } from "./contributors.ts";
 
 export const hiddenContributorsKey = "recense.hidden-contributors.v1";
@@ -39,25 +39,21 @@ export function useHiddenContributors(reviewId: string) {
           .map(([, key]) => key),
       ),
   );
+  const latest = useRef(hidden);
   const toggle = (contributor: Contributor) => {
     const key = contributorKey(contributor);
-    setHidden((previous) => {
-      const next = new Set(previous);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
-  };
-  const initial = useRef(hidden);
-  useEffect(() => {
-    if (hidden === initial.current) return;
+    const next = new Set(latest.current);
+    if (!next.delete(key)) next.add(key);
+    latest.current = next;
+    setHidden(next);
     const entries = read().filter(([id]) => id !== reviewId);
-    for (const value of hidden) entries.push([reviewId, value]);
+    for (const value of next) entries.push([reviewId, value]);
     try {
       localStorage.setItem(hiddenContributorsKey, JSON.stringify(entries.slice(-limit)));
     } catch {
       // Filtering still works for the open review.
     }
-  }, [reviewId, hidden]);
+  };
   return { hidden, toggle };
 }
 

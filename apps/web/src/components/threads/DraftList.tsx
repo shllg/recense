@@ -72,6 +72,8 @@ export function DraftList({
     if (takeDraftListRequest(reviewId)) heading?.focus();
   });
   if (!drafts.length) return null;
+  const threadIds =
+    threads && drafts.some((draft) => draft.threadId) ? new Set(threads.map(({ id }) => id)) : undefined;
   const comments = new Map<string, "sent" | "editable" | "read-only">();
   if (threads && drafts.some((draft) => draft.commentId)) {
     for (const thread of threads)
@@ -87,7 +89,7 @@ export function DraftList({
         const state =
           draft.commentId && threads
             ? (comments.get(draft.commentId) ?? "deleted")
-            : draft.threadId && threads && !threads.some((thread) => thread.id === draft.threadId)
+            : draft.threadId && threadIds && !threadIds.has(draft.threadId)
               ? "deleted"
               : "editable";
         const { label, icon } = draft.commentId
