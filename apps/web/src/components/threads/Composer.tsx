@@ -252,7 +252,9 @@ function DraftComposer({
     hasDraft(storageKey) ? loadDraft(storageKey) : (saved?.body ?? ""),
   );
   // Post the field as shown, but compare and clear only the draft behind it.
-  const body = startingText && !stored.trim() ? startingText : stored;
+  // Nothing is stored yet: the hint hides but keeps its place, so the buttons stay.
+  const suggested = !!startingText && !stored.trim();
+  const body = suggested ? startingText : stored;
   const sending = useSyncExternalStore(subscribeDrafts, () => !!commentId && isReviewSending(reviewId));
   const field = useId();
   const [error, setError] = useState<{ message: string; showCurrentAnswer: boolean }>();
@@ -414,7 +416,7 @@ function DraftComposer({
       </div>
       <div className="em-card__foot em-composer__foot">
         {!anchored && (
-          <span className="em-composer__hint">
+          <span className={suggested ? "em-composer__hint invisible" : "em-composer__hint"}>
             <Icon icon={Lock} size={12} />
             Draft kept in this browser
           </span>
