@@ -238,6 +238,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
       const handlers = orderedHandlers(registry.entries);
       for (const entry of handlers) {
         if (layer === "inbox-sheet" && !entry.inboxSheet) continue;
+        if (layer === "thread-sheet" && entry.command !== "thread.resolve") continue;
         const key = settings ? settings.keys.commands[entry.command].value : SHORTCUT_DEFAULTS[entry.command];
         if (!matchesShortcut(event, key) || !entry.when()) continue;
         if (event.repeat) {

@@ -1,5 +1,32 @@
 import { expect, test } from "vitest";
-import { Placement, UnplacedReason } from "./index.ts";
+import { addressedIn, Placement, UnplacedReason } from "./index.ts";
+
+const fixed = { author: "agent", outcome: "fixed", createdAt: 20 } as const;
+const gone = (seq: number, reason: UnplacedReason = "block-gone") => ({ seq, createdAt: seq * 10, reason });
+
+test("the first continuous loss after Fixed includes a publish in the same millisecond", () => {
+  const history = [gone(5, "lines-gone"), gone(4, "file-gone"), gone(3, "topic-gone"), gone(2)];
+  expect(addressedIn(5, [fixed], history)).toBe(2);
+  expect(addressedIn(5, [{ ...fixed, createdAt: 21 }], history)).toBe(3);
+  expect(addressedIn(5, [{ ...fixed, createdAt: 51 }], history)).toBeUndefined();
+  // Clock changes do not break a continuous run of gone text.
+  expect(addressedIn(5, [fixed], [{ ...gone(5), createdAt: 19 }, gone(4)])).toBe(4);
+});
+
+test("ambiguous, missing and placed revisions interrupt a run of gone text", () => {
+  for (const gap of [[gone(3, "ambiguous")], [gone(3, "not-placed")], []]) {
+    expect(addressedIn(3, [fixed], [...gap, gone(2)])).toBeUndefined();
+    expect(addressedIn(4, [fixed], [gone(4), ...gap, gone(2)])).toBe(4);
+  }
+});
+
+test("only the last agent reply in insertion order determines whether the text was fixed", () => {
+  const others = (["user", "contributor"] as const).map((author) => ({ author, outcome: null, createdAt: 40 }));
+  expect(addressedIn(2, others, [gone(2)])).toBeUndefined();
+  expect(addressedIn(2, [fixed, ...others], [gone(2)])).toBe(2);
+  for (const outcome of ["declined", "held", "explained", null] as const)
+    expect(addressedIn(2, [fixed, { ...fixed, outcome, createdAt: 10 }], [gone(2)])).toBeUndefined();
+});
 
 test.each([
   { kind: "writeup-span", blockId: "overview-1234abcd", start: 0, end: 5 },

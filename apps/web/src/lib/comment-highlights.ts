@@ -2,6 +2,31 @@ type Reader = { blocks: Map<string, Range>[]; activeThreadId?: string; openThrea
 type Card = { threadId: string | null; hovered: boolean; active: boolean; onActivity?: (active: boolean) => void };
 const readers = new Set<Reader>();
 const cards = new Map<HTMLElement, Card>();
+const focusListeners = new Set<() => void>();
+let focusedCard: HTMLElement | undefined;
+// Only the palette that took focus from this exact card can still target it.
+const paletteCards = new WeakMap<Element, HTMLElement>();
+
+export function rememberPaletteCard(palette: Element, opener: HTMLElement | null) {
+  const card = opener?.closest<HTMLElement>("[data-thread-card]");
+  if (card) paletteCards.set(palette, card);
+  else paletteCards.delete(palette);
+}
+
+export function shortcutCard() {
+  const active = document.activeElement;
+  const card = active?.closest<HTMLElement>("[data-thread-card]");
+  if (card) return card;
+  const dialog = active?.closest('[role="dialog"]');
+  return dialog ? paletteCards.get(dialog) : undefined;
+}
+
+export function subscribeCardFocus(listener: () => void) {
+  focusListeners.add(listener);
+  return () => {
+    focusListeners.delete(listener);
+  };
+}
 let activeCardThreads = new Set<string>();
 const normalName = "recense-comment";
 const activeName = "recense-comment-active";
@@ -18,6 +43,8 @@ export function supportsCommentHighlights() {
 
 function reconcileCards() {
   const next = new Set<string>();
+  const target = shortcutCard();
+  const current = target && cards.has(target) ? target : undefined;
   for (const [card, state] of cards) {
     const focused = card.contains(card.ownerDocument.activeElement);
     // Chromium can lose :focus-within on slotted ancestors when Pierre replaces
@@ -31,6 +58,10 @@ function reconcileCards() {
     }
   }
   activeCardThreads = next;
+  if (current !== focusedCard) {
+    focusedCard = current;
+    for (const listener of focusListeners) listener();
+  }
 }
 
 function activeThreadIds() {

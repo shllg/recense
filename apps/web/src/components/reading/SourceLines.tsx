@@ -18,6 +18,7 @@ import {
 } from "react";
 import { ComposerVisibilityContext } from "../../lib/composer-owner.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import type { ChangeRequest } from "../status/ChangedMarker.tsx";
 import { AnchoredComposer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import type { ReaderProps } from "./BlockReader.tsx";
@@ -109,6 +110,7 @@ export const SourceLines = memo(function SourceLines({
   required,
   target,
   byEnd,
+  requests,
   marked,
   changes,
   level,
@@ -129,6 +131,7 @@ export const SourceLines = memo(function SourceLines({
   selectionEnd?: number;
   target: SourceLinesTarget | null;
   byEnd: Map<number, RevisionView["threads"]>;
+  requests: ReadonlyMap<number, ChangeRequest>;
   marked: Set<number>;
   changes: ReadonlyMap<number, SourceDocChanges[number]>;
   level: ChangeLevel;
@@ -253,7 +256,12 @@ export const SourceLines = memo(function SourceLines({
       );
     if (!grouped && mark?.end === number) {
       rows.push(
-        <SourceMark key={`mark-${mark.start}`} revision={mark.revision} level={level}>
+        <SourceMark
+          key={`mark-${mark.start}`}
+          revision={mark.revision}
+          level={level}
+          request={requests.get(mark.start)}
+        >
           {markedRows}
         </SourceMark>,
       );

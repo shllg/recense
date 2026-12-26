@@ -15,15 +15,17 @@ import { viewportForSpan } from "../../lib/block-ranges.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { docHeading, findDocHeadings } from "../../lib/doc-navigation.ts";
 import { draftKey, editDraftKey, saveDraft } from "../../lib/drafts.ts";
+import { setChangeLevel } from "../../lib/layout-store.ts";
 import { applyAnchor, findAnchor } from "../../lib/reading-position.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { ReviewIssues } from "../../lib/review-issues.ts";
 import { blockAnchor } from "../../lib/selection.ts";
 import { useReadingPosition } from "../../lib/use-reading-position.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
-import { ShortcutHintKeys } from "../../lib/use-shortcut.tsx";
+import { ShortcutHintKeys, ShortcutProvider } from "../../lib/use-shortcut.tsx";
 import { CommentSurface } from "../../test/comment-surface.tsx";
 import { tabTo } from "../../test/tab-to.ts";
+import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { BlockReader, type ReaderGroup } from "./BlockReader.tsx";
 
@@ -130,13 +132,19 @@ function mount(
   threads = [thread],
   groups: ReaderGroup[] = [{ key: "overview", blocks: [block] }],
   jump?: string,
-  options: { resumedBlockId?: string; entry?: ReadingEntry; issues?: ContextType<typeof ReviewIssues> } = {},
+  options: {
+    resumedBlockId?: string;
+    entry?: ReadingEntry;
+    issues?: ContextType<typeof ReviewIssues>;
+    changes?: string[];
+  } = {},
 ) {
+  const revision = options.changes ? 2 : 1;
   const ui = (items: ThreadView[], jumpId?: string) => (
     <BlockReader
       reviewId={thread.id}
-      revision={1}
-      changedBlocks={[]}
+      revision={revision}
+      changedBlocks={options.changes?.map((blockId) => ({ blockId, revision: 2 })) ?? []}
       threads={items}
       groups={groups}
       resumedBlockId={options.resumedBlockId}
@@ -164,6 +172,192 @@ function mount(
 }
 const chip = (count = 1) => screen.getByRole("button", { name: `${count} comment${count === 1 ? "" : "s"}` });
 const dialog = () => screen.getByRole("dialog", { name: "Comment thread" });
+
+const fixed: ThreadView = {
+  ...thread,
+  state: "answered",
+  comments: [
+    ...thread.comments,
+    { id: "agent", author: "agent", body: "Updated", outcome: "fixed", sent: false, sentOn: null },
+  ],
+};
+test.each([false, true])(
+  "a writeup run opens the first unresolved request in passage order in Full and Quiet (phone=%s)",
+  async (small) => {
+    phone = small;
+    const last = { ...block, id: "overview-23456789" };
+    const there = (item: ThreadView, start: number): ThreadView => ({
+      ...item,
+      placement: { status: "placed", location: { kind: "writeup-span", blockId: last.id, start, end: start + 4 } },
+    });
+    const early = there({ ...fixed, id: "early" }, 0);
+    const late = there({ ...fixed, id: "late" }, 8);
+    const first: ThreadView = { ...fixed, state: "resolved" };
+    const view = mount([late, early, first, second], [{ key: "overview", blocks: [block, last] }], undefined, {
+      changes: [block.id, last.id],
+    });
+    const name = "Changed in revision 2. Show the first of 3 comments that asked for this change";
+    const button = screen.getByRole("button", { name });
+    expect(within(button).getByText("Changed in rev 2")).toBeTruthy();
+    fireEvent.click(button);
+    expect(within(dialog()).getByRole("article").id).toBe("thread-early");
+    expect(within(dialog()).getByRole("link", { name: "Changed in revision 2" }).getAttribute("href")).toContain(
+      `#block-${last.id}`,
+    );
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => setChangeLevel("quiet"));
+    const labels = screen.getAllByRole("button", { name });
+    expect(labels).toHaveLength(2);
+    const label = labels[1] as HTMLElement;
+    if (small) {
+      const text = view.container.querySelector(`[data-block-id="${last.id}"]`) as HTMLElement;
+      fireEvent.pointerUp(text, { pointerType: "touch" });
+      expect(label.closest("[data-tapped]")).toBeTruthy();
+      fireEvent.pointerDown(label, { pointerType: "touch" });
+      fireEvent.pointerUp(label, { pointerType: "touch" });
+    } else {
+      act(() => label.focus());
+      expect(label.closest("[data-focused]")).toBeTruthy();
+    }
+    fireEvent.click(label);
+    expect(within(dialog()).getByRole("article").id).toBe("thread-early");
+    act(() => setChangeLevel("off"));
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  },
+);
+
+test("only a revealed Quiet button can intercept the pointer, including on the way from text to label", () => {
+  const css = readFileSync(resolve(import.meta.dirname, "../../styles/reading.css"), "utf8");
+  expect(css).toMatch(/\.em-reading-block__overlay\s*\{[^}]*pointer-events: none/);
+  expect(css).toMatch(
+    /\.em-reading-block__overlay:is\(\[data-focused\], \[data-tapped\]\) > button\s*\{[^}]*pointer-events: auto/,
+  );
+  expect(css).toMatch(/\.em-reading-block__overlay\[data-hovered\] > button\s*\{[^}]*pointer-events: auto/);
+  expect(css).not.toMatch(/\.em-reading-block__overlay > button\s*\{[^}]*pointer-events: auto/);
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  act(() => setChangeLevel("quiet"));
+  mount([fixed], undefined, undefined, { changes: [block.id] });
+  const text = screen.getByText("seed");
+  const label = screen.getByRole("button", { name: /^Changed in revision/ });
+  expect(label.closest("[data-hovered]")).toBeNull();
+  fireEvent.pointerOver(text, { pointerType: "mouse" });
+  fireEvent.pointerOut(text, { pointerType: "mouse", relatedTarget: label });
+  expect(label.parentElement?.hasAttribute("data-hovered")).toBe(true);
+  fireEvent.click(label);
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${fixed.id}`);
+});
+
+test.each([false, true])(
+  "a Markdown marker skips same-revision answers and still opens the first resolved request (phone=%s)",
+  (small) => {
+    phone = small;
+    const path = "garden.md";
+    const doc = (id: string, sentOn: number): ThreadView => ({
+      ...fixed,
+      id,
+      state: "resolved",
+      target: { kind: "doc-span", path, blockId: block.id, quote: "seed", prefix: "Plant a ", suffix: " today." },
+      placement: { status: "placed", location: { kind: "doc-span", path, blockId: block.id, start: 8, end: 12 } },
+      comments: fixed.comments.map((c) => (c.author === "user" ? { ...c, sentOn } : c)),
+    });
+    const now = doc("now", 2);
+    const view = mount([now], [{ key: "doc", blocks: [block], path }], undefined, { changes: [block.id] });
+    expect(screen.getByText("Changed in rev 2").closest("button")).toBeNull();
+    view.update([now, doc("then", 1)]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Changed in revision 2. Show the comment that asked for this change" }),
+    );
+    expect(within(dialog()).getByRole("article").id).toBe("thread-then");
+    expect(within(dialog()).getByRole("button", { name: "Reopen" })).toBeTruthy();
+  },
+);
+
+function mountResolveCards() {
+  client.setQueryDefaults(["settings"], { enabled: false });
+  render(
+    <QueryClientProvider client={client}>
+      <CommentSurface>
+        <ShortcutProvider>
+          <BlockReader
+            reviewId={thread.id}
+            revision={2}
+            changedBlocks={[]}
+            threads={[thread]}
+            groups={[{ key: "overview", blocks: [block] }]}
+          />
+          <ThreadCard reviewId={thread.id} revision={2} thread={second} changedBlocks={[]} surface="diff" />
+          <ThreadCard
+            reviewId={thread.id}
+            revision={2}
+            thread={{ ...second, id: "done", state: "resolved" }}
+            changedBlocks={[]}
+            surface="diff"
+          />
+        </ShortcutProvider>
+      </CommentSurface>
+    </QueryClientProvider>,
+  );
+}
+
+test("r resolves only the focused inline card and keeps focus there", async () => {
+  const pending = Promise.withResolvers<Response>();
+  const fetcher = vi.fn(() => pending.promise);
+  vi.stubGlobal("fetch", fetcher);
+  mountResolveCards();
+  const press = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "r" });
+  expect(press()).toBe(true);
+  const inline = screen.getByRole("button", { name: "Resolve" });
+  expect(inline.hasAttribute("aria-keyshortcuts")).toBe(false);
+  fireEvent.click(chip());
+  const popover = within(dialog()).getByRole("button", { name: "Resolve" });
+  expect(popover.getAttribute("aria-keyshortcuts")).toBe("R");
+  act(() => screen.getByRole("button", { name: "Reopen" }).focus());
+  expect(press()).toBe(true);
+  expect(popover.hasAttribute("aria-keyshortcuts")).toBe(false);
+  const card = inline.closest("article") as HTMLElement;
+  expect(card.getAttribute("tabindex")).toBe("-1");
+  act(() => card.focus());
+  expect(inline.getAttribute("aria-keyshortcuts")).toBe("R");
+  expect(press()).toBe(false);
+  await waitFor(() => expect(inline.hasAttribute("disabled")).toBe(true));
+  expect(inline.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(press()).toBe(true);
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  await waitFor(() => expect(inline.getAttribute("aria-keyshortcuts")).toBe("R"));
+  expect(document.activeElement).toBe(card);
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+    `/api/v1/threads/${second.id}/resolve`,
+    expect.objectContaining({ method: "POST" }),
+  );
+});
+
+test("r resolves the open thread without closing the popover", async () => {
+  const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetcher);
+  mountResolveCards();
+  fireEvent.click(chip());
+  expect(fireEvent.keyDown(dialog(), { key: "r" })).toBe(false);
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+    `/api/v1/threads/${thread.id}/resolve`,
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
+});
+
+test("a failed r shows the error in the open card", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ error: { code: "not_found", message: "Cannot resolve this thread." } }, { status: 404 }),
+  );
+  mountResolveCards();
+  fireEvent.click(chip());
+  const card = within(dialog()).getByRole("article");
+  expect(fireEvent.keyDown(dialog(), { key: "r" })).toBe(false);
+  expect((await within(card).findByRole("alert")).textContent).toBe("Cannot resolve this thread.");
+  expect(within(dialog()).getByRole("article")).toBe(card);
+  expect(document.querySelector("[data-recense-toast]")?.childElementCount).toBe(0);
+});
 
 test("a picked heading copies its section link and its saved thread opens on that heading", async () => {
   const heading = {
@@ -236,6 +430,34 @@ test.each(["diagram", "unmapped", "unsupported"])("a %s thread has a chip at its
   mount([item], [{ key: "overview", blocks: [value] }]);
   expect(chip().style.top).toBe("100px");
 });
+test("after a Changed marker closes, period and Escape return to the new thread's chip", () => {
+  client.setQueryDefaults(["settings"], { enabled: false });
+  render(
+    <QueryClientProvider client={client}>
+      <CommentSurface>
+        <ShortcutProvider>
+          <BlockReader
+            reviewId={thread.id}
+            revision={2}
+            changedBlocks={[{ blockId: block.id, revision: 2 }]}
+            threads={[fixed, second]}
+            groups={[{ key: "overview", blocks: [block] }]}
+          />
+        </ShortcutProvider>
+      </CommentSurface>
+    </QueryClientProvider>,
+  );
+  const marker = screen.getByRole("button", { name: /^Changed in revision/ });
+  fireEvent.click(marker);
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${fixed.id}`);
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(marker);
+  fireEvent.keyDown(marker, { key: "." });
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${second.id}`);
+  fireEvent.keyDown(dialog(), { key: "Escape" });
+  expect(document.activeElement === chip(2)).toBe(true);
+});
+
 test("opening a chip inserts no card into the block flow and Escape restores chip focus", () => {
   const view = mount();
   const blockNode = view.container.querySelector("[data-block-id]");

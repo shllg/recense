@@ -26,6 +26,7 @@ export type DownloadThreadInput = {
   placement: Placement;
   state: ThreadState;
   createdOn: number;
+  addressedIn?: number;
   comments: DownloadComment[];
 };
 export type DownloadThread = {
@@ -166,7 +167,11 @@ export function routeDownloadThreads(input: {
 
     if (placement.status === "unplaced") {
       thread.where = whereLabel(target, titles);
-      const reason = hiddenTarget ? hiddenNote : unplacedReason(target.kind, placement.reason);
+      const reason = hiddenTarget
+        ? hiddenNote
+        : item.addressedIn
+          ? `Addressed in revision ${item.addressedIn}.`
+          : unplacedReason(target.kind, placement.reason);
       thread.note = item.createdOn === input.seq ? reason : `${reason} Made on revision ${item.createdOn}.`;
       home.end.push(thread);
       continue;

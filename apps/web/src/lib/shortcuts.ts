@@ -49,6 +49,7 @@ export const shortcutLabels: Record<ShortcutCommand, string> = {
   "thread.next": "Next comment",
   "thread.previous": "Previous comment",
   "thread.comment": "Comment on the picked paragraph or selection",
+  "thread.resolve": "Resolve comment",
   "review.instructions": "Write the Send instructions",
   "review.approve": "Approve",
   "review.snooze": "Snooze",
@@ -257,13 +258,20 @@ export function hasOpenOverlay() {
   return [...document.querySelectorAll(overlaySelector)].some(isOpenOverlay);
 }
 
-export function shortcutLayer(): "app" | "inbox-sheet" | null {
+export function shortcutLayer(): "app" | "inbox-sheet" | "thread-sheet" | null {
   let hasInboxSheet = false;
+  const sheet = document.activeElement?.closest("[data-thread-card]")?.closest('[role="dialog"]');
+  let hasThreadSheet = false;
   for (const overlay of document.querySelectorAll(overlaySelector)) {
     if (!isOpenOverlay(overlay)) continue;
+    if (overlay === sheet) {
+      hasThreadSheet = true;
+      continue;
+    }
     if (!overlay.hasAttribute("data-inbox-keys")) return null;
     hasInboxSheet = true;
   }
+  if (hasThreadSheet) return hasInboxSheet ? null : "thread-sheet";
   return hasInboxSheet ? "inbox-sheet" : "app";
 }
 

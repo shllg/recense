@@ -153,15 +153,29 @@ test("config keys normalize uppercase letters and any case of shift plus a lette
     expect(normalizeShortcutKey(key)).toBeUndefined();
 });
 
+test.each(["unknown command", "missing command", "unknown clashWith"])(
+  "shortcut responses tolerate version skew (%s) while known values and updates stay strict",
+  (change) => {
+    const keys = defaultKeys();
+    const resolve = keys.commands["thread.resolve"];
+    const commands: Record<string, unknown> = { ...keys.commands };
+    if (change === "missing command") delete commands["thread.resolve"];
+    if (change === "unknown command") commands["future.command"] = { future: true };
+    if (change === "unknown clashWith") commands["thread.resolve"] = { ...resolve, clashWith: "future.command" };
+    expect(KeysSetting.parse({ ...keys, commands })).toEqual(keys);
+    const invalid = { ...commands, "thread.resolve": { ...resolve, value: "invalid" } };
+    expect(KeysSetting.safeParse({ ...keys, commands: invalid }).success).toBe(false);
+    expect(SettingsUpdate.safeParse({ keys: { "future.command": { key: "r" } } }).success).toBe(false);
+  },
+);
+
 test("shortcut views contain every command and distinguish missing bindings from off", () => {
   expect(ShortcutCommand.options).toEqual(Object.keys(SHORTCUT_DEFAULTS));
   expect(ShortcutCommand.options.at(-1)).toBe("palette.open");
   expect(SHORTCUT_DEFAULTS["palette.open"]).toBe("mod+shift+p");
   const keys = defaultKeys();
   expect(KeysSetting.parse(keys)).toEqual(keys);
-  const { "inbox.next": next, ...rest } = keys.commands;
-  expect(KeysSetting.safeParse({ ...keys, commands: rest }).success).toBe(false);
-  expect(KeysSetting.safeParse({ ...keys, commands: { ...keys.commands, unknown: next } }).success).toBe(false);
+  const next = keys.commands["inbox.next"];
   const off = { ...next, value: null, file: null, override: null };
   expect(
     KeysSetting.parse({ ...keys, commands: { ...keys.commands, "inbox.next": off } }).commands["inbox.next"],
@@ -271,13 +285,19 @@ test("approved review limits include both bounds and reject invalid values", () 
 
 test("comment stepping defaults, enum order and documented commands agree", () => {
   const commands = Object.keys(SHORTCUT_DEFAULTS);
-  expect(commands.slice(commands.indexOf("file.toggleViewed") + 1, commands.indexOf("file.toggleViewed") + 4)).toEqual([
+  expect(commands.slice(commands.indexOf("file.toggleViewed") + 1, commands.indexOf("review.instructions"))).toEqual([
     "thread.next",
     "thread.previous",
     "thread.comment",
+    "thread.resolve",
   ]);
   expect(ShortcutCommand.options).toEqual(commands);
-  expect(SHORTCUT_DEFAULTS).toMatchObject({ "thread.next": ".", "thread.previous": ",", "thread.comment": "c" });
+  expect(SHORTCUT_DEFAULTS).toMatchObject({
+    "thread.next": ".",
+    "thread.previous": ",",
+    "thread.comment": "c",
+    "thread.resolve": "r",
+  });
   const api = readFileSync(new URL("../../../docs/api.md", import.meta.url), "utf8");
   for (const [command, key] of Object.entries(SHORTCUT_DEFAULTS)) {
     expect(api).toContain(`| \`${command}\` | \`${key}\` |`);

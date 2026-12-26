@@ -2194,6 +2194,75 @@ function threadLayout(phone: boolean) {
   }));
 }
 
+test("highlight sends the highest Send before the latest agent reply and refreshes resolved alone", () => {
+  const view = mount();
+  view.message({ type: "recense:ready" });
+  const reply = { id: "agent", author: "agent", body: "Updated", sent: false, sentOn: null } as const;
+  const send = (sentOn: number) => ({
+    id: String(sentOn),
+    author: "user" as const,
+    body: "Please revise",
+    sent: true,
+    sentOn,
+  });
+  const answered: ThreadView = { ...thread, comments: [...thread.comments, reply, send(4), send(3), reply, send(5)] };
+  view.update([laterThread, answered]);
+  expect(view.post).toHaveBeenCalledWith(
+    {
+      type: "recense:highlight",
+      anchors: [
+        { threadId: id, ...anchor, asked: { on: 4, resolved: false } },
+        { threadId: laterThread.id, ...anchor },
+      ],
+    },
+    "*",
+  );
+  view.update([laterThread, { ...answered, state: "resolved" }]);
+  expect(view.post.mock.calls.at(-1)?.[0].anchors[0].asked).toEqual({ on: 4, resolved: true });
+  view.update([{ ...answered, comments: [reply, send(2)] }]);
+  expect(view.post.mock.calls.at(-1)?.[0].anchors).toStrictEqual([{ threadId: id, ...anchor }]);
+});
+
+test.each(["sheet", "popover"])("r resolves the selected HTML thread and keeps the %s open", async (surface) => {
+  threadLayout(false);
+  render(
+    <QueryClientProvider client={client}>
+      <CommentSurface>
+        <ShortcutProvider>
+          <FrameContent values={[laterThread, thread]} />
+        </ShortcutProvider>
+      </CommentSurface>
+    </QueryClientProvider>,
+  );
+  const sheet = screen.getByRole("dialog", { name: "Comments" });
+  const [first, last] = within(sheet).getAllByRole("article");
+  if (!first || !last) throw new Error("Missing comments");
+  if (surface === "sheet") act(() => last.focus());
+  else {
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(sheet.isConnected).toBe(false));
+    const frame = frameByTitle();
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage: vi.fn() } });
+    const message = (data: unknown) =>
+      fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data }));
+    message({ type: "recense:ready" });
+    message(clickThread(id));
+    message({ type: "recense:thread-rect", threadId: id, rect: null });
+  }
+  const dialog = surface === "sheet" ? sheet : screen.getByRole("dialog", { name: "Comment thread" });
+  const card = surface === "sheet" ? last : within(dialog).getByRole("article");
+  expect(within(card).getByRole("button", { name: "Resolve" }).getAttribute("aria-keyshortcuts")).toBe("R");
+  expect(fireEvent.keyDown(surface === "sheet" ? card : dialog, { key: "r" })).toBe(false);
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  const threadId = surface === "sheet" ? laterThread.id : id;
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+    `/api/v1/threads/${threadId}/resolve`,
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(dialog.isConnected).toBe(true);
+  expect(dialog.contains(card)).toBe(true);
+});
+
 test("the desktop thread waits for its first rect and anchors a missing box at the visible frame top", () => {
   threadLayout(false);
   const view = mount();
@@ -2410,6 +2479,8 @@ test("in a read-only HTML doc the thread buttons and keys step in placement orde
     message({ type: "recense:thread-rect", threadId, rect: null });
     const dialog = within(screen.getByRole("dialog", { name: "Comment thread" }));
     expect(dialog.getByRole("article").id).toBe(`thread-${threadId}`);
+    expect(dialog.queryByRole("button", { name: /^(Resolve|Reopen)$/ })).toBeNull();
+    expect(step("r")).toBe(true);
     expect(dialog.getByRole("status").textContent).toBe(count);
     post.mockClear();
   };

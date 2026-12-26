@@ -4,6 +4,7 @@ import { closeCardFor, showCard, startCards } from "./card.ts";
 import {
   changed,
   hideQuietLabel,
+  isChangeLabelHost,
   onChangeFocus,
   onChangeLayout,
   onChangePointer,
@@ -146,6 +147,13 @@ function fragmentTarget(fragment: string, link: Element) {
   }
   return null;
 }
+// Labels can sit inside the document's own links. Cancel their default navigation in
+// capture, before either link handling or the bubbling passage click can run.
+function docClickPath(event: MouseEvent) {
+  const path = dom(window.Event.prototype, "composedPath", event);
+  if (!path.some(isChangeLabelHost)) return path;
+  dom(window.Event.prototype, "preventDefault", event);
+}
 let pointerType = "";
 listen(
   document,
@@ -170,8 +178,8 @@ listen(
     const touch = ((event as PointerEvent).pointerType || pointerType) === "touch";
     pointerType = "";
     if (event.defaultPrevented || event.button !== 0) return;
-    const path = dom(window.Event.prototype, "composedPath", event);
-    if (path.some(isPdfHost)) return;
+    const path = docClickPath(event);
+    if (!path || path.some(isPdfHost)) return;
     const link = path.find((node): node is Element => node instanceof window.Element && linkHref(node) !== null);
     const issue = link && issueLinks.get(link);
     if (link && issue !== undefined) {
@@ -255,8 +263,9 @@ listen(
   "auxclick",
   (event) => {
     if (event.defaultPrevented || event.button !== 1) return;
-    const path = dom(window.Event.prototype, "composedPath", event);
-    const link = path.find((node): node is Element => node instanceof window.Element && linkHref(node) !== null);
+    const link = docClickPath(event)?.find(
+      (node): node is Element => node instanceof window.Element && linkHref(node) !== null,
+    );
     const issue = link && issueLinks.get(link);
     if (!link || issue === undefined) return;
     dom(window.Event.prototype, "preventDefault", event);

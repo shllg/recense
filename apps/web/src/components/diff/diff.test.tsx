@@ -829,6 +829,35 @@ test.each(["elementId", "target"] as const)("topic %s jumps to its first A to Z 
   expect(within(restored).getByRole("button", { name: "Expand topic" })).toBeTruthy();
 });
 
+test.each([false, true])("the diff separates addressed and lost comments (phone=%s)", async (phone) => {
+  vi.stubGlobal("matchMedia", () => ({ matches: !phone, addEventListener() {}, removeEventListener() {} }));
+  const first: ThreadView = {
+    ...placedThread(
+      { kind: "lines", path: "source.ts", side: "new", start: 1, end: 1, lines: ["old line"], before: [], after: [] },
+      "Rewrite this",
+    ),
+    state: "answered",
+    createdOn: 1,
+    addressedIn: 2,
+    placement: { status: "unplaced", reason: "lines-gone" },
+    comments: [
+      { id: "sent", author: "user", body: "Rewrite this", sent: true, sentOn: 1 },
+      { id: "answer", author: "agent", body: "Done", outcome: "fixed", sent: false, sentOn: null },
+    ],
+  };
+  const lost: ThreadView = {
+    ...placedThread({ kind: "file", path: "gone.ts" }, "File question"),
+    placement: { status: "unplaced", reason: "file-gone" },
+  };
+  await mount(revision([file("source.ts", { flag: "binary" })], { threads: [lost, first] }));
+  const addressed = screen.getByRole("region", { name: "Addressed comments" });
+  expect(within(addressed).getByText("old line")).toBeTruthy();
+  expect(within(addressed).getByText("Addressed in rev 2")).toBeTruthy();
+  const unplaced = screen.getByRole("region", { name: "Unplaced comments" });
+  expect(within(unplaced).queryByText("Rewrite this")).toBeNull();
+  expect(within(unplaced).getByText("File question")).toBeTruthy();
+});
+
 test("A to Z keeps placed topic threads in topic order between unplaced comments and files", async () => {
   layoutStore.update({ fileOrder: "path" });
   const first = placedThread({ kind: "topic", slug: "first" }, "First discussion");

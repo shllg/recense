@@ -1,10 +1,12 @@
-import type { RevisionView, SourceDocChanges, SourceLinesTarget } from "@recense/contract";
-import { Fragment, memo, useCallback, useMemo, useRef, useState } from "react";
+import type { RevisionView, SourceDocChanges, SourceLinesTarget, ThreadView } from "@recense/contract";
+import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { changeRequest } from "../../lib/comments.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { draftKey } from "../../lib/drafts.ts";
 import { useChangeLevel } from "../../lib/layout-store.ts";
 import { linesErrorMessage } from "../../lib/line-context.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import type { ReaderProps } from "./BlockReader.tsx";
 import { SourceLines } from "./SourceLines.tsx";
 import { SourceMark } from "./SourceMark.tsx";
@@ -61,10 +63,25 @@ export const SourceView = memo(function SourceView({
   const opener = useRef<HTMLButtonElement | null>(null);
   const [target, setTarget] = useState<SourceLinesTarget | null>(null);
   const [error, setError] = useState("");
+  const [focus, setFocus] = useState<{ id: string; end: number }>();
+  const showThread = useCallback((thread: ThreadView) => {
+    if (thread.placement.status === "placed" && thread.placement.location.kind === "source-lines")
+      setFocus({ id: thread.id, end: thread.placement.location.end });
+  }, []);
+  // The target may be in a placeholder chunk. Focus only after its rows mount.
+  useLayoutEffect(() => {
+    if (!focus || !root.current) return;
+    const card = root.current.querySelector<HTMLElement>(`[id="thread-${CSS.escape(focus.id)}"]`);
+    if (card) {
+      focusReadingTarget(card);
+      card.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [focus]);
   const texts = useMemo(() => doc.lines.map((line) => line.map((token) => token.text).join("")), [doc.lines]);
   const { groups, byLine } = useMemo(() => sourceGroups(doc.lines, doc.changes), [doc.lines, doc.changes]);
-  const { byEnd, marked, active, requiredChunks } = useMemo(() => {
+  const { byEnd, marked, active, requiredChunks, requests } = useMemo(() => {
     const byEnd = new Map<number, RevisionView["threads"]>();
+    const byMark = new Map<SourceDocChanges[number], RevisionView["threads"]>();
     const marked = new Set<number>();
     const active = new Set<number>();
     const requiredChunks = new Set<number>();
@@ -77,12 +94,31 @@ export const SourceView = memo(function SourceView({
       byEnd.set(location.end, group);
       for (let line = location.start; line <= location.end; line++) {
         marked.add(line);
+        const mark = byLine.get(line);
+        if (mark && (line === location.start || line === mark.start)) {
+          const candidates = byMark.get(mark) ?? [];
+          candidates.push(thread);
+          byMark.set(mark, candidates);
+        }
         if (thread.id === activeThreadId || thread.id === threadJump?.threadId) requiredChunks.add(chunkStart(line));
         if (thread.id === activeThreadId) active.add(line);
       }
     }
-    return { byEnd, marked, active, requiredChunks };
-  }, [threads, doc.path, texts.length, activeThreadId, threadJump?.threadId]);
+    const start = (thread: ThreadView) =>
+      thread.placement.status === "placed" && thread.placement.location.kind === "source-lines"
+        ? thread.placement.location.start
+        : 0;
+    const requests = new Map<number, NonNullable<ReturnType<typeof changeRequest>>>();
+    for (const [mark, candidates] of byMark) {
+      const request = changeRequest(
+        candidates.sort((a, b) => start(a) - start(b)),
+        mark.revision,
+        showThread,
+      );
+      if (request) requests.set(mark.start, request);
+    }
+    return { byEnd, marked, active, requiredChunks, requests };
+  }, [threads, doc.path, texts.length, activeThreadId, threadJump?.threadId, byLine, showThread]);
   const select = useCallback(
     (line: number, extend: boolean, button: HTMLButtonElement) => {
       if (readOnly) return;
@@ -135,7 +171,12 @@ export const SourceView = memo(function SourceView({
                   key={start}
                   lines={lines}
                   start={start}
-                  required={!!selected || requiredChunks.has(chunkStart(start))}
+                  required={
+                    !!selected ||
+                    requiredChunks.has(chunkStart(start)) ||
+                    (!!focus && focus.end >= start && focus.end <= end)
+                  }
+                  requests={requests}
                   changes={byLine}
                   level={group.mark || labels ? level : "off"}
                   labels={level === "off" ? 0 : labels}
@@ -157,7 +198,12 @@ export const SourceView = memo(function SourceView({
               );
             });
             return group.mark ? (
-              <SourceMark key={group.start} revision={group.mark.revision} level={level}>
+              <SourceMark
+                key={group.start}
+                revision={group.mark.revision}
+                level={level}
+                request={requests.get(group.start)}
+              >
                 {chunks}
               </SourceMark>
             ) : (

@@ -8,6 +8,7 @@ import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { useCommentSurface } from "../../lib/comment-offer.tsx";
 import { draftKey, saveDraft } from "../../lib/drafts.ts";
 import { ReadOnlyReview } from "../../lib/read-only-review.ts";
+import { ShortcutProvider } from "../../lib/use-shortcut.tsx";
 import { CommentSurface } from "../../test/comment-surface.tsx";
 import { FixturePdf } from "../../test/pdf.ts";
 import { tabTo } from "../../test/tab-to.ts";
@@ -47,18 +48,20 @@ function Viewer({
       <button ref={opener} type="button" onClick={() => setOpen(true)}>
         Open comments
       </button>
-      <PdfDoc
-        reviewId={id}
-        revision={1}
-        doc={{ ...doc, pages }}
-        threads={threads}
-        navigation={navigation}
-        changedBlocks={[]}
-        composerOpen={composerOpen}
-        commentsOpen={open}
-        onCommentsOpenChange={onCommentsOpenChange ?? setOpen}
-        returnFocus={() => opener.current}
-      />
+      <ShortcutProvider>
+        <PdfDoc
+          reviewId={id}
+          revision={1}
+          doc={{ ...doc, pages }}
+          threads={threads}
+          navigation={navigation}
+          changedBlocks={[]}
+          composerOpen={composerOpen}
+          commentsOpen={open}
+          onCommentsOpenChange={onCommentsOpenChange ?? setOpen}
+          returnFocus={() => opener.current}
+        />
+      </ShortcutProvider>
     </CommentSurface>
   );
 }
@@ -302,6 +305,30 @@ test("the viewer marks a missing page unplaced when the server had no page count
   expect(within(sheet).queryByRole("button", { name: "Show page 3" })).toBeNull();
   expect(state().marks).toEqual([]);
   expect(jumps()).toEqual([]);
+});
+
+test("r resolves only the focused PDF card and keeps the Comments sheet open", async () => {
+  const sent = { ...thread, comments: thread.comments.map((comment) => ({ ...comment, sent: true, sentOn: 1 })) };
+  const { load } = mount({ threads: [sent, { ...sent, id: "next" }] });
+  await load();
+  const pending = Promise.withResolvers<Response>();
+  const fetcher = vi.fn(() => pending.promise);
+  vi.stubGlobal("fetch", fetcher);
+  fireEvent.click(screen.getByText("Open comments"));
+  const sheet = await screen.findByRole("dialog", { name: "Comments" });
+  const card = within(sheet).getAllByRole("article")[1] as HTMLElement;
+  act(() => card.focus());
+  expect(fireEvent.keyDown(card, { key: "r" })).toBe(false);
+  const resolve = within(card).getByRole("button", { name: "Resolve" });
+  await waitFor(() => expect(resolve.hasAttribute("disabled")).toBe(true));
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  await waitFor(() => expect(resolve.hasAttribute("disabled")).toBe(false));
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+    "/api/v1/threads/next/resolve",
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(sheet.isConnected).toBe(true);
+  expect(document.activeElement).toBe(card);
 });
 
 test("read-only PDFs still open marks, sorted and focused on the first thread for the page", async () => {

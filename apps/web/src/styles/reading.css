@@ -340,12 +340,18 @@
   .em-reading-block__overlay[data-tapped] {
     opacity: 1;
   }
+  .em-reading-block__overlay:is([data-focused], [data-tapped]) > button {
+    pointer-events: auto;
+  }
   @media (hover: hover) and (pointer: fine) {
     .em-writeup-pair:has([data-block-actions]) {
       column-gap: 48px;
     }
     .em-reading-block__overlay[data-hovered] {
       opacity: 1;
+    }
+    .em-reading-block__overlay[data-hovered] > button {
+      pointer-events: auto;
     }
   }
   .em-reading-block:has(> .em-reading-block__marker) > .em-prose > :is(h2, h3, h4):first-child {

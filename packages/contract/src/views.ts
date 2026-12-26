@@ -395,6 +395,7 @@ export const ThreadView = z
     state: ThreadState,
     placement: Placement,
     createdOn: z.int().positive(),
+    addressedIn: z.int().positive().optional(),
     questionChanged: z.literal(true).optional(),
     comments: z.array(
       z
@@ -424,6 +425,8 @@ export const ThreadView = z
     ),
   })
   .superRefine((thread, ctx) => {
+    if (thread.addressedIn !== undefined && thread.placement.status !== "unplaced")
+      ctx.addIssue({ code: "custom", path: ["addressedIn"], message: "only unplaced threads can be addressed" });
     const isQuestion = thread.target.kind === "question";
     if (!isQuestion && thread.questionChanged)
       ctx.addIssue({

@@ -14,7 +14,7 @@ import {
   Window,
 } from "happy-dom";
 import dynamicIconImports from "lucide-react/dynamicIconImports.mjs";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { HTML_PART_TAGS, htmlPartTexts } from "../../../packages/core/src/html-parts.ts";
 import { parseDocHtml } from "../../../packages/core/src/place/html.ts";
 import { normalizeText } from "../../../packages/core/src/render/normalize.ts";
@@ -52,6 +52,16 @@ function bridge(html: string, prepare?: (window: Window) => void) {
   for (const prototype of [window.Element.prototype, window.Text.prototype])
     if (!("assignedSlot" in prototype))
       Object.defineProperty(prototype, "assignedSlot", { configurable: true, get: () => null });
+  // The bridge reads geometry from Element, which happy-dom puts on HTMLElement.
+  for (const name of ["clientWidth", "clientHeight", "clientLeft", "clientTop"] as const) {
+    const metric = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, name);
+    if (metric && !(name in window.Element.prototype)) {
+      Object.defineProperty(window.Element.prototype, name, metric);
+      onTestFinished(() => {
+        Reflect.deleteProperty(window.Element.prototype, name);
+      });
+    }
+  }
   const post = vi.fn();
   const parent = { postMessage: post };
   Object.defineProperty(window, "parent", { value: parent });
@@ -472,15 +482,396 @@ test("invalid messages and non-parent sources leave the previous marks untouched
   expect(b.labels()).toEqual([label]);
 });
 
-test("Quiet paints thin bars and reveals a visible label only in the overlay; Off and Full replace it", () => {
-  const b = bridge("<p><span>First</span><button>Action</button></p><p>Middle</p><p>Last</p>", (window) => {
-    const matchMedia = window.matchMedia.bind(window);
-    vi.spyOn(window, "matchMedia").mockImplementation((query) => {
-      const media = matchMedia(query);
-      Object.defineProperty(media, "matches", { value: query === "(hover: hover) and (pointer: fine)" });
-      return media;
-    });
+function answered(index: number, quote: string, on = 1, resolved = false) {
+  return {
+    threadId: `00000000-0000-4000-8000-00000000000${index}`,
+    quote,
+    prefix: "",
+    suffix: "",
+    asked: { on, resolved },
+  };
+}
+
+test("labels count matching passages and follow the first unresolved in document order as answers change", () => {
+  const b = bridge("<p>First line</p><p>Second line</p><p>Last line</p>");
+  b.mark(3, 0, 1, 2);
+  const first = answered(1, "First", 1, true);
+  const second = answered(2, "Second");
+  const last = answered(3, "Last");
+  const click = (expected: string, count: number, ...anchors: unknown[]) => {
+    b.message({ type: "recense:highlight", anchors });
+    const button = required(b.rootOf(required(b.labels()[0]))?.querySelector("button"));
+    expect(button.getAttribute("aria-label")).toBe(
+      `Changed in revision 2. Show the first of ${count} comments that asked for this change`,
+    );
+    button.click();
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: expected }, "*");
+  };
+  click(second.threadId, 3, last, second, first);
+  click(last.threadId, 3, last, answered(2, "Second", 1, true), first);
+  click(first.threadId, 3, answered(3, "Last", 1, true), answered(2, "Second", 1, true), first);
+  click(first.threadId, 2, answered(2, "Second", 1, true), first);
+});
+
+test.each(["marks", "highlights"])(
+  "linked labels use the first eligible passage in document order with %s first",
+  (first) => {
+    const b = bridge("<p>Before</p><p>First line</p><p>Second line</p><h2>Reading</h2><h2>Next</h2>");
+    const position = readingPosition(b, () => 300 + b.labels().length * 26);
+    const early = answered(1, "First");
+    const late = answered(2, "Second");
+    const highlight = (...anchors: unknown[]) => b.message({ type: "recense:highlight", anchors });
+    if (first === "marks") b.mark(5, 1, 2);
+    highlight(answered(3, "Before"), late, answered(4, "First line", 2), early);
+    if (first === "highlights") b.mark(5, 1, 2);
+    const button = () => b.rootOf(required(b.labels()[0]))?.querySelector("button");
+    const linked = required(button());
+    expect(linked.type).toBe("button");
+    expect(linked.getAttribute("aria-label")).toContain("Changed in revision 2");
+    expect(linked.textContent).toContain("Changed in rev 2");
+    expect(position()).toEqual({ scroll: 326, fraction: 0.25 });
+    b.message({ type: "recense:show-thread", threadId: late.threadId, reveal: false });
+    highlight(late, answered(1, "First", 0));
+    expect(button()).toBe(linked);
+    linked.click();
+    const clicks = () => b.post.mock.calls.filter(([data]) => data.type === "recense:thread-click");
+    expect(clicks()).toEqual([[{ type: "recense:thread-click", threadId: early.threadId }, "*"]]);
+    highlight(answered(1, "First", 2), late);
+    required(button()).click();
+    expect(clicks().at(-1)?.[0].threadId).toBe(late.threadId);
+    b.mark(5, 1);
+    expect(button()).toBeNull();
+    highlight(early);
+    expect(button()).toBeTruthy();
+    highlight();
+    expect(button()).toBeNull();
+    expect(b.labelText(required(b.labels()[0]))).toBe("Changed in rev 2");
+    expect(position()).toEqual({ scroll: 326, fraction: 0.25 });
+  },
+);
+
+test("a change label reveals the distant passage before posting the click", () => {
+  const scroll = vi.fn();
+  const b = bridge("<p>Start</p><details><summary>More</summary><p>Seeds</p></details>", (window) => {
+    vi.spyOn(window.Element.prototype, "scrollTo").mockImplementation(scroll);
+    const metrics = window.Element.prototype as typeof window.HTMLElement.prototype;
+    vi.spyOn(metrics, "clientWidth", "get").mockReturnValue(320);
+    vi.spyOn(metrics, "clientHeight", "get").mockReturnValue(400);
+    vi.spyOn(window.Range.prototype, "getBoundingClientRect").mockReturnValue(new window.DOMRect(10, 1200, 40, 20));
   });
+  const anchor = answered(1, "Seeds");
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  b.mark(3, 0, 1, 2);
+  const button = required(b.rootOf(required(b.labels()[0]))?.querySelector("button"));
+  b.post.mockClear();
+  scroll.mockClear();
+  button.click();
+  expect(b.query("details").hasAttribute("open")).toBe(true);
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 820, behavior: "instant" });
+  expect(scroll).toHaveBeenCalledBefore(b.post);
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+});
+
+test("an unlinked label inside a doc link still navigates as anchors and marks change", () => {
+  const b = bridge('<a href="other.html"><p>Seeds</p><p>Leaves</p></a>', (window) => {
+    vi.spyOn(window.Node.prototype, "baseURI", "get").mockReturnValue(window.location.href);
+  });
+  const anchor = answered(1, "Seeds");
+  b.message({ type: "recense:docs", paths: ["docs/other.html"] });
+  const clickLabel = (linked: boolean) => {
+    const shadow = required(b.rootOf(required(b.labels()[0])));
+    const label = required(shadow.querySelector(linked ? "button" : "span"));
+    b.post.mockClear();
+    label.dispatchEvent(new b.window.MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+    expect(b.post).toHaveBeenCalledExactlyOnceWith(
+      linked
+        ? { type: "recense:thread-click", threadId: anchor.threadId }
+        : { type: "recense:navigate", path: "docs/other.html", fragment: "" },
+      "*",
+    );
+  };
+  b.mark(2, 0);
+  clickLabel(false);
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  clickLabel(true);
+  b.mark(2, 1);
+  clickLabel(false);
+  b.mark(2, 0);
+  clickLabel(true);
+  b.message({ type: "recense:highlight", anchors: [] });
+  clickLabel(false);
+});
+
+test("a label inside a link only opens its thread and cancels native navigation", () => {
+  const b = bridge('<a href="other.html"><p>Seeds</p></a>', (window) => {
+    vi.spyOn(window.Node.prototype, "baseURI", "get").mockReturnValue(window.location.href);
+  });
+  const anchor = answered(1, "Seeds");
+  b.message({ type: "recense:docs", paths: ["docs/other.html"] });
+  b.query("a").click();
+  expect(b.post).toHaveBeenCalledWith(expect.objectContaining({ type: "recense:navigate" }), "*");
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  b.mark(1, 0);
+  b.message({ type: "recense:show-thread", threadId: anchor.threadId, reveal: false });
+  const button = required(b.rootOf(required(b.labels()[0]))?.querySelector("button"));
+  b.post.mockClear();
+  const click = new b.window.MouseEvent("click", { bubbles: true, cancelable: true, composed: true });
+  button.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(true);
+  expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+  const middle = new b.window.MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true, composed: true });
+  button.dispatchEvent(middle);
+  expect(middle.defaultPrevented).toBe(true);
+  expect(b.post).toHaveBeenCalledOnce();
+});
+
+test("only the button of a linked Full label takes pointer input across its row", () => {
+  const b = bridge("<p>Seeds</p>");
+  b.mark(1, 0);
+  const plain = required(b.labels()[0]);
+  expect(plain.style.pointerEvents).toBe("");
+  expect(required(b.labelSpan(plain)).style.pointerEvents).toBe("");
+  b.message({ type: "recense:highlight", anchors: [answered(1, "Seeds")] });
+  const linked = required(b.labels()[0]);
+  expectStyles(b, linked, { "pointer-events": "none" });
+  expectStyles(b, required(b.rootOf(linked)?.querySelector("button")), { "pointer-events": "auto" });
+});
+
+function coarsePointer(window: Window) {
+  const match = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const media = match(query);
+    Object.defineProperty(media, "matches", { value: query === "(pointer: coarse)" });
+    return media;
+  });
+}
+
+test("Full labels measure together and fit their 40px hit areas at the document top", () => {
+  const b = bridge("<p>Seeds</p><p>Leaves</p><p>Flowers</p>", coarsePointer);
+  const anchors = [answered(1, "Seeds"), answered(2, "Leaves"), answered(3, "Flowers")];
+  b.message({ type: "recense:highlight", anchors });
+  // The last label is at the viewport top only because the document scrolled.
+  b.window.document.documentElement.scrollTop = 80;
+  const tops = [0, 7, 80];
+  const measure = required(b.measure.getMockImplementation());
+  b.measure.mockImplementation(function (this: Element) {
+    if (this.localName !== "button") return measure.call(this);
+    const index = b.labels().findIndex((host) => b.rootOf(host)?.querySelector("button") === this);
+    return new b.window.DOMRect(0, required(tops[index]) - b.window.scrollY, 100, 20);
+  });
+  const marks = tops.map((_, index) => ({ index, revision: index + 2 }));
+  b.message({ type: "recense:changed", parts: 3, marks });
+  const buttons = b.labels().map((host) => required(b.rootOf(host)?.querySelector("button")));
+  expect(buttons).toHaveLength(3);
+  const hits = buttons.map((button, index) => {
+    expectStyles(b, button, { height: "20px" });
+    const hit = required(button.querySelector<HTMLSpanElement>("span:last-child[aria-hidden]"));
+    expectStyles(b, hit, {
+      position: "absolute",
+      left: "0",
+      right: "0",
+      height: "40px",
+      bottom: required(["-20px", "-13px", "-6px"][index]),
+    });
+    return hit;
+  });
+  const reads = b.measure.mock.invocationCallOrder.filter((_, i) =>
+    buttons.some((button) => b.measure.mock.contexts[i] === button),
+  );
+  const writes = b.setStyle.mock.invocationCallOrder.filter(
+    (_, i) =>
+      b.setStyle.mock.calls[i]?.[0] === "bottom" && hits.some((hit) => hit.style === b.setStyle.mock.contexts[i]),
+  );
+  expect(reads).toHaveLength(3);
+  expect(Math.max(...reads)).toBeLessThan(Math.min(...writes));
+  required(hits[0]).click();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchors[0]?.threadId }, "*");
+});
+
+test("a Quiet label keeps its 40px hit area inside the frame as it reaches the top", () => {
+  const b = bridge("<p>Seeds</p>", coarsePointer);
+  b.message({ type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" });
+  const host = required(b.overlay());
+  const anchor = answered(1, "Seeds");
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  const overlay = required(b.rootOf(host));
+  const button = required(overlay.querySelector("button"));
+  const bar = required(overlay.querySelector("div"));
+  b.rect(button, 0, 0, 16);
+  b.rect(bar, 0, -30, 100);
+  button.focus();
+  expectStyles(b, button, { height: "16px", top: "0px" });
+  const hit = required(button.querySelector<HTMLSpanElement>("span:last-child[aria-hidden]"));
+  expectStyles(b, hit, { position: "absolute", left: "0", right: "0", bottom: "-24px", height: "40px" });
+  b.rect(bar, 0, 22, 100);
+  b.window.document.dispatchEvent(new b.window.Event("scroll"));
+  expectStyles(b, hit, { bottom: "-18px" });
+  b.rect(bar, 0, 100, 100);
+  b.window.document.dispatchEvent(new b.window.Event("scroll"));
+  expectStyles(b, hit, { bottom: "-6px" });
+  hit.click();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+});
+
+test.each(["dismissed", "focused"])("an offscreen Quiet button stays tabbable when %s", (state) => {
+  const b = bridge("<p>Seeds</p>");
+  b.message({ type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" });
+  const shadow = required(b.rootOf(required(b.overlay())));
+  b.message({ type: "recense:highlight", anchors: [answered(1, "Seeds")] });
+  const button = required(shadow.querySelector("button"));
+  const bar = required(shadow.querySelector("div"));
+  const scroll = (top: number) => {
+    b.rect(bar, 0, top, 40);
+    b.window.document.dispatchEvent(new b.window.Event("scroll"));
+  };
+  button.focus();
+  expectStyles(b, button, { opacity: "1", "pointer-events": "auto" });
+  scroll(-80);
+  if (state === "dismissed") {
+    button.blur();
+    b.message({ type: "recense:clear-selection" });
+    scroll(80);
+  }
+  expect(button.style.display).toBe("inline-flex");
+  expect(button.tabIndex).toBe(0);
+  expectStyles(b, button, { opacity: "0", "pointer-events": "none" });
+  if (state === "focused") {
+    expect(shadow.activeElement === button).toBe(true);
+    scroll(80);
+  } else button.focus();
+  expect(shadow.activeElement === button).toBe(true);
+  expectStyles(b, button, { opacity: "1", "pointer-events": "auto" });
+});
+
+function linkedRuns(level: string) {
+  const b = bridge("<p>Seeds Sprout</p><p>Leaves</p><p>Flowers</p>");
+  const marks = [0, 1, 2].map((index) => ({ index, revision: index + 2 }));
+  b.message({ type: "recense:changed", parts: 3, marks, level });
+  const shadow = required(b.rootOf(required(b.overlay())));
+  const first = answered(1, "Seeds");
+  const middle = answered(2, "Leaves");
+  const last = answered(3, "Flowers");
+  const highlight = (...anchors: ReturnType<typeof answered>[]) => b.message({ type: "recense:highlight", anchors });
+  const buttons = () =>
+    level === "quiet"
+      ? [...shadow.querySelectorAll("button")]
+      : [...b.window.document.querySelectorAll("p")].flatMap((p) => {
+          const button = b.rootOf(required(p.firstElementChild))?.querySelector("button");
+          return button ? [button] : [];
+        });
+  return { b, first, middle, last, highlight, buttons };
+}
+
+test.each(["full", "quiet"])("changing another %s marker keeps the focused button and run order", (level) => {
+  const { b, first, middle, last, highlight, buttons } = linkedRuns(level);
+  highlight(first, last);
+  const original = buttons();
+  const focused = required(original[1]);
+  const root = focused.getRootNode() as ShadowRoot;
+  focused.focus();
+  highlight(first, middle, last);
+  const updated = buttons();
+  expect(updated).toHaveLength(3);
+  expect(updated[2] === focused).toBe(true);
+  expect(updated[0] === original[0]).toBe(true);
+  expect(root.activeElement === focused).toBe(true);
+  required(updated[1]).click();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: middle.threadId }, "*");
+  highlight(first, last);
+  expect(buttons()[1] === focused).toBe(true);
+  expect(root.activeElement === focused).toBe(true);
+});
+
+test.each(["full", "quiet"])("a changed %s marker hands focus to its replacement without scrolling", (level) => {
+  const { b, first, middle, last, highlight, buttons } = linkedRuns(level);
+  highlight(first, middle, last);
+  const button = required(buttons()[0]);
+  button.focus();
+  const focus = vi.spyOn(b.window.HTMLElement.prototype, "focus");
+  const extra = answered(4, "Sprout");
+  highlight(first, extra, middle, last);
+  const counted = required(buttons()[0]);
+  expect(counted.getAttribute("aria-label")).toContain("first of 2 comments");
+  expect((counted.getRootNode() as ShadowRoot).activeElement === counted).toBe(true);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  highlight(answered(1, "Seeds", 1, true), extra, middle, last);
+  const replacement = required(buttons()[0]);
+  expect((replacement.getRootNode() as ShadowRoot).activeElement === replacement).toBe(true);
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  replacement.click();
+  expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: extra.threadId }, "*");
+});
+
+test("linked Quiet labels stay clickable as the pointer moves from a widget into its closed overlay", () => {
+  const b = bridge("<aside data-recense-widget><p>First</p><p>Second</p></aside><p>Outside</p>", finePointer);
+  const anchor = answered(1, "Second");
+  b.message({ type: "recense:changed", parts: 3, marks: [{ index: 0, revision: 2 }], level: "quiet" });
+  const host = required(b.overlay());
+  const point = (target: Element, type: string, relatedTarget?: Element) => {
+    const event = new b.window.PointerEvent(type, { bubbles: true, pointerType: "mouse" });
+    Object.defineProperty(event, "relatedTarget", { value: relatedTarget });
+    target.dispatchEvent(event);
+  };
+  point(b.query("p"), "pointerover");
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  const button = required(b.rootOf(host)?.querySelector("button"));
+  point(b.query("p"), "pointerout", host);
+  point(host, "pointerover");
+  expectStyles(b, button, { "pointer-events": "auto", opacity: "1" });
+  button.click();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+  point(host, "pointerout", b.query("body > p"));
+  expectStyles(b, button, { "pointer-events": "none", opacity: "0" });
+});
+
+test("linked Quiet labels accept taps only when shown and reveal on keyboard focus", () => {
+  const b = bridge('<p aria-description="Original">Upload</p><p>Other</p>');
+  const marks = { type: "recense:changed", level: "quiet", parts: 2, marks: [{ index: 0, revision: 2 }] };
+  const anchor = answered(1, "Upload");
+  b.message(marks);
+  const host = required(b.overlay());
+  const shadow = required(b.rootOf(host));
+  b.message({ type: "recense:highlight", anchors: [anchor] });
+  expect(host.hasAttribute("aria-hidden")).toBe(false);
+  const button = required(shadow.querySelector("button"));
+  expectStyles(b, button, { "pointer-events": "none", opacity: "0" });
+  button.focus();
+  expectStyles(b, button, { "pointer-events": "auto", opacity: "1" });
+  button.click();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+  b.message({ type: "recense:clear-selection" });
+  expectStyles(b, button, { "pointer-events": "none", opacity: "0" });
+  const tap = (target: Element) => {
+    for (const type of ["pointerdown", "pointerup"])
+      target.dispatchEvent(new b.window.PointerEvent(type, { bubbles: true, composed: true, pointerType: "touch" }));
+  };
+  tap(b.query("p"));
+  tap(button);
+  expectStyles(b, button, { "pointer-events": "auto", opacity: "1" });
+  b.post.mockClear();
+  button.click();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:thread-click", threadId: anchor.threadId }, "*");
+  b.message({ type: "recense:highlight", anchors: [] });
+  expect(shadow.querySelector("button")).toBeNull();
+  expect(host.getAttribute("aria-hidden")).toBe("true");
+  expect(shadow.textContent).toContain("Changed in rev 2");
+  expectStyles(b, required(shadow.querySelector("span")), { "pointer-events": "none" });
+  b.message({ ...marks, level: "off" });
+  expect(shadow.childNodes).toHaveLength(0);
+  expect(b.query("p").getAttribute("aria-description")).toBe("Original");
+});
+
+function finePointer(window: Window) {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const media = matchMedia(query);
+    Object.defineProperty(media, "matches", { value: query === "(hover: hover) and (pointer: fine)" });
+    return media;
+  });
+}
+
+test("Quiet paints thin bars and reveals a visible label only in the overlay; Off and Full replace it", () => {
+  const b = bridge("<p><span>First</span><button>Action</button></p><p>Middle</p><p>Last</p>", finePointer);
   const message = {
     type: "recense:changed",
     parts: 3,
@@ -624,6 +1015,90 @@ test("Quiet restores absent, empty and authored descriptions on reapply, level c
   b.message(message);
   b.message({ ...message, marks: [] });
   expect(values()).toEqual([null, "", original]);
+});
+
+test("Full replaces a removed label when a link arrives", () => {
+  const b = bridge("<p>Seeds</p>");
+  b.mark(1, 0);
+  required(b.labels()[0]).remove();
+  b.message({ type: "recense:highlight", anchors: [answered(1, "Seeds")] });
+  expectLabelTargets(b, ["Seeds"]);
+  expect(b.rootOf(required(b.labels()[0]))?.querySelector("button")).toBeTruthy();
+});
+
+test("Full moves a label out of closed details to the visible changed block when a link arrives", () => {
+  const b = bridge("<details open><summary>Fold</summary><p>Seeds</p></details><p>Leaves</p>");
+  b.mark(3, 1, 2);
+  expectLabelTargets(b, ["Seeds"]);
+  b.query("details").removeAttribute("open");
+  b.hidden.add(b.query("details p"));
+  b.hidden.add(required(b.labels()[0]));
+  b.message({ type: "recense:highlight", anchors: [answered(1, "Leaves")] });
+  expectLabelTargets(b, ["Leaves"]);
+  expect(b.rootOf(required(b.labels()[0]))?.querySelector("button")).toBeTruthy();
+});
+
+test("Full keeps the button order in a summary shared by two runs when the details link changes", () => {
+  const b = bridge("<details open>Seeds Sprout<summary>Fold</summary></details>");
+  const summary = b.query("summary");
+  const fold = answered(1, "Fold", 2);
+  const seeds = answered(2, "Seeds");
+  const sprout = answered(3, "Sprout");
+  b.message({ type: "recense:highlight", anchors: [fold, seeds] });
+  b.message({
+    type: "recense:changed",
+    level: "full",
+    parts: 2,
+    marks: [0, 1].map((index) => ({ index, revision: index + 2 })),
+  });
+  const buttons = () => [...summary.children].map((host) => required(b.rootOf(host)?.querySelector("button")));
+  const order = () => buttons().map((button) => button.querySelector("span[aria-hidden]")?.textContent);
+  expect(order()).toEqual(["Changed in rev 3", "Changed in rev 2"]);
+  const first = buttons()[0];
+  b.message({ type: "recense:highlight", anchors: [fold, sprout] });
+  expect(order()).toEqual(["Changed in rev 3", "Changed in rev 2"]);
+  expect(buttons()[0] === first).toBe(true);
+  required(buttons()[1]).click();
+  expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: sprout.threadId }, "*");
+});
+
+test("Full keeps a hidden summary's label order when both links change and then only one changes", () => {
+  const b = scrollPaneBridge(
+    "<details><summary>More</summary><details open>Seeds Sprout<summary>Fold</summary></details></details>",
+  );
+  const outer = b.query("details");
+  const inner = b.query("details details");
+  const summary = b.query("details details > summary");
+  vi.mocked(b.window.Element.prototype.checkVisibility).mockImplementation(function (this: Element) {
+    return outer.hasAttribute("open") || !inner.contains(this);
+  });
+  b.message({
+    type: "recense:changed",
+    level: "full",
+    parts: 3,
+    marks: [
+      { index: 1, revision: 2 },
+      { index: 2, revision: 3 },
+    ],
+  });
+  const order = () =>
+    [...summary.children].map((host) => b.rootOf(host)?.querySelector("span[aria-hidden]")?.textContent);
+  const original = order();
+  expect(original).toEqual(["Changed in rev 3", "Changed in rev 2"]);
+  const fold = answered(1, "Fold", 2);
+  b.message({ type: "recense:highlight", anchors: [fold, answered(2, "Seeds")] });
+  expect(order()).toEqual(original);
+  const buttons = () => [...summary.children].map((host) => required(b.rootOf(host)?.querySelector("button")));
+  const [unchanged, changed] = buttons();
+  b.message({ type: "recense:highlight", anchors: [fold, answered(3, "Sprout")] });
+  expect(order()).toEqual(original);
+  expect(buttons()[0] === unchanged).toBe(true);
+  expect(buttons()[1] === changed).toBe(false);
+  expect(b.marked()).toHaveLength(0);
+  outer.setAttribute("open", "");
+  b.redrawAfterScroll(outer);
+  expect(b.marked()).toHaveLength(2);
+  expect(order()).toEqual(original);
 });
 
 test("Quiet restores a summary shared by its own run and a changed details run", () => {

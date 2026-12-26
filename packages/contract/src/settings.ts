@@ -43,6 +43,7 @@ export const SHORTCUT_DEFAULTS = {
   "thread.next": ".",
   "thread.previous": ",",
   "thread.comment": "c",
+  "thread.resolve": "r",
   "review.instructions": "s",
   "review.approve": "shift+a",
   "review.snooze": "z",
@@ -78,6 +79,7 @@ export const ShortcutCommand = z.enum([
   "thread.next",
   "thread.previous",
   "thread.comment",
+  "thread.resolve",
   "review.instructions",
   "review.approve",
   "review.snooze",
@@ -120,11 +122,25 @@ export const KeySetting = z.object({
   file: KeyBinding.optional(),
   override: KeyBinding.optional(),
   fileError: z.boolean(),
-  clashWith: ShortcutCommand.nullable(),
+  clashWith: z
+    .string()
+    .transform((command) => ShortcutCommand.safeParse(command).data ?? null)
+    .nullable(),
 });
 export type KeySetting = z.infer<typeof KeySetting>;
 
-export const KeysSetting = z.object({ commands: z.record(ShortcutCommand, KeySetting), fileError: z.boolean() });
+// A response can come from a server with a different set of shortcuts. Parse only the
+// commands this client understands, with a binding for each one even on older servers.
+const commandSettings = Object.fromEntries(
+  ShortcutCommand.options.map((command) => {
+    const key = SHORTCUT_DEFAULTS[command];
+    return [
+      command,
+      KeySetting.default({ value: key, source: "default", default: key, fileError: false, clashWith: null }),
+    ];
+  }),
+) as Record<ShortcutCommand, z.ZodDefault<typeof KeySetting>>;
+export const KeysSetting = z.object({ commands: z.object(commandSettings), fileError: z.boolean() });
 export type KeysSetting = z.infer<typeof KeysSetting>;
 
 export const HoursSetting = z.object({

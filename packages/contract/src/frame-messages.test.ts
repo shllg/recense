@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { z } from "zod";
 import { FrameToParent, ParentToFrame } from "./frame-messages.ts";
@@ -6,6 +7,31 @@ import { LIMITS } from "./limits.ts";
 import { FilePath } from "./review.ts";
 import { FRAME_THEME_MODES, FRAME_UUID, isFilePath, isThemeColor, PDF_EMBED_REQUEST_MAX } from "./rules.ts";
 import { ThemeBase, ThemeColor } from "./themes.ts";
+
+test("the API defines asked.on across Sends preceding the latest agent reply", () => {
+  const api = readFileSync(new URL("../../../docs/api.md", import.meta.url), "utf8");
+  const highlight = api.split('The parent sends `{ type: "recense:highlight", anchors }`')[1]?.split("\n\n")[0];
+  expect(highlight?.replace(/\s+/g, " ")).toContain(
+    "`on` is the highest revision among the Sends of the thread's user comments that precede the latest agent reply",
+  );
+});
+
+test("a highlight accepts only complete, exact asked records and rejects the whole invalid message", () => {
+  const anchor = { threadId: "11111111-1111-4111-8111-111111111111", quote: "text", prefix: "", suffix: "" };
+  const message = { type: "recense:highlight", anchors: [anchor, { ...anchor, asked: { on: 1, resolved: false } }] };
+  expect(ParentToFrame.parse(message)).toEqual(message);
+  for (const asked of [
+    ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "1", null, undefined].map((on) => ({ on, resolved: true })),
+    null,
+    undefined,
+    1,
+    { on: 1 },
+    { resolved: false },
+    { on: 1, resolved: 0 },
+    { on: 1, resolved: true, extra: true },
+  ])
+    expect(ParentToFrame.safeParse({ ...message, anchors: [anchor, { ...anchor, asked }] }).success).toBe(false);
+});
 
 test("the frame UUID check matches zod's default UUID format", () => {
   expect(FRAME_UUID.source).toBe(z.regexes.uuid().source);

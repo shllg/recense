@@ -7,6 +7,7 @@ import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { draftKey, saveDraft } from "../../lib/drafts.ts";
 import { createLayoutStore } from "../../lib/layout-store.ts";
+import { ShortcutProvider } from "../../lib/use-shortcut.tsx";
 import { DiffPane, type DiffPaneProps } from "./DiffPane.tsx";
 import { linesTarget } from "./linesTarget.ts";
 import { parsePair } from "./parse.worker.ts";
@@ -187,10 +188,11 @@ let client: QueryClient;
 let callbacks: Map<Element, (entries: Partial<IntersectionObserverEntry>[]) => void>;
 let fetchMock: ReturnType<typeof vi.fn>;
 const originalBounds = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect");
-type PaneProps = Pick<DiffPaneProps, "parser" | "resume">;
-function Pane({ parser = parsePair, resume }: PaneProps) {
+type PaneProps = Pick<DiffPaneProps, "parser" | "resume"> & { shortcuts?: boolean };
+function Pane({ parser = parsePair, resume, shortcuts }: PaneProps) {
   const { data } = useQuery<RevisionView>({ queryKey: ["test-revision"], staleTime: Infinity, enabled: false });
-  return data && <DiffPane reviewId={reviewId} revision={data} parser={parser} resume={resume} />;
+  const pane = data && <DiffPane reviewId={reviewId} revision={data} parser={parser} resume={resume} />;
+  return shortcuts ? <ShortcutProvider>{pane}</ShortcutProvider> : pane;
 }
 async function mount(value: RevisionView, props: PaneProps = {}) {
   client.setQueryData(["test-revision"], value);
@@ -612,6 +614,52 @@ test.each(["file", "old", "new"] as const)("ambiguous %s target appears only in 
   expect(screen.getAllByText("Ambiguous comment")).toHaveLength(1);
   expect(within(screen.getByRole("region", { name: "Unplaced comments" })).getByText("Ambiguous comment")).toBeTruthy();
 });
+test("a pending card keeps focus for r when its file loads unless focus moved to another control", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  client.setQueryDefaults(["settings"], { enabled: false });
+  fetchMock.mockImplementation(async (path: string, init?: RequestInit) =>
+    init?.method === "POST" ? Response.json({}) : new Response(path.endsWith("/old") ? "one\nold\n" : "one\ntwo\n"),
+  );
+  const other = file({ path: "other.txt", oldPath: null, status: "modified", order: 1 });
+  const first = thread("First comment");
+  const second = thread("Second comment", { ...target, path: other.path });
+  second.comments = second.comments.map((comment) => ({ ...comment, sent: true, sentOn: 1 }));
+  await mount(revision([file(), other], [first, second]), { shortcuts: true });
+
+  function focusPending(path: string) {
+    near(path);
+    const section = within(screen.getByRole("region", { name: `File ${path}` }));
+    const card = section.getByRole("article");
+    expect(card.closest("[data-slot-pending]")).toBeTruthy();
+    act(() => card.focus());
+    expect(document.activeElement).toBe(card);
+    return card;
+  }
+  const firstCard = focusPending("new.txt");
+  const control = within(screen.getByRole("region", { name: "File new.txt" })).getByRole("button", {
+    name: "Comment on file",
+  });
+  act(() => control.focus());
+  await waitFor(() => expect(document.getElementById(firstCard.id)?.closest(".em-diff-annotation")).toBeTruthy());
+  expect(document.activeElement).toBe(control);
+
+  const pending = focusPending(other.path);
+  const replacement = await waitFor(() => {
+    const card = document.getElementById(pending.id);
+    if (!card?.closest(".em-diff-annotation")) throw new Error("Missing inline card");
+    return card;
+  });
+  expect(pending.isConnected).toBe(false);
+  expect(document.activeElement).toBe(replacement);
+  fetchMock.mockClear();
+  expect(fireEvent.keyDown(replacement, { key: "r" })).toBe(false);
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+    `/api/v1/threads/${second.id}/resolve`,
+    expect.objectContaining({ method: "POST" }),
+  );
+});
+
 test.each([
   { label: "Edit comment", text: "Unsaved replacement" },
   { label: "Reply", text: "Unsaved replacement" },

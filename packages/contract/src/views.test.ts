@@ -231,6 +231,24 @@ test("changed blocks retain validated IDs and positive revision sequences", () =
   }
 });
 
+test("only unplaced threads can carry a positive addressed revision", () => {
+  const thread = {
+    id: "11111111-1111-4111-8111-111111111111",
+    target: { kind: "file", path: "index.ts" },
+    state: "answered",
+    createdOn: 1,
+    placement: { status: "unplaced", reason: "file-gone" },
+    comments: [],
+  };
+  expect(contract.ThreadView.parse(thread)).toEqual(thread);
+  expect(contract.ThreadView.parse({ ...thread, addressedIn: 2 }).addressedIn).toBe(2);
+  const placed = { ...thread, placement: { status: "placed", location: thread.target } };
+  expect(contract.ThreadView.parse(placed)).toEqual(placed);
+  expect(contract.ThreadView.safeParse({ ...placed, addressedIn: 2 }).success).toBe(false);
+  for (const addressedIn of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, null])
+    expect(contract.ThreadView.safeParse({ ...thread, addressedIn }).success).toBe(false);
+});
+
 test("comment updatedAt is an optional ISO timestamp", () => {
   const schema = contract.ThreadView.shape.comments.element.shape.updatedAt;
   const time = "2026-03-04T05:06:07.123Z";

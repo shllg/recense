@@ -6,16 +6,20 @@ import {
   bounds,
   createElement,
   documentElement,
+  documentValue,
   dom,
   elementCall,
   getComputedStyle,
   htmlElement,
   important,
   laidOut,
+  listen,
   localName,
   matchMedia,
   nodeValue,
+  post,
   ResizeObserverClass,
+  rangeCall,
   read,
   requestAnimationFrame,
   scroller,
@@ -26,10 +30,18 @@ import {
 import { parts } from "./headings.ts";
 import type { ParentMessage } from "./messages.ts";
 import { holdPosition, holdTextPosition } from "./position.ts";
+import { revealThread } from "./selection.ts";
 
 type Mark = ParentMessage<"recense:changed">["marks"][number];
+export type ChangeAnchor = {
+  threadId: string;
+  asked: NonNullable<ParentMessage<"recense:highlight">["anchors"][number]["asked"]>;
+  start: number;
+  range: Range;
+};
 type Target = {
   element: Element;
+  source: Element;
   changedParts: Element[];
   flow: Element;
   pane: Element | null;
@@ -37,6 +49,8 @@ type Target = {
 type Run = {
   revision: number;
   targets: Target[];
+  request?: { threadId: string; count: number };
+  button?: HTMLElement;
   label?: HTMLElement;
   descriptionSite?: Element;
   bar?: HTMLElement;
@@ -73,6 +87,10 @@ const palette = () => (themeMode === "dark" ? palettes.dark : palettes.light);
 let keptMarks: Mark[] = [];
 let level: ChangeLevel = "full";
 let runs: Run[] = [];
+let anchors: ChangeAnchor[] = [];
+const labelHosts = new WeakSet<EventTarget>();
+const touchHits = new WeakMap<HTMLElement, HTMLElement>();
+export const isChangeLabelHost = (node: EventTarget) => labelHosts.has(node);
 const quietTargets = new Map<Element, Run>();
 let activeBlock: Element | null = null;
 let touchFocus = false;
@@ -182,6 +200,7 @@ function changeRuns(computed: Computed) {
     const hostPane = diagram ? childPane(parentOf(source) as Element) : null;
     const target = {
       element,
+      source,
       changedParts,
       flow: outerFlow(element) ?? element,
       pane: diagram?.host ? hostPane : prePane,
@@ -191,6 +210,48 @@ function changeRuns(computed: Computed) {
     if (diagram) markedDiagrams.set(diagram, { run, target, alternatePane: diagram.host ? prePane : hostPane });
   }
   return result;
+}
+
+function threadFor(run: Run) {
+  const matches = anchors.filter(
+    ({ asked, range }) =>
+      asked.on < run.revision && run.targets.some(({ source }) => rangeCall("intersectsNode", range, source)),
+  );
+  const first = matches.find(({ asked }) => !asked.resolved) ?? matches[0];
+  if (first) return { threadId: first.threadId, count: matches.length };
+}
+
+export function setChangeAnchors(next: ChangeAnchor[]) {
+  anchors = next;
+  const changed = new Set<Run>();
+  for (const run of runs) {
+    const request = threadFor(run);
+    if (run.request?.threadId === request?.threadId && run.request?.count === request?.count) continue;
+    run.request = request;
+    changed.add(run);
+  }
+  if (!changed.size || !overlay) return;
+  const batch = [...changed];
+  // Full buttons have individual closed roots. Quiet buttons share the overlay's root.
+  const active =
+    level === "quiet"
+      ? read(window.ShadowRoot.prototype, "activeElement", overlay.shadow)
+      : documentValue("activeElement");
+  const focused = batch.find((run) => active && (level === "quiet" ? run.button : run.label) === active);
+  holdPosition(() => {
+    if (level === "quiet") {
+      const current = activeBlock && quietTargets.get(activeBlock);
+      const restore = current && changed.has(current) ? activeBlock : null;
+      if (restore) hideQuietLabel();
+      placeQuietButtons(changed);
+      redraw(batch);
+      if (restore) showQuietLabel(restore);
+    } else {
+      placeLabels(batch, []);
+      redraw(batch);
+    }
+  });
+  if (focused?.button) dom(window.HTMLElement.prototype, "focus", focused.button, { preventScroll: true });
 }
 
 function historyIcon() {
@@ -232,16 +293,42 @@ function labelParent(el: Element, view: ReturnType<typeof geometry>) {
   return el;
 }
 
+const fullHeight = 20;
+const quietHeight = 16;
+const touchHeight = 40;
+function placeTouchHit(label: HTMLElement, top: number, height: number) {
+  const hit = touchHits.get(label);
+  if (!hit) return;
+  // Normally 6px below the label. Shift any overhang at the top edge down instead.
+  const below = Math.max(6, touchHeight - height - Math.max(0, top));
+  important(hit, { bottom: `-${below}px` });
+}
+
 const revisionText = ({ revision }: Run) => `Changed in revision ${revision}`;
-function labelSpan(run: Run) {
-  const label = createElement("span");
+function changeLabel(run: Run) {
+  const { request } = run;
+  const label = createElement(request ? "button" : "span");
+  if (request) {
+    const { threadId, count } = request;
+    const which = count === 1 ? "the comment" : `the first of ${count} comments`;
+    elementCall("setAttribute", label, "type", "button");
+    elementCall("setAttribute", label, "aria-label", `${revisionText(run)}. Show ${which} that asked for this change`);
+    important(label, { border: "0", appearance: "none", cursor: "pointer" });
+    listen(label, "pointerup", (event) => dom(window.Event.prototype, "stopPropagation", event));
+    listen(label, "click", (event) => {
+      dom(window.Event.prototype, "preventDefault", event);
+      dom(window.Event.prototype, "stopPropagation", event);
+      revealThread(threadId);
+      post({ type: "recense:thread-click", threadId });
+    });
+  }
   const { background, color } = palette();
   important(label, {
     display: "inline-flex",
     position: "relative",
     "align-items": "center",
     gap: "5px",
-    height: "20px",
+    height: `${fullHeight}px`,
     "box-sizing": "border-box",
     padding: "0 7px 0 6px",
     "border-radius": "5px",
@@ -272,6 +359,15 @@ function labelSpan(run: Run) {
     "white-space": "nowrap",
   });
   dom(window.Node.prototype, "appendChild", label, accessible);
+  if (request && matchMedia.call(window, "(pointer: coarse)").matches) {
+    // Match ChangedMarker's --touch-min without adding height to the document.
+    important(label, { overflow: "visible" });
+    const hit = createElement("span");
+    elementCall("setAttribute", hit, "aria-hidden", "true");
+    important(hit, { position: "absolute", left: "0", right: "0", height: `${touchHeight}px` });
+    touchHits.set(label, hit);
+    dom(window.Node.prototype, "appendChild", label, hit);
+  }
   return label;
 }
 
@@ -280,8 +376,11 @@ function clearLabel(run: Run, updates: DescriptionPart[]) {
     updates.push({ site: run.descriptionSite, source: run });
     run.descriptionSite = undefined;
   }
-  if (run.label) elementCall("remove", run.label);
-  run.label = undefined;
+  if (run.label) {
+    elementCall("remove", run.label);
+    run.label = undefined;
+    run.button = undefined;
+  }
 }
 function placeLabels(batch: Run[], updates: DescriptionPart[]) {
   const view = geometry();
@@ -290,13 +389,20 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
     const visible = run.targets.find(({ element, pane }) => view.visibleRect(element, pane));
     const anchor = visible ?? run.targets.find(({ element }) => view.laidOut(element)) ?? (run.targets[0] as Target);
     const parent = labelParent(anchor.element, view);
+    const existing = run.label && nodeValue("isConnected", run.label) ? run.label : undefined;
+    const current = existing && parentOf(existing);
+    if (existing && current && view.laidOut(existing))
+      return { run, parent: current, margin: margin(current), replace: existing };
+    // A closed outer details can hide a shared summary. Keep its labels in order even without a box.
+    const replace = current === parent ? existing : undefined;
     const fallback =
       visible && level === "full"
         ? anchor.changedParts.find((part) => part !== parent && view.laidOut(part))
         : undefined;
-    return { run, visible, parent, margin: margin(parent), fallback, fallbackMargin: margin(fallback) };
+    return { run, visible, parent, margin: margin(parent), replace, fallback, fallbackMargin: margin(fallback) };
   });
-  for (const { run, parent, margin } of placements) {
+  const touchLabels: HTMLElement[] = [];
+  for (const { run, parent, margin, replace } of placements) {
     if (!parent) continue;
     if (level === "quiet") {
       run.descriptionSite = parent;
@@ -306,8 +412,20 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
     const host = createElement("div");
     important(host, { all: "initial", display: "block", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
-    dom(window.Node.prototype, "appendChild", shadow, labelSpan(run));
-    elementCall("prepend", parent, host);
+    const label = changeLabel(run);
+    run.button = run.request ? label : undefined;
+    if (run.request) {
+      labelHosts.add(host);
+      important(host, { "pointer-events": "none" });
+      important(label, { "pointer-events": "auto" });
+      if (touchHits.has(label)) touchLabels.push(label);
+    }
+    dom(window.Node.prototype, "appendChild", shadow, label);
+    if (replace) elementCall("replaceWith", replace, host);
+    else {
+      if (run.label) elementCall("remove", run.label);
+      elementCall("prepend", parent, host);
+    }
     run.label = host;
   }
   const moves = placements.filter(({ run, visible }) => visible && run.label && !laidOut(run.label));
@@ -316,10 +434,14 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
     if (fallbackMargin !== margin) important(run.label, { margin: fallbackMargin });
     elementCall("prepend", fallback, run.label);
   }
+  // Measure after all fallback moves, in document coordinates, before writing any offsets.
+  const positions = touchLabels.map((label) => ({ label, top: bounds(label).top + window.scrollY }));
+  for (const { label, top } of positions) placeTouchHit(label, top, fullHeight);
 }
 
 function createOverlay() {
   const host = createElement("div");
+  labelHosts.add(host);
   important(host, {
     all: "initial",
     display: "block",
@@ -387,24 +509,69 @@ function runBounds(run: Run, view: ReturnType<typeof geometry>) {
 // Keep the transient label in the existing bar overlay, outside the document's selectable text.
 function placeQuietLabel() {
   if (!quietLabel || !overlay) return;
-  const bar = activeBlock && quietTargets.get(activeBlock)?.bar;
+  const run = activeBlock && quietTargets.get(activeBlock);
+  const bar = run?.bar;
   const box = bar && bounds(bar);
   if (!box || box.bottom <= 0 || box.top >= window.innerHeight) {
-    important(quietLabel, { display: "none" });
+    if (run?.button) concealButton(quietLabel);
+    else important(quietLabel, { display: "none" });
     return;
   }
-  important(quietLabel, { display: "inline-flex" });
+  if (run.button)
+    important(quietLabel, {
+      opacity: "1",
+      width: "auto",
+      height: `${quietHeight}px`,
+      overflow: "visible",
+      "pointer-events": "auto",
+    });
+  else important(quietLabel, { display: "inline-flex" });
   const origin = bounds(overlay.host);
   const label = bounds(quietLabel);
   const left = Math.max(0, Math.min(box.right, window.innerWidth - label.width));
   const top = Math.max(0, Math.min(box.top - label.height, window.innerHeight - label.height));
   important(quietLabel, { left: `${left - origin.left}px`, top: `${top - origin.top}px` });
+  placeTouchHit(quietLabel, top, quietHeight);
 }
 
 function quietBlock(target: EventTarget | null) {
+  // Events inside the closed overlay are retargeted to its host.
+  if (target === overlay?.host || target === quietLabel) return activeBlock;
   let element = target instanceof window.Element ? target : null;
   while (element && !quietTargets.has(element)) element = parentOf(element);
   return element;
+}
+
+// Keep a Tab stop at the run even before hover or tap, without taking any pointer input.
+function concealButton(button: HTMLElement) {
+  important(button, { opacity: "0", "pointer-events": "none", width: "1px", height: "1px", overflow: "hidden" });
+}
+
+function placeQuietButtons(changed?: Set<Run>) {
+  if (!overlay) return;
+  // Insert before the next button so unchanged runs never leave the Tab order.
+  let next: HTMLElement | null = null;
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i] as Run;
+    if (!changed || changed.has(run)) {
+      if (run.button) elementCall("remove", run.button);
+      run.button = undefined;
+      if (run.request) {
+        const button = changeLabel(run);
+        run.button = button;
+        important(button, { position: "absolute" });
+        concealButton(button);
+        listen(button, "focus", () => showQuietLabel(run.targets[0]?.element ?? null));
+        dom(window.Node.prototype, "insertBefore", overlay.shadow, button, next);
+      }
+    }
+    if (run.button) next = run.button;
+  }
+  if (next) {
+    // A visible plain label may have relied on the overlay being hidden until its first link arrived.
+    if (quietLabel && localName(quietLabel) === "span") elementCall("setAttribute", quietLabel, "aria-hidden", "true");
+    elementCall("removeAttribute", overlay.host, "aria-hidden");
+  } else elementCall("setAttribute", overlay.host, "aria-hidden", "true");
 }
 
 function showQuietLabel(block: Element | null) {
@@ -412,17 +579,24 @@ function showQuietLabel(block: Element | null) {
   const run = block && quietTargets.get(block);
   activeBlock = block;
   if (previous === run) return;
-  if (quietLabel) elementCall("remove", quietLabel);
+  if (quietLabel) {
+    if (previous?.button === quietLabel) concealButton(quietLabel);
+    else elementCall("remove", quietLabel);
+  }
   quietLabel = undefined;
   if (!run || !overlay) return;
-  quietLabel = labelSpan(run);
+  quietLabel = run.button ?? changeLabel(run);
   important(quietLabel, {
     position: "absolute",
-    height: "16px",
+    height: `${quietHeight}px`,
     "pointer-events": "none",
     background: palette().quietBackground,
   });
-  dom(window.Node.prototype, "appendChild", overlay.shadow, quietLabel);
+  if (!run.button) {
+    if (!elementCall("hasAttribute", overlay.host, "aria-hidden"))
+      elementCall("setAttribute", quietLabel, "aria-hidden", "true");
+    dom(window.Node.prototype, "appendChild", overlay.shadow, quietLabel);
+  }
   placeQuietLabel();
 }
 
@@ -446,6 +620,7 @@ export function onChangePointer(event: PointerEvent) {
   }
   const target = read(window.Event.prototype, "target", event);
   if (event.type === "pointerup") {
+    if (target === overlay?.host || target === quietLabel) return;
     if (event.button !== 0) return;
     if (!tapPointer && !matchMedia.call(window, "(hover: none)").matches) return;
     touchFocus = true;
@@ -463,17 +638,18 @@ export function onChangePointer(event: PointerEvent) {
   showQuietLabel(quietBlock(event.type === "pointerout" ? event.relatedTarget : target));
 }
 
-function redraw() {
+function redraw(batch = runs) {
   if (!overlay || !runs.length) return;
   const origin = bounds(overlay.host);
   const pageLeft = -window.scrollX;
   const { line } = palette();
   const width = level === "quiet" ? 1 : 2;
   const view = geometry();
-  for (const { run, box } of runs.map((run) => ({ run, box: runBounds(run, view) }))) {
+  for (const { run, box } of batch.map((run) => ({ run, box: runBounds(run, view) }))) {
     if (!box) {
       if (run.bar) dom(window.Node.prototype, "removeChild", overlay.shadow, run.bar);
       run.bar = undefined;
+      if (level === "quiet" && run.button) important(run.button, { display: "none" });
       continue;
     }
     if (!run.bar) {
@@ -492,8 +668,14 @@ function redraw() {
       top: `${box.top - origin.top}px`,
       height: `${Math.max(0, box.bottom - box.top)}px`,
     });
+    if (level === "quiet" && run.button)
+      important(run.button, {
+        display: "inline-flex",
+        left: `${Math.max(pageLeft, box.left - 12) - origin.left}px`,
+        top: `${box.top - origin.top}px`,
+      });
   }
-  placeQuietLabel();
+  if (batch === runs) placeQuietLabel();
 }
 function scheduleRedraw() {
   if (!observer || !runs.length || framePending) return;
@@ -533,7 +715,10 @@ function applyChanged() {
   for (const run of runs) clearLabel(run, updates);
   if (observer) dom(ResizeObserverClass.prototype, "disconnect", observer);
   observed.clear();
-  if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
+  if (overlay) {
+    dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
+    elementCall("setAttribute", overlay.host, "aria-hidden", "true");
+  }
   quietTargets.clear();
   activeBlock = null;
   quietLabel = undefined;
@@ -542,12 +727,14 @@ function applyChanged() {
   panes.clear();
   if (!keptMarks.length || level === "off") return setDescriptions(updates);
   runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
+  for (const run of runs) run.request = threadFor(run);
   placeLabels(runs, updates);
   setDescriptions(updates);
   overlay ??= createOverlay();
+  if (level === "quiet") placeQuietButtons();
   redraw();
   if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
-    observer ??= new ResizeObserverClass(redraw);
+    observer ??= new ResizeObserverClass(() => redraw());
     observe(documentElement(), 1);
     observe(body(), 1);
     for (const run of runs) {

@@ -84,12 +84,11 @@ known exceptions, not to copy.
   - Check: save a comment; its card shows under its anchor and the passage does not move.
   - Known exceptions, not to copy: the writeup and Markdown docs and pubs fold a saved comment
     into a numbered chip, and HTML and PDF docs and pubs keep a modal sheet open.
-- **A fix the reviewer asked for reads as done.** **Planned (#553).**
+- **A fix the reviewer asked for reads as done.**
   - Rule: a thread the agent fixed reads as addressed, never as lost or as a warning
     (section 2, rule 9).
   - Check: answer a thread Fixed, publish a revision without its text; the thread reads "Addressed
     in rev N" and shows no warning.
-  - Today: the thread lists under **Unplaced** with a warning.
   - Known exception, not to copy: an addressed thread shows the old text only, because recense
     does not record which block replaced a changed one.
 
@@ -176,19 +175,16 @@ known exceptions, not to copy.
      agent status keeps the state after the toast goes, also when the reader returns to the
      review. When no agent picks up in time, or recense cannot reach its server, the toast says so
      and offers **How to resume**, which opens the resume command the Send bar offers.
-   - A thread shows at its exact place, under **Unplaced**, or, on text the writeup no longer
-     shows, under **Comments on hidden text** with the note "The writeup no longer shows the text
-     this comment is on."; never at a guessed place.
-   - **Planned (#553).** A thread whose latest agent answer is Fixed, and whose text is gone in a
+   - Never guess a thread's place. Show it at its exact place, under **Addressed** or under
+     **Unplaced**. A thread on hidden text appears under **Comments on hidden text** with the note
+     "The writeup no longer shows the text this comment is on."
+   - A thread whose latest agent answer is Fixed, and whose text is gone in a
      revision published after that answer, reads "Addressed in rev N" ("revision N" for screen
      readers) with no warning. In Comments it lists under its own group, **Addressed**.
-     **Unplaced** keeps the threads lost without such an answer. Today: such a thread lists under
-     **Unplaced** with a warning.
+     **Unplaced** keeps the threads lost without such an answer and ambiguous matches.
    - Only the reviewer resolves or reopens a thread; an agent reply shows an outcome badge.
-   - **Planned (#553).** **Resolve** moves to the next open thread, in the order the next-thread
-     key uses. After the last open thread, the thread view closes. A toast offers **Reopen**. The
-     `r` key resolves the open thread (section 7). Today: **Resolve** does not move on and shows
-     no toast, and no key resolves a thread.
+   - **Resolve** and **Reopen** change the thread in place. The view stays put.
+     The `r` key resolves the focused card or the open thread (section 7).
    - A file's role is the one the agent set; the UI never infers it from the file type.
    - An empty tab (Writeup, Files, Docs, Diff) is hidden. Comments always shows.
 
@@ -390,7 +386,6 @@ included, needs the owner's approval.
   A toast offers at most one action, such as **How to resume** after a Send. The same action
   stays reachable after the toast goes. A toast stays for 3.2 s without an action or 8 s with
   one. Its timer pauses on hover or focus and restarts in full when both leave.
-  **Planned (#553).** After a Resolve, the toast offers **Reopen**.
 - Overlays: Dialog (`alertdialog`, `min(440px, 92%)`) for a decision; Sheet (right 400 px, left
   340 px, bottom up to 85 % of the visual viewport, or full) for a panel; Menu for actions or
   choices. Dialogs and sheets dim the page with `--bg-overlay`. A Dialog picked from a menu opens in
@@ -444,7 +439,10 @@ States. A part that can be in one of these states shows it:
   `--needs-you`, New `--changed-line`). New shows four lines, then "and N more" in a fold. Needs you
   holds at most four lines and a status line. A writeup without the field shows neither card.
 - Changes defaults to Full. Changes since an earlier revision show as `ChangedMarker` ("Changed in rev N", "revision N" for
-  screen readers) with a violet line. A closed Details or glossary fold whose block changed shows
+  screen readers) with a violet line. A run's label opens the comment that asked for the change.
+  With several matches it announces the count and opens the first unresolved one in reading order,
+  or the first if all are resolved.
+  A closed Details or glossary fold whose block changed shows
   the marker in its summary until it opens. HTML docs draw the same 2 px violet line 12 px left
   of the text, with one unbroken bar per run. A box counts as one widget only when the doc marks
   it with `data-recense-widget`. A change inside it puts one bar beside the whole box. The same label
@@ -571,15 +569,16 @@ to the page and closes the sheet on a phone.
   dialog and in Settings → Keyboard shortcuts, where it can be changed or turned off.
 - `?` lists the bindings. Its Paragraphs group lists ↑, ↓, the current comment key and Esc.
   Defaults include j/k next and previous review, 1–5 tabs, n/p file,
-  v viewed, `.`/`,` thread, c comment on the pick or selection, s instructions, Shift+A approve, z snooze,
+  v viewed, `.`/`,` thread, c comment on the pick or selection, r resolve the focused card or open thread,
+  s instructions, Shift+A approve, z snooze,
   Shift+P pin, Alt+1 to Alt+0 inbox rows, Ctrl or ⌘+Shift+P the palette.
-  **Planned (#553).** r resolves the open thread. Today: no key resolves a thread.
 - The palette ("Search reviews and commands") lists commands and a "Reviews and pubs" group;
   done items rank below the rest.
 - Shortcuts never fire in a text field, a select or contenteditable, with Alt (except Alt+digit,
-  the inbox jump keys), during IME composition, or while a dialog, sheet or menu is open.
-  When the tablet inbox sheet is the only open overlay, its view and search keys work and
-  j/k move focus between its rows. A handler that cannot act returns `false`.
+  the inbox jump keys) or during IME composition. Dialogs, sheets and menus block shortcuts
+  with two exceptions. A focused thread card in a sheet keeps its Resolve key. When the tablet
+  inbox sheet is the only open overlay, its view and search keys work and j/k move focus between
+  its rows. A handler that cannot act returns `false`.
 - A key shown in the UI comes from the current binding through `keyLabel`; never write a
   changeable key into a label. When a shortcut presses a control, its Tooltip says what it does
   in a few words, then shows the key. Put the key and `aria-keyshortcuts` on the control the key acts

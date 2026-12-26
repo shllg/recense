@@ -12,6 +12,7 @@ import {
 } from "react";
 import { sectionEnd } from "../../lib/block-section.ts";
 import { useCommentSurface } from "../../lib/comment-offer.tsx";
+import { changeRequest } from "../../lib/comments.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { draftKey } from "../../lib/drafts.ts";
 import { useLayout } from "../../lib/layout.ts";
@@ -232,6 +233,15 @@ export function BlockReader({
     threadJump,
     composing: composing || !!resumedBlockId,
   });
+  // Use the reader's passage order, including whole-block comments before shorter spans.
+  const inOrder = new Map<string, RevisionView["threads"]>();
+  for (const { thread } of readingThreads.entries) {
+    if (thread.placement.status !== "placed" || !("blockId" in thread.placement.location)) continue;
+    const { blockId } = thread.placement.location;
+    const placed = inOrder.get(blockId) ?? [];
+    placed.push(thread);
+    inOrder.set(blockId, placed);
+  }
   const hasSelectionOffer = offer?.kind === "selection";
   useEffect(() => {
     if (!composing || !hasSelectionOffer || !root.current) return;
@@ -377,7 +387,24 @@ export function BlockReader({
     path?: string,
     presentation?: ReaderGroup["presentation"],
   ) => {
+    let request: ReturnType<typeof changeRequest>;
     return blocks.map((block, index) => {
+      const changedIn = presentation === "newInRevision" ? undefined : changes.get(block.id);
+      const continues = changedIn !== undefined && index > 0 && changes.get(blocks[index - 1]?.id ?? "") === changedIn;
+      if (changedIn !== undefined && !continues) {
+        const placed: RevisionView["threads"] = [];
+        for (let i = index; i < blocks.length; i++) {
+          const next = blocks[i];
+          if (!next || changes.get(next.id) !== changedIn) break;
+          placed.push(...(inOrder.get(next.id) ?? []));
+        }
+        request = changeRequest(placed, changedIn, (thread) => {
+          const entry = readingThreads.entries.find((item) => item.thread === thread);
+          // The marker focused itself on press, so closing the view can return there.
+          const from = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+          if (entry) readingThreads.open(entry, true, from);
+        });
+      }
       const target = !readOnly && paragraphTarget(block, path);
       return (
         <Block
@@ -385,8 +412,9 @@ export function BlockReader({
           block={block}
           jump={marked.has(block.id)}
           drift={presentation === "decisions" && /^drift:/i.test(block.text.trimStart())}
-          changedIn={presentation === "newInRevision" ? undefined : changes.get(block.id)}
-          continuesChange={index > 0 && changes.get(blocks[index - 1]?.id ?? "") === changes.get(block.id)}
+          changedIn={changedIn}
+          continuesChange={continues}
+          request={changedIn === undefined ? undefined : request}
           commenting={
             resumedBlockId === block.id || (!!formTarget && "blockId" in formTarget && formTarget.blockId === block.id)
           }

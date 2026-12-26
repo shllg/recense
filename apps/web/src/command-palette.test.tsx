@@ -178,6 +178,7 @@ beforeEach(() => {
       return new Response(null, { status: 204 });
     }
     if (path.endsWith("/threads")) return new Response(null, { status: 201 });
+    if (path.endsWith("/resolve")) return new Response(null, { status: 204 });
     if (path.includes("/revisions/")) return Response.json({ ...revision, seq: Number(path.split("/").at(-1)) });
     const item =
       [...inbox, ...searchItems].find((item) => path === `/api/v1/reviews/${item.id}`) ??
@@ -237,6 +238,49 @@ const selected = () => screen.queryByRole("option", { selected: true });
 const search = (input: HTMLInputElement, value: string) => fireEvent.change(input, { target: { value } });
 const caps = (button: HTMLElement) => [...button.querySelectorAll("kbd")].map((cap) => cap.textContent);
 const shortcutRowCount = Object.keys(SHORTCUT_DEFAULTS).length - jumpCommands.length - 1;
+
+test.each(["comments", "diff", "source"])(
+  "the palette resolves only the %s card focused when it opened",
+  async (surface) => {
+    const path = "seed.txt";
+    revision.docs = [{ kind: "source", path, language: "text", lines: [[{ text: "Seed" }]] }];
+    const target =
+      surface === "source"
+        ? { kind: "source-lines" as const, path, start: 1, end: 1, lines: ["Seed"], before: [], after: [] }
+        : { kind: "file" as const, path: "a.txt" };
+    revision.threads = ids.slice(1).map((id) => ({
+      id,
+      target,
+      createdOn: 1,
+      state: "sent",
+      placement: { status: "placed", location: target },
+      comments: [{ id, author: "user", body: `Check ${id}`, sent: true, sentOn: 1 }],
+    }));
+    mount(`/r/${ids[0]}?tab=${surface === "source" ? "docs" : surface}`);
+    const opener = await ready();
+    const card = (await screen.findByText(`Check ${ids[1]}`)).closest("article");
+    if (!card) throw new Error("Missing card");
+    act(() => within(card).getByRole("button", { name: "Reply" }).focus());
+    act(() => opener.focus());
+    const outside = await openPalette();
+    expect(option("Resolve comment").getAttribute("aria-disabled")).toBe("true");
+    press("Escape", {}, outside);
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    act(() => card.focus());
+    const input = await openPalette();
+    expect(document.activeElement).toBe(input);
+    search(input, "resolve comment");
+    expect(option("Resolve comment").getAttribute("aria-disabled")).toBe("false");
+    press("Enter", {}, input);
+    await waitFor(() =>
+      expect(
+        writes("POST")
+          .filter(([path]) => path.endsWith("/resolve"))
+          .map(([path]) => path),
+      ).toEqual([`/api/v1/threads/${ids[1]}/resolve`]),
+    );
+  },
+);
 
 test("the Items command opens the all-items page", async () => {
   const history = mount();

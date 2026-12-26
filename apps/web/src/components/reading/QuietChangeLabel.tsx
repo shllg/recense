@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ChangedMarker } from "../status/ChangedMarker.tsx";
+import { ChangedMarker, type ChangeRequest } from "../status/ChangedMarker.tsx";
 import { visibleReadingArea } from "./reader-thread-ranges.ts";
 
 const blocks = new Map<Element, HTMLDivElement>();
@@ -79,7 +79,7 @@ function onTap(event: PointerEvent) {
   reveal("hovered");
 }
 
-export function QuietChangeLabel({ revision }: { revision: number }) {
+export function QuietChangeLabel({ revision, request }: { revision: number; request?: ChangeRequest }) {
   const label = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const overlay = label.current;
@@ -113,7 +113,7 @@ export function QuietChangeLabel({ revision }: { revision: number }) {
   return (
     <div ref={label} className="em-reading-block__overlay">
       {/* A tighter chip than the Full label, so it fits the gap above the block on a phone. */}
-      <ChangedMarker revision={revision} className="h-4" />
+      <ChangedMarker revision={revision} request={request} className="h-4" />
     </div>
   );
 }
