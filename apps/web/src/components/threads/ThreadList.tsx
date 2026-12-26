@@ -59,11 +59,7 @@ export function ThreadList({
   };
   const props = { reviewId, revision, changedBlocks, topics, surface: "comments" as const };
   return (
-    <div
-      data-thread-surface
-      tabIndex={-1}
-      className="space-y-6 px-4 pt-4 pb-8 md:mx-auto md:max-w-[calc(1000px+88px)] md:pt-7 md:pr-8 md:pb-[72px] md:pl-14"
-    >
+    <div className="space-y-6 px-4 pt-4 pb-8 md:mx-auto md:max-w-[calc(1000px+88px)] md:pt-7 md:pr-8 md:pb-[72px] md:pl-14">
       <DraftList reviewId={reviewId} topics={topics} threads={threads} onResume={onResume} />
       {threads.length > 0 && (
         <div className="flex items-center gap-3">

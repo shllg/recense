@@ -1,6 +1,6 @@
 import type { RevisionView, SourceToken, ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { draftKey, editDraftKey, loadDraft } from "../../lib/drafts.ts";
@@ -30,7 +30,6 @@ function mount(
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   clients.push(client);
-  client.setQueryData(["revision", "large-source", props.revision ?? 1], { threads });
   const tree = (extra: Partial<ReaderProps>) => (
     <QueryClientProvider client={client}>
       <ToastProvider>
@@ -46,7 +45,7 @@ function mount(
     </QueryClientProvider>
   );
   const result = render(tree(props));
-  return { ...result, client, update: (extra: Partial<ReaderProps>) => result.rerender(tree({ ...props, ...extra })) };
+  return { ...result, update: (extra: Partial<ReaderProps>) => result.rerender(tree({ ...props, ...extra })) };
 }
 
 function placedThread(end: number, start = end): ThreadView {
@@ -339,8 +338,8 @@ test.each([
   { level: "quiet", phone: false },
   { level: "quiet", phone: true },
 ] as const)(
-  "$level links a source run once per overlapping thread, then Resolve mounts the next card (phone=$phone)",
-  async ({ level, phone }) => {
+  "$level links a source run once per overlapping thread, and focuses its card after mounting (phone=$phone)",
+  ({ level, phone }) => {
     if (phone) vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     const answer = (end: number, start = end): ThreadView => {
       const thread = placedThread(end, start);
@@ -357,11 +356,7 @@ test.each([
     const next = answer(601, 550);
     const earlier: ThreadView = { ...answer(3, 1), state: "resolved" };
     act(() => setChangeLevel(level));
-    const { container } = mount(
-      [next, placedThread(600), first, earlier],
-      { lines: lines.slice(0, 650), changes },
-      { revision: 3 },
-    );
+    mount([next, placedThread(600), first, earlier], { lines: lines.slice(0, 650), changes }, { revision: 3 });
     const marker = screen.getByRole("button", {
       name: "Changed in revision 2. Show the first of 2 comments that asked for this change",
     });
@@ -386,44 +381,11 @@ test.each([
     fireEvent.click(cross);
     expect(document.activeElement).toBe(screen.getByText("Comment at 601").closest("article"));
     fireEvent.click(marker);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(null, { status: 204 })),
-    );
-    fireEvent.click(within(card).getByRole("button", { name: "Resolve" }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Comment at 600").closest("article")));
-    fireEvent.click(within(document.activeElement as HTMLElement).getByRole("button", { name: "Resolve" }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByText("Comment at 601").closest("article")));
-    fireEvent.click(within(document.activeElement as HTMLElement).getByRole("button", { name: "Resolve" }));
-    await waitFor(() => expect(document.activeElement).toBe(container.querySelector(".em-source")));
+    expect(document.activeElement).toBe(card);
     act(() => setChangeLevel("off"));
     expect(screen.queryByRole("button", { name: /^Changed in revision/ })).toBeNull();
   },
 );
-
-test("source Resolve skips a thread resolved in the cache before React commits", async () => {
-  const pending = Promise.withResolvers<Response>();
-  vi.stubGlobal("fetch", () => pending.promise);
-  const { client } = mount([placedThread(1), placedThread(2), placedThread(3)], { lines: lines.slice(0, 3) });
-  fireEvent.click(screen.getAllByRole("button", { name: "Resolve" })[0] as HTMLElement);
-  client.setQueryData(["revision", "large-source", 1], {
-    threads: [{ ...placedThread(1), state: "resolved" }, { ...placedThread(2), state: "resolved" }, placedThread(3)],
-  });
-  await act(async () => pending.resolve(new Response(null, { status: 204 })));
-  expect(document.activeElement?.id).toBe(`thread-${placedThread(3).id}`);
-});
-
-test("a late source Resolve keeps focus on a different line control", async () => {
-  const pending = Promise.withResolvers<Response>();
-  vi.stubGlobal("fetch", () => pending.promise);
-  mount([placedThread(1), placedThread(2)], { lines: lines.slice(0, 3) });
-  fireEvent.click(screen.getAllByRole("button", { name: "Resolve" })[0] as HTMLElement);
-  const control = screen.getByRole("button", { name: "Comment on line 3" });
-  act(() => control.focus());
-  await act(async () => pending.resolve(new Response(null, { status: 204 })));
-  await screen.findByText("Thread resolved");
-  expect(document.activeElement).toBe(control);
-});
 
 test("Full keeps a label above each run and the bar alongside commented and selected lines", () => {
   const changes = [

@@ -16,7 +16,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { inboxQuery, reviewQuery } from "./api/queries.ts";
 import { ThreadCard } from "./components/threads/ThreadCard.tsx";
-import { ToastProvider } from "./components/ui/Toast.tsx";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { jumpCommands, keyLabel, shortcutGroups, shortcutLabels } from "./lib/shortcuts.ts";
@@ -273,12 +272,13 @@ test.each(["comments", "diff", "source"])(
     search(input, "resolve comment");
     expect(option("Resolve comment").getAttribute("aria-disabled")).toBe("false");
     press("Enter", {}, input);
-    await screen.findByText("Thread resolved");
-    expect(
-      writes("POST")
-        .filter(([path]) => path.endsWith("/resolve"))
-        .map(([path]) => path),
-    ).toEqual([`/api/v1/threads/${ids[1]}/resolve`]);
+    await waitFor(() =>
+      expect(
+        writes("POST")
+          .filter(([path]) => path.endsWith("/resolve"))
+          .map(([path]) => path),
+      ).toEqual([`/api/v1/threads/${ids[1]}/resolve`]),
+    );
   },
 );
 
@@ -347,7 +347,6 @@ test.each(["Show in place", "Reply", "card"] as const)(
           />
         </ReadOnlyReview>
       </QueryClientProvider>,
-      { wrapper: ToastProvider },
     );
     const card = within(container).getByRole("article");
     const change = within(card).getByRole("link", { name: "Changed in revision 2" });

@@ -1347,48 +1347,6 @@ test.each(
   expect(onInteractOutside).toHaveBeenCalledOnce();
 });
 
-test.each(["Reopen", "Dismiss"])("Tab includes the toast both ways and %s restores sheet focus", (name) => {
-  mount(
-    <ToastProvider>
-      <button type="button">Outside</button>
-      <ToastModalExample kind="sheet" />
-    </ToastProvider>,
-  );
-  const sheet = screen.getByRole("dialog");
-  const first = within(sheet).getByRole("button", { name: "Close" });
-  const last = within(sheet).getByRole("button", { name: "Show action" });
-  act(() => last.focus());
-  fireEvent.click(last);
-  const action = screen.getByRole("button", { name: "Reopen" });
-  const dismiss = screen.getByRole("button", { name: "Dismiss" });
-  act(() => screen.getByText("Outside").focus());
-  expect(document.activeElement).toBe(last);
-  const tab = (from: HTMLElement, to: HTMLElement, shiftKey = false) => {
-    expect(document.activeElement).toBe(from);
-    const native = fireEvent.keyDown(from, { key: "Tab", shiftKey });
-    // Only the move between the two toast buttons is native. happy-dom does not perform it.
-    if ([action, dismiss].includes(from) && [action, dismiss].includes(to)) {
-      expect(native).toBe(true);
-      act(() => to.focus());
-    } else expect(native).toBe(false);
-    expect(document.activeElement).toBe(to);
-  };
-  tab(last, action);
-  tab(action, dismiss);
-  tab(dismiss, first);
-  tab(first, dismiss, true);
-  tab(dismiss, action, true);
-  tab(action, last, true);
-  tab(last, action);
-  if (name === "Dismiss") tab(action, dismiss);
-  fireEvent.click(name === "Dismiss" ? dismiss : action);
-  expect(document.activeElement).toBe(last);
-  expect(sheet.isConnected).toBe(true);
-  tab(last, first);
-  act(() => screen.getByText("Outside").focus());
-  expect(document.activeElement).toBe(first);
-});
-
 test.each(["sheet", "dialog"] as const)("modal %s excludes toast focus but forwards other outside focus", (kind) => {
   const onInteractOutside = vi.fn();
   mount(

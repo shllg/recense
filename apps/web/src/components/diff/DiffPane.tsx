@@ -440,13 +440,7 @@ export function DiffPane({
   );
   return (
     <DiffNavigation value={navigateDiff}>
-      <div
-        ref={root}
-        data-thread-surface
-        tabIndex={-1}
-        className="em-diff-pane"
-        data-toolbar={(layout !== "phone" && !slot) || undefined}
-      >
+      <div ref={root} className="em-diff-pane" data-toolbar={(layout !== "phone" && !slot) || undefined}>
         <h2 className="sr-only">Diff</h2>
         {slot && toolbar ? createPortal(toolbar, slot) : toolbar}
         {!phoneFocus &&

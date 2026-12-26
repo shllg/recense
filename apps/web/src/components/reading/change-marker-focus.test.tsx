@@ -86,15 +86,3 @@ test.each(["Close", "Escape"])("%s after the Changed marker returns focus to the
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(document.activeElement).toBe(marker);
 });
-
-test("a press on a toast leaves the thread view open", () => {
-  mount();
-  fireEvent.click(screen.getByRole("button", { name: /asked for this change/ }));
-  const toast = document.body.appendChild(document.createElement("div"));
-  toast.setAttribute("data-recense-toast", "");
-  fireEvent.pointerDown(toast);
-  expect(screen.getByRole("dialog", { name: "Comment thread" })).toBeTruthy();
-  fireEvent.pointerDown(document.body);
-  expect(screen.queryByRole("dialog")).toBeNull();
-  toast.remove();
-});

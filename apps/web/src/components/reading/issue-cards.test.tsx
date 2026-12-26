@@ -444,7 +444,7 @@ test.each(["reading", "Comments tab"] as const)(
         <ReviewIssues value={issues}>{content}</ReviewIssues>
       </QueryClientProvider>
     );
-    const view = render(wrap(null), { wrapper: ToastProvider });
+    const view = render(wrap(null));
     const known = screen.getByRole("link", { name: "#42" });
     over(known);
     advance(500);

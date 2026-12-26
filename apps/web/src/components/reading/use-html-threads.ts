@@ -20,9 +20,7 @@ export function useHtmlThreads({
   const [shown, setShown] = useState<{ id: string; openCount: number; rect?: FrameRect | null } | null>(null);
   const popover = useRef<HTMLDivElement>(null);
   const openId = shown?.id;
-  const inOrder = (openIds?: ReadonlySet<string>) =>
-    placed.filter((thread) => thread.id === openId || (openIds?.has(thread.id) ?? thread.state !== "resolved"));
-  const ordered = inOrder();
+  const ordered = placed.filter((thread) => thread.state !== "resolved" || thread.id === openId);
   const index = ordered.findIndex((thread) => thread.id === openId);
   const thread = ordered[index];
   const open = useCallback(
@@ -64,13 +62,9 @@ export function useHtmlThreads({
   useLayoutEffect(() => {
     if (openId && (!enabled || !thread)) close();
   }, [openId, enabled, thread, close]);
-  const step = (direction: -1 | 1, openIds?: ReadonlySet<string>) => {
-    const items = openIds ? inOrder(openIds) : ordered;
-    const current = items.findIndex((item) => item.id === openId);
-    const next = current >= 0 ? items[current + direction] : direction === 1 ? items[0] : items.at(-1);
-    // At the end, consume the navigation shortcut. Resolve needs to know to close the popover.
-    if (!next) return openIds === undefined;
-    open(next.id, true);
+  const step = (direction: -1 | 1) => {
+    const next = index >= 0 ? ordered[index + direction] : direction === 1 ? ordered[0] : ordered.at(-1);
+    if (next) open(next.id, true);
     return true;
   };
   const when = () => !!root.current && !root.current.closest("[hidden]") && root.current.getClientRects().length > 0;
@@ -81,8 +75,7 @@ export function useHtmlThreads({
     const outside = (event: PointerEvent) => {
       if (
         !(event.target instanceof Element) ||
-        // A toast press, such as Reopen after Resolve, is not a press on the page.
-        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-recense-toast]')
+        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
       )
         return;
       close();

@@ -4,7 +4,7 @@ import { createPortal, flushSync } from "react-dom";
 import { Button } from "./Button.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
-import { activeSheet, inToast, recordToastPress, tabBetweenSheetAndToast } from "./overlay.ts";
+import { recordToastPress } from "./overlay.ts";
 import { cn } from "./utils.ts";
 
 export interface ToastMessage {
@@ -31,11 +31,8 @@ export function Toast({ title, description, tone = "neutral", action, onClose }:
   const restoreFocus = useCallback((node: HTMLDivElement | null) => {
     if (!node) return;
     return () => {
-      if (!node.contains(document.activeElement)) return;
-      const sheet = activeSheet();
-      const target = previous.current;
-      if (target?.isConnected && (!sheet || sheet.contains(target))) target.focus({ preventScroll: true });
-      if (sheet && !sheet.contains(document.activeElement)) sheet.focus({ preventScroll: true });
+      if (node.contains(document.activeElement) && previous.current?.isConnected)
+        previous.current.focus({ preventScroll: true });
     };
   }, []);
   const duration = action ? 8000 : 3200;
@@ -124,14 +121,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {createPortal(
         <div
           data-recense-toast
-          onKeyDown={tabBetweenSheetAndToast}
-          onFocus={(event) => {
-            const sheet = activeSheet();
-            if (sheet && (sheet.contains(event.relatedTarget) || inToast(event.relatedTarget))) event.stopPropagation();
-          }}
-          onBlur={(event) => {
-            if (activeSheet() && inToast(event.relatedTarget)) event.stopPropagation();
-          }}
           onPointerDownCapture={(event) => recordToastPress(event.nativeEvent)}
           role="status"
           aria-live="polite"

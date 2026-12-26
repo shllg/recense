@@ -7,7 +7,6 @@ import type { PdfResource } from "../../lib/doc-view.ts";
 import { draftKey, listDrafts, subscribeDrafts } from "../../lib/drafts.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
-import { useCommentsSheetResolution } from "../../lib/use-thread-resolution.ts";
 import { Composer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -186,11 +185,6 @@ export function PdfDoc({
     }
     onCommentsOpenChange(open);
   }
-  const sheetResolution = useCommentsSheetResolution(
-    () => changeSheet(false),
-    () => frame.current ?? root.current,
-    returnFocus,
-  );
   return (
     <div ref={root} id={`doc-${path}`} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <PdfFrame
@@ -212,7 +206,7 @@ export function PdfDoc({
         open={commentsOpen}
         initialFocus={initialFocus}
         onOpenChange={changeSheet}
-        returnFocus={sheetResolution.returnFocus}
+        returnFocus={returnFocus}
       >
         {rows.map(({ thread, page, placed }) => (
           <div
@@ -236,7 +230,6 @@ export function PdfDoc({
               revision={revision}
               changedBlocks={changedBlocks}
               thread={thread}
-              onResolved={sheetResolution.onResolved}
               topics={topics}
             />
           </div>

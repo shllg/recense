@@ -124,24 +124,18 @@ export function useReaderThreads({
     },
     [root],
   );
-  const inOrder = (openIds?: ReadonlySet<string>) =>
-    entries.filter(({ thread }) => thread.id === openId || (openIds?.has(thread.id) ?? thread.state !== "resolved"));
-  const ordered = inOrder();
+  const ordered = entries.filter((entry) => entry.thread.state !== "resolved" || entry.thread.id === openId);
   const index = ordered.findIndex((entry) => entry.thread.id === openId);
-  const step = (direction: -1 | 1, openIds?: ReadonlySet<string>) => {
-    if (!root.current) return false;
-    const items = openIds ? inOrder(openIds) : ordered;
-    const current = items.findIndex((entry) => entry.thread.id === openId);
+  const step = (direction: -1 | 1) => {
+    if (!root.current || !ordered.length) return false;
     const top = visibleReadingArea(root.current).top;
     const next =
-      current >= 0
-        ? items[current + direction]
+      index >= 0
+        ? ordered[index + direction]
         : direction === 1
-          ? (items.find((entry) => passageTop(entry) >= top) ?? items[0])
-          : (items.findLast((entry) => passageTop(entry) < top) ?? items.at(-1));
-    // At the end, consume the navigation shortcut. Resolve needs to know to close the popover.
-    if (!next) return openIds === undefined;
-    open(next, true, current >= 0 ? opener.current : undefined);
+          ? (ordered.find((entry) => passageTop(entry) >= top) ?? ordered[0])
+          : (ordered.findLast((entry) => passageTop(entry) < top) ?? ordered.at(-1));
+    if (next) open(next, true, index >= 0 ? opener.current : undefined);
     return true;
   };
   const when = () => !!root.current && !root.current.closest("[hidden]") && root.current.getClientRects().length > 0;
@@ -185,8 +179,7 @@ export function useReaderThreads({
     const outside = (event: PointerEvent) => {
       if (
         !(event.target instanceof Element) ||
-        // A toast press, such as Reopen after Resolve, is not a press on the page.
-        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-recense-toast]')
+        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
       )
         return;
       if (

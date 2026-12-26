@@ -7,7 +7,6 @@ import { useChangeLevel } from "../../lib/layout-store.ts";
 import { linesErrorMessage } from "../../lib/line-context.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
-import { focusThreadCard } from "../../lib/use-thread-resolution.ts";
 import type { ReaderProps } from "./BlockReader.tsx";
 import { SourceLines } from "./SourceLines.tsx";
 import { SourceMark } from "./SourceMark.tsx";
@@ -73,11 +72,14 @@ export const SourceView = memo(function SourceView({
   useLayoutEffect(() => {
     if (!focus || !root.current) return;
     const card = root.current.querySelector<HTMLElement>(`[id="thread-${CSS.escape(focus.id)}"]`);
-    if (card) focusThreadCard(card);
+    if (card) {
+      focusReadingTarget(card);
+      card.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }, [focus]);
   const texts = useMemo(() => doc.lines.map((line) => line.map((token) => token.text).join("")), [doc.lines]);
   const { groups, byLine } = useMemo(() => sourceGroups(doc.lines, doc.changes), [doc.lines, doc.changes]);
-  const { byEnd, marked, active, requiredChunks, requests, ordered } = useMemo(() => {
+  const { byEnd, marked, active, requiredChunks, requests } = useMemo(() => {
     const byEnd = new Map<number, RevisionView["threads"]>();
     const byMark = new Map<SourceDocChanges[number], RevisionView["threads"]>();
     const marked = new Set<number>();
@@ -115,19 +117,8 @@ export const SourceView = memo(function SourceView({
       );
       if (request) requests.set(mark.start, request);
     }
-    const ordered = [...byEnd.keys()].sort((a, b) => a - b).flatMap((end) => byEnd.get(end) ?? []);
-    return { byEnd, marked, active, requiredChunks, requests, ordered };
+    return { byEnd, marked, active, requiredChunks, requests };
   }, [threads, doc.path, texts.length, activeThreadId, threadJump?.threadId, byLine, showThread]);
-  const advance = useCallback(
-    (id: string, openIds: ReadonlySet<string>) => {
-      const index = ordered.findIndex((thread) => thread.id === id);
-      if (index < 0) return;
-      const next = ordered.find((thread, i) => i > index && openIds.has(thread.id));
-      if (next) showThread(next);
-      else focusReadingTarget(root.current);
-    },
-    [ordered, showThread],
-  );
   const select = useCallback(
     (line: number, extend: boolean, button: HTMLButtonElement) => {
       if (readOnly) return;
@@ -186,7 +177,6 @@ export const SourceView = memo(function SourceView({
                     (!!focus && focus.end >= start && focus.end <= end)
                   }
                   requests={requests}
-                  advance={advance}
                   changes={byLine}
                   level={group.mark || labels ? level : "off"}
                   labels={level === "off" ? 0 : labels}

@@ -1432,7 +1432,6 @@ test("Settings remaps Resolve comment and the focused card uses the new key and 
   fetcher.mockResolvedValueOnce(new Response(null, { status: 204 }));
   expect(press("x").defaultPrevented).toBe(true);
   await waitFor(() => expect(writes("POST")[0]?.[0]).toBe(`/api/v1/threads/${ids[1]}/resolve`));
-  await screen.findByText("Thread resolved");
 });
 test("Change captures, saves, updates cache, and the changed key works without reloading", async () => {
   await openSettings();

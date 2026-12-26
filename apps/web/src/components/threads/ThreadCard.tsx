@@ -42,7 +42,7 @@ import { ReviewIssues } from "../../lib/review-issues.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
 import { useThreadJump } from "../../lib/thread-jump.ts";
 import { type ThreadPlaceOptions, threadPlaceDestination } from "../../lib/thread-places.ts";
-import { type OnResolved, useThreadResolution } from "../../lib/use-thread-resolution.ts";
+import { useThreadResolution } from "../../lib/use-thread-resolution.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { useCommentCard } from "../diff/comment-lines.ts";
 import { targetLabel } from "../diff/targets.ts";
@@ -72,7 +72,6 @@ export type ThreadProps = {
   showInPlace?: string;
   expandLinked?: boolean;
   note?: string;
-  onResolved?: OnResolved;
 };
 export function blockLink(reviewId: string, revision: number, blockId: string, doc?: string) {
   return `/r/${encodeURIComponent(reviewId)}?rev=${revision}&tab=${doc ? `docs&doc=${encodeURIComponent(doc)}` : "writeup"}#block-${encodeURIComponent(blockId)}`;
@@ -133,7 +132,6 @@ export function ThreadCard({
   showInPlace,
   expandLinked,
   note,
-  onResolved,
   surface = "reading",
   replyInFooter = false,
 }: ThreadProps) {
@@ -186,18 +184,12 @@ export function ThreadCard({
   ) : null;
   useThreadComposer(replyOpen && !collapsed);
   const canReply = canReplyToThread(thread);
-  const resolution = useThreadResolution(
-    reviewId,
-    revision,
-    thread,
-    !readOnly && !locked && (canReply || resolved),
-    onResolved,
-  );
+  const resolution = useThreadResolution(reviewId, thread, !readOnly && !locked && (canReply || resolved));
   const answerLink = !!question && !!openQuestion && thread.placement.status === "placed";
   return (
     <article
       ref={highlightCard}
-      data-thread-card={thread.id}
+      data-thread-card
       tabIndex={-1}
       id={cardId}
       className="em-card em-thread"

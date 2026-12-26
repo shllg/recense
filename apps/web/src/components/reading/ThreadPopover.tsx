@@ -32,7 +32,7 @@ export function ThreadPopover({
   popover: RefObject<HTMLDivElement | null>;
   index: number;
   total: number;
-  step: (direction: -1 | 1, openIds?: ReadonlySet<string>) => boolean;
+  step: (direction: -1 | 1) => void;
   close: (restore?: boolean) => void;
   returnFocus: () => HTMLElement | null;
   anchor: () => { rect: DOMRect; area: { top: number; bottom: number }; container: HTMLElement } | undefined;
@@ -43,7 +43,6 @@ export function ThreadPopover({
   const phone = useLayout() === "phone";
   const [position, setPosition] = useState({ top: 0, maxHeight: 400 });
   const navigation = useRef<HTMLElement>(null);
-  const sheetBody = useRef<HTMLDivElement>(null);
   const sequenceInside = useRef(false);
   const openId = thread.id;
   useLayoutEffect(() => {
@@ -65,8 +64,7 @@ export function ThreadPopover({
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each new thread starts at the top.
   useLayoutEffect(() => {
-    const scroller = phone ? sheetBody.current : popover.current;
-    if (scroller) scroller.scrollTop = 0;
+    if (!phone && popover.current) popover.current.scrollTop = 0;
   }, [openId, phone, popover]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each user open returns focus to the dialog.
   useLayoutEffect(() => {
@@ -143,21 +141,9 @@ export function ThreadPopover({
       )}
     </nav>
   );
-  const card = (
-    <ThreadCard
-      key={thread.id}
-      {...props}
-      thread={thread}
-      surface="reading"
-      replyInFooter={phone}
-      onResolved={(_, openIds) => {
-        if (!step(1, openIds)) close(!phone);
-      }}
-    />
-  );
+  const card = <ThreadCard key={thread.id} {...props} thread={thread} surface="reading" replyInFooter={phone} />;
   return phone ? (
     <Sheet
-      bodyRef={sheetBody}
       portalContainer={document.body}
       side="bottom"
       title="Comment thread"

@@ -8,9 +8,9 @@ import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { useCommentSurface } from "../../lib/comment-offer.tsx";
 import { draftKey, saveDraft } from "../../lib/drafts.ts";
 import { ReadOnlyReview } from "../../lib/read-only-review.ts";
+import { ShortcutProvider } from "../../lib/use-shortcut.tsx";
 import { CommentSurface } from "../../test/comment-surface.tsx";
 import { FixturePdf } from "../../test/pdf.ts";
-import { resolveInSheet } from "../../test/resolve-in-sheet.ts";
 import { tabTo } from "../../test/tab-to.ts";
 import type { HtmlNavigation } from "./HtmlDocFrame.tsx";
 import { PdfDoc } from "./PdfDoc.tsx";
@@ -48,18 +48,20 @@ function Viewer({
       <button ref={opener} type="button" onClick={() => setOpen(true)}>
         Open comments
       </button>
-      <PdfDoc
-        reviewId={id}
-        revision={1}
-        doc={{ ...doc, pages }}
-        threads={threads}
-        navigation={navigation}
-        changedBlocks={[]}
-        composerOpen={composerOpen}
-        commentsOpen={open}
-        onCommentsOpenChange={onCommentsOpenChange ?? setOpen}
-        returnFocus={() => opener.current}
-      />
+      <ShortcutProvider>
+        <PdfDoc
+          reviewId={id}
+          revision={1}
+          doc={{ ...doc, pages }}
+          threads={threads}
+          navigation={navigation}
+          changedBlocks={[]}
+          composerOpen={composerOpen}
+          commentsOpen={open}
+          onCommentsOpenChange={onCommentsOpenChange ?? setOpen}
+          returnFocus={() => opener.current}
+        />
+      </ShortcutProvider>
     </CommentSurface>
   );
 }
@@ -112,7 +114,6 @@ function mount({
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   client.setQueryDefaults(["settings"], { enabled: false });
-  client.setQueryData(["revision", id, 1], { threads });
   onTestFinished(() => client.clear());
   const content = (rows: ThreadView[]) => (
     <QueryClientProvider client={client}>
@@ -306,59 +307,28 @@ test("the viewer marks a missing page unplaced when the server had no page count
   expect(jumps()).toEqual([]);
 });
 
-test.each([true, false])("PDF Resolve follows Radix focus repair (next=%s)", async (next) => {
-  const first: ThreadView = {
-    ...thread,
-    comments: [{ id, author: "user", body: "Check the table", sent: true, sentOn: 1 }],
-  };
-  const rest = next ? [{ ...first, id: "next" }] : [];
-  const view = mount({ threads: [first, ...rest] });
-  await view.load();
+test("r resolves only the focused PDF card and keeps the Comments sheet open", async () => {
+  const sent = { ...thread, comments: thread.comments.map((comment) => ({ ...comment, sent: true, sentOn: 1 })) };
+  const { load } = mount({ threads: [sent, { ...sent, id: "next" }] });
+  await load();
+  const pending = Promise.withResolvers<Response>();
+  const fetcher = vi.fn(() => pending.promise);
+  vi.stubGlobal("fetch", fetcher);
   fireEvent.click(screen.getByText("Open comments"));
   const sheet = await screen.findByRole("dialog", { name: "Comments" });
-  await resolveInSheet(sheet, () => view.update([{ ...first, state: "resolved" }, ...rest]));
-  if (next) expect(document.activeElement?.id).toBe("thread-next");
-  else expect(sheet.isConnected).toBe(false);
-});
-
-test.each([1280, 390])("Resolve follows page order and closes the PDF Comments sheet at %i px", async (width) => {
-  const first = { ...target, page: 1 };
-  const comments: ThreadView["comments"] = [{ id, author: "user", body: "Check the table", sent: true, sentOn: 1 }];
-  const { load, frame } = mount({
-    width,
-    threads: [
-      { ...thread, comments },
-      { ...thread, id: "first", target: first, placement: { status: "placed", location: first }, comments },
-      {
-        ...thread,
-        id: "done",
-        target: first,
-        placement: { status: "placed", location: first },
-        comments,
-        state: "resolved",
-      },
-    ],
-  });
-  await load();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(null, { status: 204 })),
+  const card = within(sheet).getAllByRole("article")[1] as HTMLElement;
+  act(() => card.focus());
+  expect(fireEvent.keyDown(card, { key: "r" })).toBe(false);
+  const resolve = within(card).getByRole("button", { name: "Resolve" });
+  await waitFor(() => expect(resolve.hasAttribute("disabled")).toBe(true));
+  await act(async () => pending.resolve(new Response(null, { status: 204 })));
+  await waitFor(() => expect(resolve.hasAttribute("disabled")).toBe(false));
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+    "/api/v1/threads/next/resolve",
+    expect.objectContaining({ method: "POST" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Open comments" }));
-  const sheet = await screen.findByRole("dialog", { name: "Comments" });
-  const resolve = within(sheet).getAllByRole("button", { name: "Resolve" });
-  fireEvent.click(resolve[0] as HTMLElement);
-  await waitFor(() => expect(document.activeElement?.id).toBe(`thread-${id}`));
-  fireEvent.click(resolve[1] as HTMLElement);
-  await waitFor(() => expect(sheet.isConnected).toBe(false));
-  await waitFor(() => expect(document.activeElement === document.body).toBe(false));
-  expect(document.activeElement === frame).toBe(true);
-  expect(screen.getByText("Thread resolved")).toBeTruthy();
-  const opener = screen.getByText("Open comments");
-  fireEvent.click(opener);
-  const again = await screen.findByRole("dialog", { name: "Comments" });
-  fireEvent.click(within(again).getByRole("button", { name: width === 390 ? "Show page 3" : "Close" }));
-  await waitFor(() => expect(document.activeElement === opener).toBe(true));
+  expect(sheet.isConnected).toBe(true);
+  expect(document.activeElement).toBe(card);
 });
 
 test("read-only PDFs still open marks, sorted and focused on the first thread for the page", async () => {

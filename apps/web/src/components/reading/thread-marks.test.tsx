@@ -24,7 +24,6 @@ import { useReadingPosition } from "../../lib/use-reading-position.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { ShortcutHintKeys, ShortcutProvider } from "../../lib/use-shortcut.tsx";
 import { CommentSurface } from "../../test/comment-surface.tsx";
-import { resolveInSheet } from "../../test/resolve-in-sheet.ts";
 import { tabTo } from "../../test/tab-to.ts";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
@@ -141,7 +140,6 @@ function mount(
   } = {},
 ) {
   const revision = options.changes ? 2 : 1;
-  client.setQueryData(["revision", thread.id, revision], { threads });
   const ui = (items: ThreadView[], jumpId?: string) => (
     <BlockReader
       reviewId={thread.id}
@@ -275,160 +273,8 @@ test.each([false, true])(
   },
 );
 
-test.each([false, true])(
-  "Resolve skips resolved passages, closes without wrapping and Reopen survives unmount (phone=%s)",
-  async (small) => {
-    phone = small;
-    const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
-    vi.stubGlobal("fetch", fetcher);
-    const between: ThreadView = {
-      ...second,
-      id: "resolved",
-      state: "resolved",
-      placement: { status: "placed", location: { kind: "writeup-span", blockId: block.id, start: 5, end: 7 } },
-    };
-    mount([thread, between, second]);
-    fireEvent.click(chip(2));
-    expect(within(dialog()).getByRole("article").id).toBe(`thread-${second.id}`);
-    const resolve = () => within(dialog()).getByRole("button", { name: "Resolve" });
-    expect(resolve().getAttribute("aria-keyshortcuts")).toBe(small ? null : "R");
-    fireEvent.click(resolve());
-    await waitFor(() => expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`));
-    expect(fetcher).toHaveBeenCalledWith(
-      `/api/v1/threads/${second.id}/resolve`,
-      expect.objectContaining({ method: "POST" }),
-    );
-    fireEvent.click(resolve());
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(chip(2)));
-    expect(screen.getByText("Thread resolved")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
-    await waitFor(() =>
-      expect(fetcher).toHaveBeenLastCalledWith(
-        `/api/v1/threads/${thread.id}/reopen`,
-        expect.objectContaining({ method: "POST" }),
-      ),
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
-  },
-);
-
-test.each([false, true])(
-  "focus returns to the reader when the resolved chip disappears on refresh (phone=%s)",
-  async (small) => {
-    phone = small;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(null, { status: 204 })),
-    );
-    const view = mount();
-    fireEvent.click(chip());
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Resolve" }));
-    await waitFor(() => expect(document.activeElement).toBe(chip()));
-    view.update([{ ...thread, state: "resolved" }]);
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("group", { name: "Paragraphs" })));
-  },
-);
-
-test("the reading popover skips a thread resolved in the cache before React commits", async () => {
-  const pending = Promise.withResolvers<Response>();
-  vi.stubGlobal("fetch", () => pending.promise);
-  const middle: ThreadView = {
-    ...second,
-    id: "middle",
-    placement: { status: "placed", location: { kind: "writeup-span", blockId: block.id, start: 5, end: 7 } },
-  };
-  mount([second, middle, thread]);
-  fireEvent.click(chip(3));
-  fireEvent.click(within(dialog()).getByRole("button", { name: "Resolve" }));
-  client.setQueryData(["revision", thread.id, 1], {
-    threads: [{ ...second, state: "resolved" }, { ...middle, state: "resolved" }, thread],
-  });
-  await act(async () => pending.resolve(new Response(null, { status: 204 })));
-  expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
-});
-
-test("a failed Resolve leaves the open thread and its inline error in place", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () =>
-      Response.json({ error: { code: "not_found", message: "Cannot resolve this thread." } }, { status: 404 }),
-    ),
-  );
-  mount([thread, second]);
-  fireEvent.click(chip(2));
-  fireEvent.click(within(dialog()).getByRole("button", { name: "Resolve" }));
-  expect((await within(dialog()).findByRole("alert")).textContent).toBe("Cannot resolve this thread.");
-  expect(within(dialog()).getByRole("article").id).toBe(`thread-${second.id}`);
-  expect(screen.queryByText("Thread resolved")).toBeNull();
-});
-
-test.each([true, false])("phone thread Resolve follows Radix focus repair (next=%s)", async (next) => {
-  phone = true;
-  const rest = next ? [thread] : [];
-  const view = mount([second, ...rest]);
-  fireEvent.click(chip(1 + rest.length));
-  const sheet = dialog();
-  await resolveInSheet(sheet, () => view.update([{ ...second, state: "resolved" }, ...rest]));
-  if (next) expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
-  else expect(sheet.isConnected).toBe(false);
-});
-
-test("a phone Resolve starts the next thread at the top of the sheet body", async () => {
-  phone = true;
-  vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
-  mount([thread, second]);
-  fireEvent.click(chip(2));
-  const body = dialog().querySelector("[data-reading-thread-sheet]")?.parentElement;
-  if (!body) throw new Error("Missing sheet body");
-  body.scrollTop = 500;
-  fireEvent.click(within(dialog()).getByRole("button", { name: "Resolve" }));
-  await waitFor(() => expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`));
-  expect(body.scrollTop).toBe(0);
-});
-
-test.each([false, true])("a late Resolve keeps a textarea outside the card focused (phone=%s)", async (small) => {
-  phone = small;
-  const pending = Promise.withResolvers<Response>();
-  vi.stubGlobal("fetch", () => pending.promise);
-  mount([thread, second]);
-  if (!small) render(<textarea aria-label="Other reply" />);
-  fireEvent.click(chip(2));
-  fireEvent.click(within(dialog()).getByRole("button", { name: "Resolve" }));
-  const field = screen.getByRole("textbox");
-  act(() => field.focus());
-  fireEvent.change(field, { target: { value: "Still typing" } });
-  await act(async () => pending.resolve(new Response(null, { status: 204 })));
-  await screen.findByText("Thread resolved");
-  expect(document.activeElement).toBe(field);
-  expect(within(dialog()).getByRole("article").id).toBe(`thread-${second.id}`);
-});
-
-test.each(["Next", "Close"])("a pending Resolve cannot override %s", async (action) => {
-  const pending = Promise.withResolvers<Response>();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => pending.promise),
-  );
-  mount([thread, second]);
-  fireEvent.click(chip(2));
-  fireEvent.click(within(dialog()).getByRole("button", { name: "Resolve" }));
-  fireEvent.click(within(dialog()).getByRole("button", { name: action }));
-  await act(async () => pending.resolve(new Response(null, { status: 204 })));
-  await screen.findByText("Thread resolved");
-  if (action === "Close") expect(screen.queryByRole("dialog")).toBeNull();
-  else expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
-});
-
-test("R and its hint follow focus across panes and refuse a second write while pending", async () => {
-  const pending = Promise.withResolvers<Response>();
-  const fetcher = vi
-    .fn()
-    .mockReturnValueOnce(pending.promise)
-    .mockResolvedValue(new Response(null, { status: 204 }));
-  vi.stubGlobal("fetch", fetcher);
+function mountResolveCards() {
   client.setQueryDefaults(["settings"], { enabled: false });
-  client.setQueryData(["revision", thread.id, 2], { threads: [thread, second] });
   render(
     <QueryClientProvider client={client}>
       <CommentSurface>
@@ -440,20 +286,25 @@ test("R and its hint follow focus across panes and refuse a second write while p
             threads={[thread]}
             groups={[{ key: "overview", blocks: [block] }]}
           />
-          <div data-thread-surface tabIndex={-1}>
-            <ThreadCard reviewId={thread.id} revision={2} thread={second} changedBlocks={[]} surface="diff" />
-            <ThreadCard
-              reviewId={thread.id}
-              revision={2}
-              thread={{ ...second, id: "done", state: "resolved" }}
-              changedBlocks={[]}
-              surface="diff"
-            />
-          </div>
+          <ThreadCard reviewId={thread.id} revision={2} thread={second} changedBlocks={[]} surface="diff" />
+          <ThreadCard
+            reviewId={thread.id}
+            revision={2}
+            thread={{ ...second, id: "done", state: "resolved" }}
+            changedBlocks={[]}
+            surface="diff"
+          />
         </ShortcutProvider>
       </CommentSurface>
     </QueryClientProvider>,
   );
+}
+
+test("r resolves only the focused inline card and keeps focus there", async () => {
+  const pending = Promise.withResolvers<Response>();
+  const fetcher = vi.fn(() => pending.promise);
+  vi.stubGlobal("fetch", fetcher);
+  mountResolveCards();
   const press = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "r" });
   expect(press()).toBe(true);
   const inline = screen.getByRole("button", { name: "Resolve" });
@@ -472,13 +323,40 @@ test("R and its hint follow focus across panes and refuse a second write while p
   await waitFor(() => expect(inline.hasAttribute("disabled")).toBe(true));
   expect(inline.hasAttribute("aria-keyshortcuts")).toBe(false);
   expect(press()).toBe(true);
-  expect(fetcher).toHaveBeenCalledOnce();
-  expect(fetcher.mock.calls[0]?.[0]).toBe(`/api/v1/threads/${second.id}/resolve`);
   await act(async () => pending.resolve(new Response(null, { status: 204 })));
-  expect(popover.getAttribute("aria-keyshortcuts")).toBe("R");
-  expect(press()).toBe(false);
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(fetcher.mock.calls[1]?.[0]).toBe(`/api/v1/threads/${thread.id}/resolve`);
+  await waitFor(() => expect(inline.getAttribute("aria-keyshortcuts")).toBe("R"));
+  expect(document.activeElement).toBe(card);
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+    `/api/v1/threads/${second.id}/resolve`,
+    expect.objectContaining({ method: "POST" }),
+  );
+});
+
+test("r resolves the open thread without closing the popover", async () => {
+  const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetcher);
+  mountResolveCards();
+  fireEvent.click(chip());
+  expect(fireEvent.keyDown(dialog(), { key: "r" })).toBe(false);
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+    `/api/v1/threads/${thread.id}/resolve`,
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
+});
+
+test("a failed r shows the error in the open card", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ error: { code: "not_found", message: "Cannot resolve this thread." } }, { status: 404 }),
+  );
+  mountResolveCards();
+  fireEvent.click(chip());
+  const card = within(dialog()).getByRole("article");
+  expect(fireEvent.keyDown(dialog(), { key: "r" })).toBe(false);
+  expect((await within(card).findByRole("alert")).textContent).toBe("Cannot resolve this thread.");
+  expect(within(dialog()).getByRole("article")).toBe(card);
+  expect(document.querySelector("[data-recense-toast]")?.childElementCount).toBe(0);
 });
 
 test("a picked heading copies its section link and its saved thread opens on that heading", async () => {

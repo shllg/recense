@@ -15,7 +15,6 @@ import { layoutKey, layoutStore } from "../../lib/layout-store.ts";
 import { viewedState } from "../../lib/viewed-state.ts";
 import { stubResizeObserver } from "../../test/resize.ts";
 import { Panes } from "../layout/Panes.tsx";
-import { ToastProvider } from "../ui/Toast.tsx";
 import { DiffPane, type DiffPaneProps } from "./DiffPane.tsx";
 import type { DiffPostRender, ParsedDiff } from "./FileDiff.tsx";
 import { parsePair } from "./parse.worker.ts";
@@ -138,7 +137,6 @@ function near(path: string, value = true) {
   act(() => observer?.callback([{ isIntersecting: value, target: section }]));
 }
 async function mount(view: RevisionView, props: Partial<DiffPaneProps> = {}) {
-  client.setQueryData(["revision", reviewId, view.seq], view);
   const root = createRootRoute({
     component: () => (
       <QueryClientProvider client={client}>
@@ -154,9 +152,7 @@ async function mount(view: RevisionView, props: Partial<DiffPaneProps> = {}) {
     ),
   });
   const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
-  const result = render(<RouterProvider router={router} />, {
-    wrapper: view.threads.length ? ToastProvider : undefined,
-  });
+  const result = render(<RouterProvider router={router} />);
   await screen.findByRole("heading", { name: "Diff" });
   return result;
 }
@@ -833,39 +829,34 @@ test.each(["elementId", "target"] as const)("topic %s jumps to its first A to Z 
   expect(within(restored).getByRole("button", { name: "Expand topic" })).toBeTruthy();
 });
 
-test.each([false, true])(
-  "the diff separates addressed and lost comments and Resolve follows visible card order (phone=%s)",
-  async (phone) => {
-    vi.stubGlobal("matchMedia", () => ({ matches: !phone, addEventListener() {}, removeEventListener() {} }));
-    const first: ThreadView = {
-      ...placedThread(
-        { kind: "lines", path: "source.ts", side: "new", start: 1, end: 1, lines: ["old line"], before: [], after: [] },
-        "Rewrite this",
-      ),
-      state: "answered",
-      createdOn: 1,
-      addressedIn: 2,
-      placement: { status: "unplaced", reason: "lines-gone" },
-      comments: [
-        { id: "sent", author: "user", body: "Rewrite this", sent: true, sentOn: 1 },
-        { id: "answer", author: "agent", body: "Done", outcome: "fixed", sent: false, sentOn: null },
-      ],
-    };
-    const lost: ThreadView = {
-      ...placedThread({ kind: "file", path: "gone.ts" }, "File question"),
-      placement: { status: "unplaced", reason: "file-gone" },
-    };
-    const done: ThreadView = { ...lost, id: "resolved", state: "resolved" };
-    await mount(revision([file("source.ts", { flag: "binary" })], { threads: [done, lost, first] }));
-    const addressed = screen.getByRole("region", { name: "Addressed comments" });
-    expect(within(addressed).getByText("old line")).toBeTruthy();
-    expect(within(addressed).getByText("Addressed in rev 2")).toBeTruthy();
-    const unplaced = screen.getByRole("region", { name: "Unplaced comments" });
-    expect(within(unplaced).queryByText("Rewrite this")).toBeNull();
-    fireEvent.click(within(addressed).getByRole("button", { name: "Resolve" }));
-    await waitFor(() => expect(document.activeElement?.id).toBe(`diff-thread-${lost.id}`));
-  },
-);
+test.each([false, true])("the diff separates addressed and lost comments (phone=%s)", async (phone) => {
+  vi.stubGlobal("matchMedia", () => ({ matches: !phone, addEventListener() {}, removeEventListener() {} }));
+  const first: ThreadView = {
+    ...placedThread(
+      { kind: "lines", path: "source.ts", side: "new", start: 1, end: 1, lines: ["old line"], before: [], after: [] },
+      "Rewrite this",
+    ),
+    state: "answered",
+    createdOn: 1,
+    addressedIn: 2,
+    placement: { status: "unplaced", reason: "lines-gone" },
+    comments: [
+      { id: "sent", author: "user", body: "Rewrite this", sent: true, sentOn: 1 },
+      { id: "answer", author: "agent", body: "Done", outcome: "fixed", sent: false, sentOn: null },
+    ],
+  };
+  const lost: ThreadView = {
+    ...placedThread({ kind: "file", path: "gone.ts" }, "File question"),
+    placement: { status: "unplaced", reason: "file-gone" },
+  };
+  await mount(revision([file("source.ts", { flag: "binary" })], { threads: [lost, first] }));
+  const addressed = screen.getByRole("region", { name: "Addressed comments" });
+  expect(within(addressed).getByText("old line")).toBeTruthy();
+  expect(within(addressed).getByText("Addressed in rev 2")).toBeTruthy();
+  const unplaced = screen.getByRole("region", { name: "Unplaced comments" });
+  expect(within(unplaced).queryByText("Rewrite this")).toBeNull();
+  expect(within(unplaced).getByText("File question")).toBeTruthy();
+});
 
 test("A to Z keeps placed topic threads in topic order between unplaced comments and files", async () => {
   layoutStore.update({ fileOrder: "path" });

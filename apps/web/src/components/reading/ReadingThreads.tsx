@@ -39,17 +39,10 @@ export function ReadingThreads({
             className="em-thread-chip"
             style={{ top: chip.top }}
             ref={(element) => {
-              if (!element) return;
-              for (const entry of chip.entries) chipsRef.current.set(entry.thread.id, element);
-              return () => {
-                for (const entry of chip.entries) chipsRef.current.delete(entry.thread.id);
-                // A refresh can remove the last chip just after the dialog returned focus to it.
-                if (document.activeElement === element)
-                  queueMicrotask(() => {
-                    if (!element.isConnected && document.activeElement === document.body)
-                      root.current?.focus({ preventScroll: true });
-                  });
-              };
+              for (const entry of chip.entries) {
+                if (element) chipsRef.current.set(entry.thread.id, element);
+                else chipsRef.current.delete(entry.thread.id);
+              }
             }}
             aria-label={`${chip.entries.length} ${chip.entries.length === 1 ? "comment" : "comments"}`}
             aria-haspopup="dialog"
