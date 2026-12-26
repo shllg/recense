@@ -325,6 +325,7 @@ and post a second opinion on an item for which it has a valid grant from that ow
 | GET | `/api/v1/reviews/:id/grants` | Reviewer | List active grants (200 `GrantList`). Requires `comment`. |
 | DELETE | `/api/v1/reviews/:id/grants` | Reviewer | Revoke every active grant for this item (204). Requires `comment`. |
 | POST | `/api/v1/reviews/:id/contributions` | Agent | Post a batch with `ContributionRequest` (200 `ContributionResult`). Requires `contribute`. |
+| POST | `/api/v1/reviews/:id/contributors/clear` | Reviewer | Delete one contributor's comments with `ClearContributorRequest` (200 `ClearContributorResult`). Requires `comment`. |
 | POST | `/api/v1/reviews/:id/threads` | Reviewer | Create a thread and user comment. |
 | POST | `/api/v1/threads/:id/comments` | Reviewer | Add a user comment to a thread. |
 | PATCH | `/api/v1/comments/:id` | Reviewer | Edit an unsent user comment. |
@@ -1344,7 +1345,8 @@ Active and follows the same Done rule.
 `snoozed` is true while a snooze is in effect; `snoozedUntil` is its wake time, null for a snooze
 that lasts until the next revision (and null when not snoozed). `releasedAt` is the last time an
 agent confirmed a `closed` answer, so recense ended a wait; it is null when that never happened. Timestamps are ISO 8601 UTC strings; sequences are positive integers.
-`unsentCount` counts user comments without a Send; `openThreads` counts all unresolved threads.
+`unsentCount` counts user comments without a Send. `openThreads` counts unresolved threads
+except those containing only contributor comments.
 `needsYouCount`, additive under `/api/v1`, is the length of the newest revision's writeup `needsYou` list, or null when that revision has none.
 Revisions stored before this field existed read null until the server fills in their counts in the background after startup.
 `pendingSend` means a Send is neither confirmed delivered nor set aside (an unconfirmed lease
@@ -4260,6 +4262,15 @@ For a client that accepts `"contributor"`, a Go carries it in the history of the
 reply. Without a reply it goes in `contributorContext` unless the thread is resolved.
 A contributor can only start threads. The author agent cannot reply
 to a contributor comment. The reviewer can reply in the thread, resolve it or reopen it.
+
+`POST /reviews/:id/contributors/clear` requires a reviewer session with scope `comment`.
+It takes a strict `ClearContributorRequest = { name, label }` following the `Contributor` rules.
+It deletes every contributor comment on this item matching both fields across all grants.
+It removes any threads this empties and their placements. Other comments, including reviewer
+and agent replies, stay in their threads. Contributors and grants stay on the item.
+The response is 200 `ClearContributorResult = { deleted: number }`, the number of comments
+deleted. If no comments match, the server returns `404 not_found`. A missing or foreign item gives
+`404 unknown_review`. Moved and binned items give `409 review_moved` and `409 review_in_bin`.
 
 ### Sends, replies and waiting
 

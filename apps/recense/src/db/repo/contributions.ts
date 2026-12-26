@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
+  type ClearContributorRequest,
   type ContributionRefusal,
   type ContributionRequest,
   type ContributionResult,
   LIMITS,
   MachineName,
 } from "@recense/contract";
-import { and, count, eq, isNull, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, not, sql } from "drizzle-orm";
 import { machineDevice } from "../../server/auth/machines.ts";
 import type { Principal } from "../../server/auth/principal.ts";
 import { hashSecret, principalIsLive } from "../../server/auth/tokens.ts";
@@ -17,7 +18,7 @@ import { checkPublishSignal, contributionSlots, publishSlots } from "../../serve
 import type { Db, Queries } from "../client.ts";
 import { comments, contributors, instances, placements, threads, tokens } from "../schema.ts";
 import { requireCommentGrant } from "./grants.ts";
-import { newestRevision, requireReview } from "./thread-access.ts";
+import { newestRevision, requireReview, threadHasComments } from "./thread-access.ts";
 import { placementSnapshots } from "./threads.ts";
 
 const messages: Record<ContributionRefusal, string> = {
@@ -110,6 +111,50 @@ export function grantBatchCounter() {
     if (count >= LIMITS.grantBatches) throw new ApiError("invalid_state", "grant_batch_limit");
     batches.set(grant.id, { count: count + 1, expiresAt: grant.expiresAt });
   };
+}
+
+export function clearContributor(ownerId: string, db: Db, reviewId: string, { name, label }: ClearContributorRequest) {
+  return db.transaction(async (q) => {
+    await requireReview(ownerId, q, reviewId);
+    const matching = q
+      .select({ id: contributors.id })
+      .from(contributors)
+      .where(
+        and(
+          eq(contributors.ownerId, ownerId),
+          eq(contributors.reviewId, reviewId),
+          eq(contributors.name, name),
+          eq(contributors.label, label),
+        ),
+      );
+    const deleted = await q
+      .delete(comments)
+      .where(
+        and(
+          eq(comments.ownerId, ownerId),
+          eq(comments.reviewId, reviewId),
+          eq(comments.author, "contributor"),
+          inArray(comments.contributorId, matching),
+        ),
+      )
+      .returning({ threadId: comments.threadId, commentId: comments.id });
+    if (!deleted.length) throw new ApiError("not_found");
+    const touched = deleted.map((row) => row.threadId);
+    const empty = and(
+      eq(threads.ownerId, ownerId),
+      eq(threads.reviewId, reviewId),
+      inArray(threads.id, touched),
+      not(threadHasComments(ownerId, q)),
+    );
+    const emptyIds = q.select({ id: threads.id }).from(threads).where(empty);
+    await q
+      .delete(placements)
+      .where(
+        and(eq(placements.ownerId, ownerId), eq(placements.reviewId, reviewId), inArray(placements.threadId, emptyIds)),
+      );
+    await q.delete(threads).where(empty);
+    return { deleted, newest: (await newestRevision(ownerId, q, reviewId)).seq };
+  });
 }
 
 export async function contribute(

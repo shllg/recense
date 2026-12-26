@@ -1,5 +1,5 @@
 import { addressedIn } from "@recense/contract";
-import { and, desc, eq, lte, sql } from "drizzle-orm";
+import { and, desc, eq, exists, lte, type SQL, sql } from "drizzle-orm";
 import type { Principal } from "../../server/auth/principal.ts";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Queries } from "../client.ts";
@@ -50,6 +50,21 @@ export async function requireThread(ownerId: string, q: Queries, threadId: strin
   if (!thread) throw new ApiError("not_found");
   await requireReview(ownerId, q, thread.reviewId);
   return thread;
+}
+export function threadHasComments(ownerId: string, q: Queries, filter?: SQL) {
+  return exists(
+    q
+      .select({ id: comments.id })
+      .from(comments)
+      .where(
+        and(
+          eq(comments.ownerId, ownerId),
+          eq(comments.reviewId, threads.reviewId),
+          eq(comments.threadId, threads.id),
+          filter,
+        ),
+      ),
+  );
 }
 export async function requireComment(ownerId: string, q: Queries, commentId: string, principal?: Principal) {
   const comment = await q
