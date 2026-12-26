@@ -386,9 +386,9 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
   const view = geometry();
   const margin = (el: Element | null | undefined) => (el && /^h[234]$/.test(localName(el)) ? "0 0 14px" : "0 0 6px");
   const placements = batch.map((run) => {
-    // An anchor update changes the link only. Keep even a fallback placement or a shared summary.
-    const existing = run.label && parentOf(run.label);
-    if (existing) return { run, parent: existing, margin: margin(existing) };
+    // Replace in place to keep the order in a shared summary while the label still has a box.
+    const existing = run.label && nodeValue("isConnected", run.label) && view.laidOut(run.label) && parentOf(run.label);
+    if (existing) return { run, parent: existing, margin: margin(existing), replace: run.label };
     const visible = run.targets.find(({ element, pane }) => view.visibleRect(element, pane));
     const anchor = visible ?? run.targets.find(({ element }) => view.laidOut(element)) ?? (run.targets[0] as Target);
     const parent = labelParent(anchor.element, view);
@@ -399,7 +399,7 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
     return { run, visible, parent, margin: margin(parent), fallback, fallbackMargin: margin(fallback) };
   });
   const touchLabels: HTMLElement[] = [];
-  for (const { run, parent, margin } of placements) {
+  for (const { run, parent, margin, replace } of placements) {
     if (!parent) continue;
     if (level === "quiet") {
       run.descriptionSite = parent;
@@ -418,8 +418,11 @@ function placeLabels(batch: Run[], updates: DescriptionPart[]) {
       if (touchHits.has(label)) touchLabels.push(label);
     }
     dom(window.Node.prototype, "appendChild", shadow, label);
-    if (run.label) elementCall("replaceWith", run.label, host);
-    else elementCall("prepend", parent, host);
+    if (replace) elementCall("replaceWith", replace, host);
+    else {
+      if (run.label) elementCall("remove", run.label);
+      elementCall("prepend", parent, host);
+    }
     run.label = host;
   }
   const moves = placements.filter(({ run, visible }) => visible && run.label && !laidOut(run.label));

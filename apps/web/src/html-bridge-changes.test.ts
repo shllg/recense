@@ -1017,6 +1017,27 @@ test("Quiet restores absent, empty and authored descriptions on reapply, level c
   expect(values()).toEqual([null, "", original]);
 });
 
+test("Full replaces a removed label when a link arrives", () => {
+  const b = bridge("<p>Seeds</p>");
+  b.mark(1, 0);
+  required(b.labels()[0]).remove();
+  b.message({ type: "recense:highlight", anchors: [answered(1, "Seeds")] });
+  expectLabelTargets(b, ["Seeds"]);
+  expect(b.rootOf(required(b.labels()[0]))?.querySelector("button")).toBeTruthy();
+});
+
+test("Full moves a label out of closed details to the visible changed block when a link arrives", () => {
+  const b = bridge("<details open><summary>Fold</summary><p>Seeds</p></details><p>Leaves</p>");
+  b.mark(3, 1, 2);
+  expectLabelTargets(b, ["Seeds"]);
+  b.query("details").removeAttribute("open");
+  b.hidden.add(b.query("details p"));
+  b.hidden.add(required(b.labels()[0]));
+  b.message({ type: "recense:highlight", anchors: [answered(1, "Leaves")] });
+  expectLabelTargets(b, ["Leaves"]);
+  expect(b.rootOf(required(b.labels()[0]))?.querySelector("button")).toBeTruthy();
+});
+
 test("Full keeps the button order in a summary shared by two runs when the details link changes", () => {
   const b = bridge("<details open>Seeds Sprout<summary>Fold</summary></details>");
   const summary = b.query("summary");
