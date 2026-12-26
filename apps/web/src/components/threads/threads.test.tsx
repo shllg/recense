@@ -126,6 +126,20 @@ test("only the reviewer's draft reply to a contributor counts as unsent and offe
   expect(unsentFeedback([thread])).toEqual({ total: 1, answers: 0 });
 });
 
+test("Adopt focuses the reply with the caret after the prefilled sentence", () => {
+  mount(<ToastProvider>{card(opinion)}</ToastProvider>);
+  // happy-dom defaults to the end. Start at the front before the composer's focus handler runs.
+  screen.getByRole("article").addEventListener("focusin", (event) => {
+    if (event.target instanceof HTMLTextAreaElement) event.target.setSelectionRange(0, 0);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(field.value).toBe("I agree with this comment. Please address it.");
+  expect(document.activeElement).toBe(field);
+  expect(field.selectionStart).toBe(field.value.length);
+  expect(field.selectionEnd).toBe(field.value.length);
+});
+
 test("Adopt reopens an existing reply without replacing it", () => {
   mount(<ToastProvider>{card(opinion)}</ToastProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Reply" }));

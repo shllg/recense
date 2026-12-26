@@ -7801,7 +7801,8 @@ test("Adopt saves an editable, unsent reviewer reply", async () => {
   expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);
   fireEvent.change(field, { target: { value: "Please check the route." } });
   fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
-  await screen.findByText("Please check the route.", { selector: ".em-comment__body" });
+  const reply = await screen.findByText("Please check the route.", { selector: ".em-comment__body" });
+  expect(document.activeElement).toBe(reply.closest("article"));
   expect(fetchMock).toHaveBeenCalledWith(
     path,
     expect.objectContaining({ method: "POST", body: JSON.stringify({ body: "Please check the route." }) }),
@@ -7839,10 +7840,25 @@ test("Dismiss and r resolve one opinion, focus its neighbour and support Undo an
     expect(screen.getByText("Check storage").closest("details")).toBeNull();
     await screen.findByText("Comment dismissed");
     await waitFor(() => expect(document.activeElement?.id).toBe(`thread-${other.id}`));
-    if (action === "Restore") fireEvent.click(summary);
-    fireEvent.click(screen.getByRole("button", { name: action }));
+    if (action === "Restore") {
+      fireEvent.click(summary);
+      // In happy-dom a frame can run before the query refresh mounts the card in its group.
+      vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+    }
+    const reopen = screen.getByRole("button", { name: action });
+    act(() => reopen.focus());
+    fireEvent.click(reopen);
     await waitFor(() => expect(screen.queryByText("Dismissed (1)")).toBeNull());
-    expect(screen.getByText("Review routing").closest("details")).toBeNull();
+    const group = within(screen.getByRole("region", { name: "Whole review" }));
+    const restored = group.getByText("Review routing");
+    expect(restored.closest("details")).toBeNull();
+    if (action === "Restore") {
+      act(() => vi.advanceTimersToNextFrame());
+      expect(document.activeElement).toBe(restored.closest("article"));
+    }
   }
   for (const name of ["resolve", "reopen"])
     expect(
