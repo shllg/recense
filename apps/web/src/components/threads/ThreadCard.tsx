@@ -681,7 +681,7 @@ function Comment({
           <div className="flex flex-wrap items-center gap-2">
             <bdi className="font-medium">{pickLabels(comment.pick)}</bdi>
             {comment.pick.questionChanged && <ChangedMarker revision={revision} label="Question changed" />}
-            {comment.pick.stands && <span>You let this stand</span>}
+            {comment.pick.stands && <span>You followed this</span>}
           </div>
         )}
         {comment.author === "user" && comment.answer && (

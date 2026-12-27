@@ -74,7 +74,7 @@ export function Contributors({
           description={
             <>
               <ContributorByline contributor={deleting} />. This deletes all their comments on this item, including
-              dismissed ones. Your own replies stay. This cannot be undone.
+              dismissed ones. Your own replies stay. Picks you followed stay. This cannot be undone.
             </>
           }
           returnFocus={returnFocus}

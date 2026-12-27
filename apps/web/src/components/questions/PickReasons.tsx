@@ -104,7 +104,8 @@ export function PickReasons({
                   disabled={locked || pending}
                   aria-label={`Take ${row.contributor.label}'s picks`}
                   onClick={() => {
-                    disclosure.current?.focus({ preventScroll: true });
+                    // Scrolls only when Reasons, and the result beside it, is out of view.
+                    disclosure.current?.focus();
                     const ids = picks.take.get(contributorKey(row.contributor));
                     if (ids) void take(row.contributor, ids);
                   }}
