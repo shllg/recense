@@ -16,6 +16,7 @@ import {
   hasDraft,
   isReviewDraftSaving,
   isReviewSending,
+  listDrafts,
   loadDraft,
   saveDraft,
   subscribeDrafts,
@@ -61,18 +62,22 @@ export function useTakePicks(reviewId: string, revision: number) {
   const locked = useAnswerLocked();
   const [error, setError] = useState<string>();
   const take = async (contributor: Contributor, picks: string[]) => {
+    if (listDrafts(reviewId).some(({ target }) => target?.kind === "question")) {
+      setError("Save or discard your notes on the questions first.");
+      return;
+    }
     if (locked || busy(reviewId) || !latestFeedback(client, reviewId, revision)) {
       setError(waitForFeedback);
       return;
     }
     const finish = trackReviewDraftSave(reviewId);
-    setError(undefined);
     try {
       await mutation.mutateAsync({
         path: `/api/v1/reviews/${encodeURIComponent(reviewId)}/picks/take`,
         body: { revision, ...contributor, picks } satisfies TakePicksRequest,
         refresh: "answer",
       });
+      setError(undefined);
     } catch (error) {
       setError(mutationMessage(error as Error));
     } finally {

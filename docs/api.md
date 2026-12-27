@@ -2831,6 +2831,9 @@ supplies feedback even without user comments or instructions. Pick rows count to
 budget. Pick threads are separate from the single answer thread per question.
 Attach skips items with picks before uploading blobs to a hub without `contributor-picks`.
 The hub checks the fingerprint, option ids and labels against the thread's creation revision.
+For each question and contributor (machine name and label across grants), picks must appear in
+the same order in `threads` and `comments`. Each Send can follow at most one pick from that
+contributor on that question. Either violation returns `400 invalid_request`.
 Followed picks must still match the Send revision, agree per question and fit the Go byte budget.
 Import rejects a followed pick in a resolved thread.
 
@@ -4310,8 +4313,9 @@ deleted. If no comments match, the server returns `404 not_found`. A missing or 
 In `ThreadView` only a contributor comment on a question carries the required
 `pick: { choices: { id, label }[], questionChanged?: true, followed?: true, stands?: true }`. Labels come from the
 revision the contributor read. A changed fingerprint or a question missing on the **viewed**
-revision sets the pick's `questionChanged`. Answer threads still compare with the newest
-revision. `followed` records that the reviewer followed the pick in a Send. A followed pick
+revision sets the pick's `questionChanged`. Changing only the context does not set this flag.
+Answer threads still compare with the newest revision.
+`followed` records that the reviewer followed the pick in a Send. A followed pick
 has `stands: true` only while the viewed question matches and no later Send in insertion order
 answers that question or follows another pick on it. A new recommendation alone leaves the
 decision in place. `stands` requires `followed` and excludes `questionChanged`.

@@ -367,10 +367,16 @@ export async function prepareImport(
       JSON.stringify([questionId, id, label]);
     const unmatched = new Set<string>();
     const pickThreads = new Set<string>();
+    // Both arrays become insertion order. The view reads threads, Take and Follow read comments.
+    const threadOrder = new Map(bundle.threads.map((thread, i) => [thread.id, i]));
+    const lastPickThread = new Map<string, number>();
+    const followedPicks = new Set<string>();
     for (const comment of bundle.comments) {
       const pick = index.picksByComment.get(comment.id);
       if (pick) {
         const thread = index.threads.get(comment.threadId);
+        const order = threadOrder.get(comment.threadId);
+        const person = comment.contributorId && index.contributors.get(comment.contributorId);
         const created = thread && index.revisions.get(thread.createdRevisionId)?.row;
         const question =
           created && rendered.get(created.id)?.questionSet?.rows.find((q) => q.questionId === pick.questionId);
@@ -382,6 +388,8 @@ export async function prepareImport(
           );
         if (
           !thread ||
+          order === undefined ||
+          !person ||
           !created ||
           !question ||
           !selected ||
@@ -390,14 +398,19 @@ export async function prepareImport(
           pickThreads.has(thread.id)
         )
           throw new ApiError("invalid_request");
+        const key = JSON.stringify([pick.questionId, person.name, person.label]);
+        if (order <= (lastPickThread.get(key) ?? -1)) throw new ApiError("invalid_request");
+        lastPickThread.set(key, order);
         pickThreads.add(thread.id);
         if (pick.sendId !== null) {
+          const followedKey = `${pick.sendId}:${key}`;
+          if (followedPicks.has(followedKey)) throw new ApiError("invalid_request");
+          followedPicks.add(followedKey);
           const send = index.sends.get(pick.sendId);
           const sentOn = send && index.revisions.get(send.revisionId)?.row;
           const sentQuestion =
             sentOn && rendered.get(sentOn.id)?.questionSet?.rows.find((q) => q.questionId === pick.questionId);
-          const person = comment.contributorId && index.contributors.get(comment.contributorId);
-          if (!person || !sentOn || created.seq > sentOn.seq || sentQuestion?.fingerprint !== pick.fingerprint)
+          if (!sentOn || created.seq > sentOn.seq || sentQuestion?.fingerprint !== pick.fingerprint)
             throw new ApiError("invalid_request");
           const remaining =
             (pickBudgets.get(pick.sendId) ?? 0) -

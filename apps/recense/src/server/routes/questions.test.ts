@@ -5,6 +5,7 @@ import {
   CommentCreated,
   ContributionResult,
   GrantIssued,
+  ImportBundle,
   InboxList,
   ItemRead,
   LIMITS,
@@ -456,7 +457,7 @@ async function bundleForHub(id: string) {
   return { hub, data };
 }
 
-async function recommend(id: string, body: string, label = "Garden `beds` team") {
+async function recommend(id: string, body: string, label = "Garden `beds` team", choice = "a") {
   const { code } = GrantIssued.parse(
     await (await f.request(`/reviews/${id}/grants`, "POST", { scopes: ["pick"] })).json(),
   );
@@ -465,7 +466,7 @@ async function recommend(id: string, body: string, label = "Garden `beds` team")
     code,
     revision: 1,
     label,
-    comments: [{ target, body, pick: { choices: ["a"] } }],
+    comments: [{ target, body, pick: { choices: [choice] } }],
   };
   const result = await f.request(`/reviews/${id}/contributions`, "POST", batch, "agent");
   return required(ContributionResult.parse(await result.json()).posted[0]);
@@ -511,6 +512,49 @@ test("import checks the original pick, the Send revision and agreement before st
     { comments: [{ pick: { choices: [options[0]], followed: true, questionChanged: true } }] },
     { comments: [{ answer: { choices: [options[1]] } }] },
   ]);
+});
+
+test.each(["opposite orders", "two follows in one Send"])(
+  "import refuses %s for the same contributor and question, even across grants",
+  async (violation) => {
+    const id = await publish();
+    const first = await recommend(id, "Alpha matches the plan.");
+    const send = { kind: "go", revision: 1, followPicks: [first.commentId] };
+    expect((await f.request(`/reviews/${id}/sends`, "POST", send)).status).toBe(201);
+    await recommend(id, "Alpha is still available.");
+    const { hub, data } = await bundleForHub(id);
+    const person = required(data.contributors?.[0]);
+    expect(data.contributors).toHaveLength(2);
+    const sendId = required(data.sends[0]).id;
+    const invalid =
+      violation === "opposite orders"
+        ? { ...data, threads: data.threads.toReversed() }
+        : { ...data, picks: data.picks?.map((row) => ({ ...row, sendId })) };
+    const comments = data.comments.map((row) => ({ ...row, contributorId: person.id }));
+    for (const input of [invalid, { ...invalid, contributors: [person], comments }]) {
+      expect(ImportBundle.safeParse(input).success).toBe(true);
+      await error(await hub.importRequest("/import", input), 400, "invalid_request");
+    }
+  },
+);
+
+test("attach round-trips a replaced pick across grants and Sends in insertion order", async () => {
+  const id = await publish();
+  const ids: string[] = [];
+  for (const option of options) {
+    const { commentId } = await recommend(id, `${option.label} is available.`, "Nursery", option.id);
+    ids.push(commentId);
+    const send = { kind: "go", revision: 1, followPicks: [commentId] };
+    expect((await f.request(`/reviews/${id}/sends`, "POST", send)).status).toBe(201);
+  }
+  expect(await copy(id, true)).toMatchObject({ kind: "bundle", resend: false });
+  const { hub, data } = await bundleForHub(id);
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+  const copied = RevisionView.parse(await (await hub.request(`/reviews/${id}/revisions/1`, "GET")).json());
+  expect(copied.threads.map((thread) => thread.comments[0]?.id)).toEqual(ids);
+  const { name, label } = required(data.contributors?.[0]);
+  const take = await hub.request(`/reviews/${id}/picks/take`, "POST", { revision: 1, name, label, picks: [ids[1]] });
+  expect(await take.json()).toEqual({ taken: 1 });
 });
 
 test("import allows following a pick after an earlier revision's answer only when the question is asked again", async () => {

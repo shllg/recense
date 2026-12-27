@@ -441,7 +441,7 @@ The separate +N count shows visible second opinions.
 - Open the contributor count at the top of **Comments** to **Hide** or **Show** a contributor
   across this item in this browser. A direct link still opens the thread. **Delete all…**
   permanently removes that contributor's comments on this item, including dismissed ones.
-  Picks you followed in a Send stay.
+  Picks you followed in a Send stay. If those are the only comments left, **Delete all…** disappears.
   Your own saved replies stay. If a thread disappears while you have a draft reply,
   **Unsaved comments** in **Comments** keeps the text with **Copy text** and **Discard**.
 
@@ -461,7 +461,10 @@ Skip questions the warehouse can't help with.
 ```
 
 Each pick shows the contributor's recommendation and reasons. The question stays open.
+For earlier picks, **Reasons** shows which revision the contributor read. Changing only
+the context leaves the question unchanged, so the pick still counts.
 You can take one contributor's picks as answer drafts, edit them and send your answers.
+Save or discard any unfinished notes on the questions before you press **Take**.
 **Take** saves nothing if the picks changed since the page last loaded them.
 It takes that contributor's picks for all open questions, so check the drafts before **Send**.
 For an unanswered question, you can follow agreed picks on Send or leave it open.

@@ -6,6 +6,7 @@ import { pickLabels } from "./questions.ts";
 type Comment = ThreadView["comments"][number];
 type PickRow = NonNullable<Comment["pick"]> & {
   questionId: string;
+  createdOn: ThreadView["createdOn"];
   state: ThreadView["state"];
   id: string;
   contributor: Contributor;
@@ -20,11 +21,11 @@ export function currentPick(row: PickRow) {
 
 function recommendations(threads: ThreadView[]) {
   const rows: PickRow[] = [];
-  for (const { target, state, comments } of threads) {
+  for (const { target, createdOn, state, comments } of threads) {
     if (target.kind !== "question") continue;
     for (const { id, contributor, pick, body, html } of comments) {
       if (pick && contributor)
-        rows.push({ questionId: target.questionId, state, id, contributor, body, html, ...pick });
+        rows.push({ questionId: target.questionId, createdOn, state, id, contributor, body, html, ...pick });
     }
   }
   const groups = new Map<string, PickRow[]>();
@@ -76,9 +77,8 @@ export function questionPicks(
       const current = rows.filter(currentPick);
       if (writable) for (const row of current) take.set(contributorKey(row.contributor), []);
       const standing = rows.find((row) => row.stands);
-      // An overridden decision can become current again after a contributor is cleared.
-      // It still counts in the tally, but says nothing about newer recommendations.
-      const shown = current.filter((row) => !row.followed || row.stands);
+      // Earlier decisions count in the tally but aren't newer than a standing decision.
+      const shown = standing ? current.filter((row) => !row.followed || row.stands) : current;
       const first = shown[0];
       if (!standing && !first) continue;
       const agreed = tallyPicks(shown).agreed;

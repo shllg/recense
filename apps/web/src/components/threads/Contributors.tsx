@@ -46,7 +46,7 @@ export function Contributors({
             {hiddenCount > 0 && ` · ${hiddenCount} hidden`}
           </summary>
           <ul>
-            {Array.from(rows, ([key, { contributor, count, hidden }]) => (
+            {Array.from(rows, ([key, { contributor, count, hidden, canDelete }]) => (
               <li key={key} className="flex flex-wrap items-center gap-2 border-t border-line-1 py-2">
                 <div className="min-w-0 flex-1 basis-44 text-13">
                   <ContributorByline contributor={contributor} />
@@ -57,7 +57,7 @@ export function Contributors({
                 <Button size="sm" onClick={() => filter.toggle(contributor)}>
                   {hidden ? "Show" : "Hide"}
                 </Button>
-                {!readOnly && (
+                {!readOnly && canDelete && (
                   <Button size="sm" variant="danger" onClick={() => setDeleting(contributor)}>
                     Delete all…
                   </Button>

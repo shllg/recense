@@ -106,6 +106,7 @@ export function PickReasons({
             <li key={row.id} className="em-card space-y-2 p-3" data-contributor-only="">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <ContributorByline contributor={row.contributor} />
+                {row.createdOn < revision && <span>Picked on revision {row.createdOn}</span>}
                 {row.questionChanged && <ChangedMarker revision={revision} label="Question changed" />}
                 {row.followed && <span>{followedLabel(row)}</span>}
               </div>

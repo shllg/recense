@@ -147,6 +147,8 @@ known exceptions, not to copy.
      note counts as an edit only when it clears saved text. **Cancel** discards the card's note draft.
    - Below the options, a tally counts each contributor's latest pick, even when their comments
      are hidden. Multiple choices count as one set. **Reasons** shows who picked what and why.
+     For picks from an earlier revision, **Reasons** shows “Picked on revision N” even when
+     the question is unchanged. A change to the context alone leaves the pick in the tally.
      Dismissed picks and picks marked **Question changed** for the displayed revision stay out
      of the tally. After a draft or answer settles the question, only **Reasons** keeps the
      marker for an outdated pick. The answer thread's own change marker still applies.
@@ -154,6 +156,8 @@ known exceptions, not to copy.
      a followed pick cannot be dismissed. A later Send changes the decision by answering the
      question or following new picks.
    - **Take** saves one contributor's picks as answer drafts for unanswered questions.
+     An unsaved note on any question blocks **Take** with “Save or discard your notes on the
+     questions first.” Other comment drafts leave **Take** available.
      If their current picks changed since the page last loaded them, Take saves nothing and the page
      reloads the picks for another look.
      Picks alone leave questions open. The summary offers **Follow agent picks** for all eligible
@@ -164,7 +168,8 @@ known exceptions, not to copy.
      **You followed** names the standing decision for this wording, even when contributors
      replace their picks or all replacements are dismissed. The summary adds **Agents now pick**
      with the new choices when agents agree on a different set, or **Newer picks differ** when
-     they disagree. Earlier decisions do not count as newer recommendations.
+     they disagree. Earlier decisions do not count as newer recommendations. Without a standing
+     decision, **Agents pick** and **Picks differ** use every pick in the tally.
      **Reasons** and Comments mark standing picks with **You followed this** and earlier ones
      with **You followed this earlier**. A replaced standing pick stays in **Reasons** without
      a vote in the tally or a **Take** button. Older revisions and read-only reviews show picks without
@@ -231,8 +236,9 @@ known exceptions, not to copy.
      Unless the reader moved focus, **Restore** and **Undo** focus the restored card or,
      for a closed passage popover, its chip. **Undo** leaves the popover closed.
    - Above the Comments list, a fold counts contributor comments, including those in mixed and
-     dismissed threads, and says how many are hidden. Each contributor has **Hide** or **Show**
-     and **Delete all…**. The dialog confirms that the reviewer's replies stay. Hiding removes
+     dismissed threads, and says how many are hidden. Each contributor has **Hide** or **Show**.
+     **Delete all…** appears only if at least one of their comments can be deleted.
+     The dialog confirms that the reviewer's replies and followed picks stay. Hiding removes
      only that contributor's comments across the item. Threads with a reviewer reply keep
      their actions. A direct link still shows its thread.
    - Counts on tabs, files, topics, docs, passage chips and group headings keep threads with
