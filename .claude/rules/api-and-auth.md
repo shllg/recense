@@ -51,7 +51,9 @@ The values below are binding. Limits and ids are in `docs/api.md` once it exists
 - A contributor comment is never the owner's: Send, unsent counts, Approve and answers skip it,
   and nobody replies to it but the owner. A take that accepts `contributor` gets it only as
   context: in an owner reply's history, or in `contributorContext` while its thread is unresolved
-  and holds no user comment. A bad second-opinion code of any kind
+  and holds no user comment. One exception: a pick the reviewer's own Send names in `followPicks`
+  goes out with that Send, in `picks` with `stands: true`, to a take that accepts `picks`. It is
+  still no answer and no user comment. A bad second-opinion code of any kind
   is one `404 not_found` with detail `invalid_code`; a code is `op_` + 32 random bytes, stored as
   its SHA-256 only.
 - Secrets: tokens are `em_` + 32 random bytes in base64url; store only their SHA-256. Pairings are
