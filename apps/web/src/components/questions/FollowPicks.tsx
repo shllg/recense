@@ -36,7 +36,8 @@ export function FollowPicks({ question }: { question: QuestionView }) {
   if (!picks || !key) return null;
   return (
     <SegmentedControl
-      className="mx-3 mb-2 [&_button]:min-h-(--touch-min)"
+      // The checked segment's own shadow would otherwise hide the ring on the group's one tab stop.
+      className="mx-3 mb-2 [&_button]:min-h-(--touch-min) [&_button:focus-visible]:shadow-(--focus-ring)"
       label={question.prompt}
       options={[
         { value: "open", label: "Leave open", disabled: locked },

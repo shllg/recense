@@ -71,10 +71,14 @@ export function PickReasons({
           iconRight={open ? ChevronUp : ChevronDown}
           aria-expanded={open}
           aria-controls={id}
+          // No key of its own: the card's keys keep working while focus rests here, as after Take.
+          data-question-key=""
           onClick={() => setOpen(!open)}
         >
           Reasons
         </Button>
+        {/* Beside Reasons, where Take leaves focus: under a long list it would be out of view. */}
+        {result}
       </div>
       <ul id={id} hidden={!open} className="space-y-2">
         {open &&
@@ -94,7 +98,7 @@ export function PickReasons({
               {!row.questionChanged && picks.take.has(contributorKey(row.contributor)) && (
                 <Button
                   size="lg"
-                  className="h-auto min-h-(--touch-min) max-w-full whitespace-normal"
+                  className="h-auto min-h-(--touch-min) max-w-full py-1 whitespace-normal"
                   disabled={locked || pending}
                   aria-label={`Take ${row.contributor.label}'s picks`}
                   onClick={() => {
@@ -110,7 +114,6 @@ export function PickReasons({
             </li>
           ))}
       </ul>
-      {result}
     </div>
   );
 }
