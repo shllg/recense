@@ -113,6 +113,35 @@ test("dismissal and a changed question never bring an earlier pick back into a t
   expect(picks.take.size).toBe(0);
 });
 
+test("replaced standing picks keep the decision but only the latest set goes to Take or Follow", () => {
+  const { postPick, send, view } = askFixture();
+  send(1, [postPick("both", "Bee", ["seed", "soil"]).id, postPick("both", "Pine", ["soil", "seed"]).id]);
+  const bee = postPick("both", "Bee", ["soil", "seed"]);
+  const pine = postPick("both", "Pine", ["seed", "soil"]);
+  const picks = questionPicks({ ...view(1), seq: 1 }, true);
+  expect([...picks.take.values()]).toEqual([[bee.id], [pine.id]]);
+  expect(picks.offers.size).toBe(0);
+  expect(picks.summaries.get("both")).toMatchObject({ decision: "Seed, Soil", labels: undefined, differ: false });
+  expect(picks.groups.get("both")?.filter((row) => row.stands)).toHaveLength(2);
+  expect(pickTally(picks.groups.get("both") ?? []).total).toBe(2);
+});
+
+test("read-only summaries show agreement on a new choice only for matching wording", () => {
+  const { postPick, send, view, set } = askFixture();
+  send(1, [postPick("start", "Bee").id]);
+  postPick("start", "Bee", ["no"]);
+  const picks = questionPicks({ ...view(1), seq: 1 }, false);
+  expect(picks.summaries.get("start")).toMatchObject({ decision: "Yes", labels: "No", key: undefined });
+  set.questions = set.questions.map((q) => (q.id === "start" ? { ...q, prompt: "Plant in June?" } : q));
+  const changed = view(2);
+  expect(changed.threads[0]?.comments[0]?.pick).toEqual({
+    choices: [{ id: "yes", label: "Yes" }],
+    followed: true,
+    questionChanged: true,
+  });
+  expect(questionPicks({ ...changed, seq: 2 }, false).summaries.has("start")).toBe(false);
+});
+
 test("overlapping many-choice sets do not make a majority for an individual option", () => {
   const { postPick, view } = askFixture();
   postPick("both", "Bee", ["seed"]);

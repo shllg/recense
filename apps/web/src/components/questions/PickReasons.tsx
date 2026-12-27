@@ -1,11 +1,11 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { use, useId, useRef, useState } from "react";
+import { type RefObject, use, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTakePicks } from "../../api/use-answer-write.ts";
 import { contributorKey } from "../../lib/contributors.ts";
 import { plural } from "../../lib/count.ts";
 import type { QuestionCardData } from "../../lib/question-deck.ts";
-import { pickTally } from "../../lib/question-picks.ts";
-import { pickLabels } from "../../lib/questions.ts";
+import { currentPick, pickTally } from "../../lib/question-picks.ts";
+import { followedLabel, pickLabels } from "../../lib/questions.ts";
 import { QuestionPicks } from "../../lib/use-question-picks.ts";
 import { CommentHtml } from "../reading/BlockView.tsx";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
@@ -43,15 +43,33 @@ export function PickReasons({
   reviewId,
   revision,
   questionId,
+  returnFocus,
 }: {
   reviewId: string;
   revision: number;
   questionId: string;
+  returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const picks = use(QuestionPicks);
   const rows = picks?.groups.get(questionId);
   const id = useId();
   const disclosure = useRef<HTMLButtonElement>(null);
+  const hadFocus = useRef(false);
+  const attach = useCallback((button: HTMLButtonElement | null) => {
+    disclosure.current = button;
+    if (!button) return;
+    return () => {
+      hadFocus.current = document.activeElement === button;
+      disclosure.current = null;
+    };
+  }, []);
+  // Capture focus before removal, then restore it only if this card survived the refresh.
+  const hasRows = !!rows;
+  useLayoutEffect(() => {
+    if (!hasRows && hadFocus.current && document.activeElement === document.body)
+      returnFocus?.current?.focus({ preventScroll: true });
+    hadFocus.current = false;
+  }, [hasRows, returnFocus]);
   const [open, setOpen] = useState(false);
   const { take, locked, pending, taken, error } = useTakePicks(reviewId, revision);
   const result = error ? (
@@ -67,7 +85,7 @@ export function PickReasons({
       <div className="flex flex-wrap items-center gap-x-2 [font:var(--type-ui)]">
         <Tally {...pickTally(rows)} />
         <Button
-          ref={disclosure}
+          ref={attach}
           className="min-h-(--touch-min)"
           variant="ghost"
           iconRight={open ? ChevronUp : ChevronDown}
@@ -89,7 +107,7 @@ export function PickReasons({
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <ContributorByline contributor={row.contributor} />
                 {row.questionChanged && <ChangedMarker revision={revision} label="Question changed" />}
-                {row.stands && <span>You followed this</span>}
+                {row.followed && <span>{followedLabel(row)}</span>}
               </div>
               <bdi className="block font-medium text-fg-1">{pickLabels(row)}</bdi>
               {typeof row.html === "string" ? (
@@ -97,7 +115,7 @@ export function PickReasons({
               ) : (
                 <p className="em-comment__body">{row.body}</p>
               )}
-              {!row.questionChanged && picks.take.has(contributorKey(row.contributor)) && (
+              {currentPick(row) && picks.take.has(contributorKey(row.contributor)) && (
                 <Button
                   size="lg"
                   className="h-auto min-h-(--touch-min) max-w-full py-1 whitespace-normal"

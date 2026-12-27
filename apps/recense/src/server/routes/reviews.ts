@@ -41,6 +41,7 @@ import {
 } from "drizzle-orm";
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
+import { overriddenPicks } from "../../db/repo/agent-reviews.ts";
 import { listGroups } from "../../db/repo/groups.ts";
 import { inboxRows, inboxSelection, isQuestionOpen } from "../../db/repo/items.ts";
 import { publicAnswer } from "../../db/repo/questions.ts";
@@ -512,6 +513,9 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
       .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, newest.id))))
       fingerprints.set(row.id, row.fingerprint);
   }
+  const overridden = commentRows.some(({ pick }) => pick?.sendId)
+    ? await overriddenPicks(ownerId, q, reviewId)
+    : undefined;
   const latestAnswers = new Map<string, string>();
   const addressed = await addressedThreads(
     ownerId,
@@ -527,6 +531,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     if (comment.answer) latestAnswers.set(comment.threadId, comment.answer.fingerprint);
     const viewed =
       comment.author === "user" && comment.sendId === null ? viewedByThread.get(comment.threadId) : undefined;
+    const changed = pick && viewedByThread.get(comment.threadId)?.fingerprint !== pick.fingerprint;
     list.push({
       ...(comment.answer && { answer: publicAnswer(comment.answer, viewed) }),
       id: comment.id,
@@ -535,8 +540,9 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
       ...(pick && {
         pick: {
           choices: pick.choices,
-          ...(pick.sendId && { stands: true }),
-          ...(viewedByThread.get(comment.threadId)?.fingerprint !== pick.fingerprint && { questionChanged: true }),
+          ...(changed && { questionChanged: true }),
+          ...(pick.sendId && { followed: true }),
+          ...(pick.sendId && !changed && !overridden?.has(comment.id) && { stands: true }),
         },
       }),
       body: comment.body,

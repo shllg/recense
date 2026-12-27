@@ -42,6 +42,7 @@ import {
 import { inboxSections } from "../lib/inbox-list.ts";
 import { recordOwnViewSave, recordSentViewSave } from "../lib/own-view-saves.ts";
 import { cancelFirstItemsRead, refreshQueries } from "../lib/query-refresh.ts";
+import { isDraftAnswer, isPickThread } from "../lib/questions.ts";
 import { useReadOnlyReview } from "../lib/read-only-review.ts";
 import { viewedState } from "../lib/viewed-state.ts";
 import { viewedTargets } from "../lib/viewed-targets.ts";
@@ -227,17 +228,31 @@ function applyAccepted(client: QueryClient, reviewId: string, { kind, revision, 
   );
   if (kind === "send" && revision !== undefined) {
     const followed = new Set(followPicks);
+    // Older cached views may not have loaded the new pick or answer yet.
+    const sent = client.getQueryData<RevisionView>(["revision", reviewId, revision]);
+    const decided = new Set<string>();
+    for (const { target, comments } of sent?.threads ?? []) {
+      if (target.kind === "question" && comments.some((c) => isDraftAnswer(c) || followed.has(c.id)))
+        decided.add(target.questionId);
+    }
     client.setQueriesData<RevisionView>({ queryKey: ["revision", reviewId] }, (view) =>
       view
         ? {
             ...view,
             threads: view.threads.map((thread) => {
-              if (followed.size && thread.comments.some((c) => followed.has(c.id))) {
+              if (thread.target.kind === "question" && decided.has(thread.target.questionId) && isPickThread(thread)) {
                 return {
                   ...thread,
-                  comments: thread.comments.map((c) =>
-                    c.pick && followed.has(c.id) ? { ...c, pick: { ...c.pick, stands: true } } : c,
-                  ),
+                  comments: thread.comments.map((c) => {
+                    if (!c.pick) return c;
+                    const pick = { ...c.pick };
+                    delete pick.stands;
+                    if (followed.has(c.id)) {
+                      pick.followed = true;
+                      if (!pick.questionChanged) pick.stands = true;
+                    }
+                    return { ...c, pick };
+                  }),
                 };
               }
               return thread.comments.some(isUnsentComment)

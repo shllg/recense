@@ -18,6 +18,10 @@ export function pickLabels({ choices }: NonNullable<Comment["pick"]>) {
   return choices.map(({ label }) => label).join(", ");
 }
 
+export function followedLabel({ stands }: NonNullable<Comment["pick"]>) {
+  return stands ? "You followed this" : "You followed this earlier";
+}
+
 // A revision can show a set-aside choice as a pick, in its own option order.
 // The write time distinguishes an actual change to that split from another view.
 export function answerBaseline(comment: Comment) {

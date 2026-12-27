@@ -61,6 +61,10 @@ type ThreadComment = {
   body: string;
 };
 
+export function recommendationLabel(questionChanged?: boolean) {
+  return questionChanged ? "Recommends (question changed)" : "Recommends";
+}
+
 export function threadCommentParts(comment: ThreadComment, choiceLine?: string, mode: "item" | "spot" = "item") {
   const { contributor, pickChoices } = comment;
   const author =
@@ -71,7 +75,7 @@ export function threadCommentParts(comment: ThreadComment, choiceLine?: string, 
         : comment.author;
   const labels = [author, comment.outcome, comment.author === "user" && comment.sendId === null ? "unsent" : null];
   const choices = pickChoices?.map(({ label }) => label).join(", ") ?? choiceLine;
-  const recommendation = comment.questionChanged ? "Recommends (question changed)" : "Recommends";
+  const recommendation = recommendationLabel(comment.questionChanged);
   const selection = choices
     ? `${pickChoices ? recommendation : "Answer"}: ${singleLine(choices).replace(/[\\`*_{}[\]()<>#!|&~]/gu, "\\$&")}\n\n`
     : "";

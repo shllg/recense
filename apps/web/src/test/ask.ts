@@ -54,6 +54,7 @@ export function askFixture() {
       sent: false,
       sentOn: null,
     };
+    fingerprints.set(comment.id, fingerprint(question));
     threads.push({
       id: crypto.randomUUID(),
       target,
@@ -67,8 +68,18 @@ export function askFixture() {
   function view(seq: number) {
     const questionSet = older.get(seq) ?? set;
     const visible = threads.map((thread) => {
-      const target = answerTarget(thread);
-      const question = questionSet.questions.find((q) => q.id === target?.questionId);
+      const { target } = thread;
+      if (target.kind !== "question") return thread;
+      const question = questionSet.questions.find((q) => q.id === target.questionId);
+      if (isPickThread(thread)) {
+        const comments = thread.comments.map((comment) => {
+          if (!comment.pick || (question && fingerprints.get(comment.id) === fingerprint(question))) return comment;
+          const pick = { ...comment.pick, questionChanged: true as const };
+          delete pick.stands;
+          return { ...comment, pick };
+        });
+        return { ...thread, comments };
+      }
       if (!question) return thread;
       const comments = thread.comments.map((comment) =>
         isUnsentComment(comment) && comment.answer && fingerprints.get(comment.id) === fingerprint(question)
@@ -79,6 +90,31 @@ export function askFixture() {
     });
     return { questionSet, threads: visible };
   }
+  function send(revision: number, followPicks: string[] = []) {
+    const decided = new Set<string>();
+    for (const t of threads) {
+      for (const c of t.comments) {
+        if (t.target.kind === "question" && (followPicks.includes(c.id) || isUnsentComment(c)))
+          decided.add(t.target.questionId);
+        if (!isUnsentComment(c)) continue;
+        c.sent = true;
+        c.sentOn = revision;
+      }
+      const target = answerTarget(t);
+      const question = set.questions.find((q) => q.id === target?.questionId);
+      if (question && t.comments.some((c) => c.author === "user" && c.sentOn === revision)) question.open = false;
+    }
+    for (const { target, comments } of threads) {
+      if (target.kind !== "question" || !decided.has(target.questionId)) continue;
+      for (const { id, pick } of comments) {
+        if (!pick) continue;
+        if (followPicks.includes(id)) {
+          pick.followed = true;
+          pick.stands = true;
+        } else delete pick.stands;
+      }
+    }
+  }
   const writes: {
     path: string;
     method: string;
@@ -88,18 +124,7 @@ export function askFixture() {
     const payload = JSON.parse(body);
     writes.push({ path, method, payload });
     if (path.endsWith("/sends")) {
-      for (const t of threads) {
-        for (const c of t.comments) {
-          if (c.pick && payload.followPicks?.includes(c.id)) c.pick.stands = true;
-          if (!isUnsentComment(c)) continue;
-          c.sent = true;
-          c.sentOn = payload.revision;
-        }
-        const target = answerTarget(t);
-        const question = set.questions.find((q) => q.id === target?.questionId);
-        if (question && t.comments.some((c) => c.author === "user" && c.sentOn === payload.revision))
-          question.open = false;
-      }
+      send(payload.revision, payload.followPicks);
       return Response.json({});
     }
     let thread = threads.find((t) => path.includes(t.id) || t.comments.some((c) => path.endsWith(c.id)));
@@ -165,5 +190,5 @@ export function askFixture() {
     } else thread.comments.push(comment);
     return Response.json({ threadId: thread.id, commentId: comment.id });
   }
-  return { set, threads, older, view, writes, write, postPick };
+  return { set, threads, older, view, writes, write, postPick, send };
 }

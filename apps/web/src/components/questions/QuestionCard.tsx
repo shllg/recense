@@ -228,7 +228,12 @@ export function QuestionCard({
               {option.recommended && <small className="text-fg-2">Recommended</small>}
             </Action>
           ))}
-          <PickReasons reviewId={reviewId} revision={revision} questionId={question.id} />
+          <PickReasons
+            reviewId={reviewId}
+            revision={revision}
+            questionId={question.id}
+            returnFocus={visible ? region : undefined}
+          />
           {retry && (
             <div role="alert">
               Could not load the latest feedback.{" "}

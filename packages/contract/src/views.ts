@@ -407,8 +407,11 @@ export const ThreadView = z
             .object({
               choices: PickChoices,
               questionChanged: z.literal(true).optional(),
+              followed: z.literal(true).optional(),
               stands: z.literal(true).optional(),
             })
+            .refine((pick) => !pick.stands || pick.followed, "only a followed pick can stand")
+            .refine((pick) => !pick.stands || !pick.questionChanged, "a changed pick cannot stand")
             .optional(),
           body: CommentText,
           answer: AnswerView.optional(),

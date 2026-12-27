@@ -507,8 +507,8 @@ test("import checks the original pick, the Send revision and agreement before st
   expect((await hub.importRequest("/import", data)).status).toBe(201);
   const copied = RevisionView.parse(await (await hub.request(`/reviews/${id}/revisions/2`, "GET")).json());
   expect(copied.threads).toMatchObject([
-    { comments: [{ pick: { choices: [options[0]], stands: true, questionChanged: true } }] },
-    { comments: [{ pick: { choices: [options[0]], stands: true, questionChanged: true } }] },
+    { comments: [{ pick: { choices: [options[0]], followed: true, questionChanged: true } }] },
+    { comments: [{ pick: { choices: [options[0]], followed: true, questionChanged: true } }] },
     { comments: [{ answer: { choices: [options[1]] } }] },
   ]);
 });
@@ -874,6 +874,21 @@ test("item and spot reads mark a pick when the newest question changed or disapp
       const item = ItemRead.parse(await (await f.request(`/reviews/${id}/read-item`, "POST", body, "agent")).json());
       expect(item.markdown).toContain("> Recommends (question changed): Alpha");
     }
+  }
+});
+
+test("downloads mark changed or removed picks against the downloaded revision", async () => {
+  const id = await publish();
+  await recommend(id, "We stock Alpha.");
+  await publish([{ ...required(questions[1]), prompt: "Choose again." }]);
+  await publish([required(questions[0])]);
+  const download = async (seq: number) =>
+    (await f.request(`/reviews/${id}/revisions/${seq}/download?comments=1`, "GET")).text();
+  expect(await download(1)).toContain("Recommends: Alpha");
+  for (const seq of [2, 3]) {
+    const html = await download(seq);
+    expect(html).toContain("Recommends (question changed): Alpha");
+    expect(html).not.toContain("Recommends: Alpha");
   }
 });
 

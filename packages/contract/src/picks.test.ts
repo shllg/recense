@@ -56,7 +56,7 @@ test("only contributor comments on questions carry pick metadata", () => {
     body,
     sent: false,
     sentOn: null,
-    pick: { choices, stands: true, questionChanged: true },
+    pick: { choices, followed: true, questionChanged: true },
   };
   const thread = {
     id: threadId,
@@ -67,6 +67,11 @@ test("only contributor comments on questions carry pick metadata", () => {
     comments: [comment],
   };
   expect(ThreadView.parse(thread)).toEqual(thread);
+  const withPick = (flags: object) => ({ ...thread, comments: [{ ...comment, pick: { choices, ...flags } }] });
+  const standing = withPick({ followed: true, stands: true });
+  expect(ThreadView.parse(standing)).toEqual(standing);
+  expect(ThreadView.safeParse(withPick({ stands: true })).success).toBe(false);
+  expect(ThreadView.safeParse(withPick({ followed: true, stands: true, questionChanged: true })).success).toBe(false);
   expect(ThreadView.safeParse({ ...thread, target: { kind: "review" } }).success).toBe(false);
   for (const patch of [{ pick: undefined }, { author: "agent", contributor: undefined }, { pick: { choices: [] } }])
     expect(ThreadView.safeParse({ ...thread, comments: [{ ...comment, ...patch }] }).success).toBe(false);

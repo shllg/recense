@@ -5389,6 +5389,49 @@ test.each([
   expect((await screen.findByRole("alert")).textContent).toBe(expected);
 });
 
+test("a refused Take that removes Reasons returns focus and keys to the card", async () => {
+  const { threads } = openAsk(1280, "", ({ postPick }) => postPick("start", "Bee"));
+  const card = await askCard(1);
+  fireEvent.click(askButton("Reasons"));
+  const message = "The picks changed. Check them and try again.";
+  fetchMock.mockImplementationOnce(async () => {
+    for (const thread of threads) thread.state = "resolved";
+    return Response.json({ error: { code: "invalid_state", message } }, { status: 409 });
+  });
+  const take = askButton("Take Bee's picks");
+  take.focus();
+  fireEvent.click(take);
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
+  expect(screen.queryByRole("button", { name: "Reasons" })).toBeNull();
+  expect(document.activeElement).toBe(card);
+  fireEvent.keyDown(card, { key: "ArrowUp" });
+  await askCard(2);
+});
+
+test.each(["choice", "tab"])("removing Reasons leaves focus on the %s", async (where) => {
+  const { threads } = openAsk(1280, "", ({ postPick }) => postPick("start", "Bee"));
+  await askCard(1);
+  const other = where === "choice" ? askButton("Yes") : screen.getByRole("tab", { name: "Questions" });
+  askButton("Reasons").focus();
+  other.focus();
+  threads.length = 0;
+  await act(refreshAsk);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Reasons" })).toBeNull());
+  expect(document.activeElement).toBe(other);
+});
+
+test("leaving a card with focus on Reasons does not refocus that card", async () => {
+  openAsk(1280, "", ({ postPick }) => postPick("start", "Bee"));
+  const card = await askCard(1);
+  const reasons = askButton("Reasons");
+  reasons.focus();
+  using focus = vi.spyOn(card, "focus");
+  fireEvent.keyDown(reasons, { key: "ArrowUp" });
+  const next = await askCard(2);
+  expect(document.activeElement).toBe(next);
+  expect(focus).not.toHaveBeenCalled();
+});
+
 test("a later pick never shadows the reviewer's draft and Take waits through an answer save and reload", async () => {
   const answer = questionThread("start");
   const { writes } = openAsk(1280, "", ({ threads, postPick }) => {
@@ -5481,7 +5524,7 @@ test.each([
   newest = revision;
   openAsk(1280, `?rev=${revision}`, (fixture) => {
     onlyStart(fixture);
-    fixture.postPick("start", "Bee").pick.stands = true;
+    fixture.send(1, [fixture.postPick("start", "Bee").id]);
     if (later) fixture.postPick("start", "Pine", [later]);
   });
   fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
@@ -5492,6 +5535,103 @@ test.each([
   expect(summary.textContent?.includes("Newer picks differ")).toBe(later === "no");
   expect(screen.queryByRole("radio", { name: "Follow" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Follow agent picks" })).toBeNull();
+});
+
+test("a replacement keeps the decision in Reasons and offers only the new pick on the summary", async () => {
+  const { threads, writes } = openAsk(1280, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.send(1, [fixture.postPick("start", "Bee", ["yes"], "Warm soil.").id]);
+    fixture.postPick("start", "Bee", ["no"], "Frost tonight.");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  expect(document.body.textContent).toContain("1 of 1 recommends No");
+  const previous = screen.getByText("Warm soil.").closest("li");
+  expect(previous?.textContent).toContain("You followed this");
+  expect(previous?.querySelector("button")).toBeNull();
+  expect(askButton("Take Bee's picks").closest("li")?.textContent).toContain("Frost tonight.");
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("You followed Yes. Agents now pick No");
+  fireEvent.click(screen.getByRole("radio", { name: "Follow" }));
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton("Send and follow picks on 1 question"));
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalled());
+  expect(writes[0]?.payload).toMatchObject({ followPicks: [threads[1]?.comments[0]?.id] });
+  const flags = (rows: ThreadView[]) => rows.map((row) => row.comments[0]?.pick);
+  expect(flags(cachedAsk()?.threads ?? [])).toEqual([
+    { choices: [{ id: "yes", label: "Yes" }], followed: true },
+    { choices: [{ id: "no", label: "No" }], followed: true, stands: true },
+  ]);
+  expect(flags(threads)).toEqual(flags(cachedAsk()?.threads ?? []));
+  await act(async () => hold.read.resolve());
+  await waitFor(() => expect(summary.textContent).toContain("You followed No"));
+  expect(summary.textContent).not.toContain("You followed Yes");
+});
+
+test("the Send cache clears a decision only on the answered question, even in an older view", async () => {
+  newest = 2;
+  const fixture = openAsk(1280, "?rev=2", ({ postPick, send, threads }) => {
+    send(1, [postPick("start", "Bee").id, postPick("water", "Bee").id]);
+    threads.push(questionThread("start"));
+  });
+  await askCard(1);
+  const key = ["revision", id, 2];
+  const current = client.getQueryData<RevisionView>(key);
+  if (!current) throw new Error("Missing revision");
+  client.setQueryData(askRevisionKey, { ...current, seq: 1, threads: current.threads.slice(0, 2) });
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton("Send 1 answer"));
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalled());
+  for (const view of [cachedAsk(), client.getQueryData<RevisionView>(key), fixture.view(2)]) {
+    expect(view?.threads[0]?.comments[0]?.pick).toEqual({ choices: [{ id: "yes", label: "Yes" }], followed: true });
+    expect(view?.threads[1]?.comments[0]?.pick).toMatchObject({ followed: true, stands: true });
+  }
+  await act(async () => hold.read.resolve());
+});
+
+test.each(["dismissed", "same choice"])("a %s replacement keeps the decision without another Follow", async (state) => {
+  openAsk(1280, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.send(1, [fixture.postPick("start", "Bee").id]);
+    fixture.postPick("start", "Bee", [state === "dismissed" ? "no" : "yes"]);
+    const replacement = fixture.threads.at(-1);
+    if (replacement && state === "dismissed") replacement.state = "resolved";
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  expect(screen.getByText("You followed this")).toBeTruthy();
+  if (state === "dismissed") {
+    expect(document.body.textContent).not.toContain("recommends");
+    expect(screen.queryByRole("button", { name: /Take Bee/ })).toBeNull();
+  }
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("You followed Yes");
+  expect(summary.textContent).not.toMatch(/Agents now pick|Newer picks differ/);
+  expect(screen.queryByRole("radio", { name: "Follow" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Follow agent picks" })).toBeNull();
+});
+
+test("clearing a contributor leaves their older decision in the tally without calling it newer", async () => {
+  openAsk(1280, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.send(1, [fixture.postPick("start", "Bee", ["yes"], "Warm soil.").id]);
+    fixture.postPick("start", "Bee", ["no"]);
+    const replacement = fixture.threads.at(-1);
+    if (replacement) replacement.state = "resolved";
+    fixture.send(1, [fixture.postPick("start", "Pine", ["no"], "Frost tonight.").id]);
+    fixture.threads.splice(1, 1);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  expect(document.body.textContent).toContain("Picks differ: 1 Yes, 1 No");
+  expect(screen.getByText("You followed this earlier").closest("li")?.textContent).toContain("Warm soil.");
+  expect(screen.getByText("You followed this").closest("li")?.textContent).toContain("Frost tonight.");
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("You followed No");
+  expect(summary.textContent).not.toMatch(/You followed Yes|Agents now pick|Newer picks differ/);
+  expect(screen.queryByRole("radio", { name: "Follow" })).toBeNull();
 });
 
 test.each([1280, 390])("keyboard Follow sends exactly the selected ids with an answer at %i px", async (size) => {
@@ -5610,14 +5750,18 @@ test.each(["older", "read-only"])("%s reviews show recommendations without Take 
   expect(screen.queryByRole("button", { name: "Follow agent picks" })).toBeNull();
 });
 
-test("a followed pick in Comments keeps View question without Dismiss or the resolve shortcut", async () => {
-  const { writes } = openAsk(1280, "?tab=comments", ({ postPick }) => {
-    postPick("water", "Bee").pick.stands = true;
+test.each(["standing", "overridden"])("a %s pick in Comments stays frozen with View question", async (state) => {
+  const { writes } = openAsk(1280, "?tab=comments", ({ postPick, send, threads }) => {
+    send(1, [postPick("water", "Bee").id]);
+    if (state === "overridden") {
+      threads.push(questionThread("water"));
+      send(1);
+    }
   });
   const group = within(await screen.findByRole("region", { name: "Questions" }));
   const link = group.getByRole("button", { name: "View question" });
-  expect(group.getByText("You followed this")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Dismiss|Resolve/ })).toBeNull();
+  expect(group.getByText(state === "standing" ? "You followed this" : "You followed this earlier")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: state === "standing" ? /Dismiss|Resolve/ : "Dismiss" })).toBeNull();
   link.focus();
   expect(fireEvent.keyDown(link, { key: "r" })).toBe(true);
   expect(writes).toEqual([]);

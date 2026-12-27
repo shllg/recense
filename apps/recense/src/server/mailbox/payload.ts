@@ -13,6 +13,7 @@ import {
 } from "@recense/contract";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Queries } from "../../db/client.ts";
+import { overriddenPicks } from "../../db/repo/agent-reviews.ts";
 import { type ReviewPick, reviewPicks } from "../../db/repo/picks.ts";
 import { comments } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
@@ -210,25 +211,7 @@ export async function loadPicks(ownerId: string, q: Queries, result: Go, revisio
   const rows = await reviewPicks(ownerId, q, result.reviewId, revisionId);
   const required = rows.filter((row) => row.sendId !== null && claimed.has(row.sendId));
   if (required.length) {
-    const { reviewId, deliveryId } = result;
-    // Only a later Send overrides a decision. Picks followed together stand together.
-    const overrides = await q.values<[string]>(sql`
-      select k.comment_id from picks k
-      join sends ps on ps.owner_id = ${ownerId} and ps.review_id = ${reviewId} and ps.id = k.send_id
-      where k.owner_id = ${ownerId} and k.review_id = ${reviewId} and ps.delivery_id = ${deliveryId}
-        and exists (
-          select 1 from threads t
-          join comments c on c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.thread_id = t.id
-          join sends s on s.owner_id = ${ownerId} and s.review_id = ${reviewId} and s.id = c.send_id
-          where t.owner_id = ${ownerId} and t.review_id = ${reviewId}
-            and t.question_id = k.question_id and c.author = 'user' and s.rowid > ps.rowid
-          union all
-          select 1 from picks p
-          join sends s on s.owner_id = ${ownerId} and s.review_id = ${reviewId} and s.id = p.send_id
-          where p.owner_id = ${ownerId} and p.review_id = ${reviewId}
-            and p.question_id = k.question_id and s.rowid > ps.rowid
-        )`);
-    const overridden = new Set(overrides.map(([id]) => id));
+    const overridden = await overriddenPicks(ownerId, q, result.reviewId);
     result.picks = required.map((row) => handoffPick(row, !overridden.has(row.id)));
     await fillReasons(ownerId, q, result.reviewId, result.picks);
   }

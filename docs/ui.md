@@ -151,18 +151,23 @@ known exceptions, not to copy.
      of the tally. After a draft or answer settles the question, only **Reasons** keeps the
      marker for an outdated pick. The answer thread's own change marker still applies.
      In Comments, a pick offers **View question** and **Dismiss** or **Restore**. Once sent,
-     a followed pick cannot be dismissed. Answer the question to change the decision.
+     a followed pick cannot be dismissed. A later Send changes the decision by answering the
+     question or following new picks.
    - **Take** saves one contributor's picks as answer drafts for unanswered questions.
-     If their current picks changed since the page loaded, Take saves nothing and the page
+     If their current picks changed since the page last loaded them, Take saves nothing and the page
      reloads the picks for another look.
-     Picks alone leave questions open. Where all current picks agree, the summary offers
-     **Follow agent picks** for all or **Follow** on one row. **Leave open** is the default
+     Picks alone leave questions open. The summary offers **Follow agent picks** for all eligible
+     questions or **Follow** on one row. The current picks must agree on a choice set that
+     differs from any standing decision. None may have been followed before. **Leave open** is the default
      and returns when the picks change. Each Send button counts questions with followed picks
      separately from answers and comments. Each question counts once, even when several contributors agree.
-     When a current pick was followed, even on an earlier revision, the summary names the
-     choices under **You followed** and adds **Newer picks differ** if other current picks
-     disagree. **Reasons** marks each followed pick with **You followed this**. The question
-     offers no second Follow. Older revisions and read-only reviews show picks without
+     **You followed** names the standing decision for this wording, even when contributors
+     replace their picks or all replacements are dismissed. The summary adds **Agents now pick**
+     with the new choices when agents agree on a different set, or **Newer picks differ** when
+     they disagree. Earlier decisions do not count as newer recommendations.
+     **Reasons** and Comments mark standing picks with **You followed this** and earlier ones
+     with **You followed this earlier**. A replaced standing pick stays in **Reasons** without
+     a vote in the tally or a **Take** button. Older revisions and read-only reviews show picks without
      **Take** or **Follow**.
    - Clearing the last choice keeps a saved note. If clearing it would delete an answer
      with an unfinished note or an unsaved edit in Comments, the card asks the reader
@@ -589,6 +594,7 @@ to the page and closes the sheet on a phone.
   saving or reloading. Links and other content keep their own keys. N opens the note and
   Backspace goes back. Enter on the card moves on. A focused button keeps its usual Enter action.
   Enter opens or closes **Reasons** even while answer controls are locked.
+  If a refresh removes **Reasons** while it has focus, focus returns to the same question card.
   The Questions group in `?` lists these keys.
 - The pickable paragraphs in a reader or HTML doc frame share one Tab stop. In the app,
   `aria-describedby` points to a hidden hint. In an HTML doc frame, the stop carries the hint in

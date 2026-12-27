@@ -689,7 +689,9 @@ They omit reviewer drafts and threads with no comments left. Each thread shows i
 Answered or Resolved), the quoted text or the diff lines it was made on, and its comments,
 labelled "Reviewer", "Agent" or "Second opinion", with an agent's outcome or a contributor's
 name and label as text, and the time in UTC. A pick is a second opinion with
-`Recommends: <option labels>` before the reasons. Comment bodies
+`Recommends: <option labels>` before the reasons. If the downloaded revision has a different
+question fingerprint or no longer asks the question, the line reads
+`Recommends (question changed): <option labels>`. Comment bodies
 are shown as recense renders them in the app and pass the same filtering as the rest of the file:
 scripts, styles, frames, event handlers and remote images are removed. An image in a comment
 that cannot be shown leaves its alt text. A body that cannot be rendered shows as plain text.
@@ -2331,7 +2333,7 @@ blocks, regardless of the requested view. The link hardener never emits `view`.
 
 `ThreadView = { id, target: Target, state: ThreadState, placement: Placement, createdOn, addressedIn?: number, questionChanged?: true,
 comments: { id, author: CommentAuthor, contributor?: Contributor, body, answer?: AnswerView,
-pick?: { choices: { id, label }[], questionChanged?: true, stands?: true }, html?: string | null, outcome?: Outcome, sent: boolean,
+pick?: { choices: { id, label }[], questionChanged?: true, followed?: true, stands?: true }, html?: string | null, outcome?: Outcome, sent: boolean,
 sentOn: number | null, updatedAt?: string }[] }`.
 `CommentAuthor = "user" | "agent" | "contributor"`. Exactly the comments with `author: "contributor"`
 carry `contributor: { name, label }`, as described under Second opinions. On a question target
@@ -4306,14 +4308,17 @@ deleted. If no comments match, the server returns `404 not_found`. A missing or 
 ### Contributor picks
 
 In `ThreadView` only a contributor comment on a question carries the required
-`pick: { choices: { id, label }[], questionChanged?: true, stands?: true }`. Labels come from the
+`pick: { choices: { id, label }[], questionChanged?: true, followed?: true, stands?: true }`. Labels come from the
 revision the contributor read. A changed fingerprint or a question missing on the **viewed**
 revision sets the pick's `questionChanged`. Answer threads still compare with the newest
-revision. Here `stands` records that the reviewer followed the pick in
-a Send. A pick never answers a question or changes open question, unsent or sent comment counts.
+revision. `followed` records that the reviewer followed the pick in a Send. A followed pick
+has `stands: true` only while the viewed question matches and no later Send in insertion order
+answers that question or follows another pick on it. A new recommendation alone leaves the
+decision in place. `stands` requires `followed` and excludes `questionChanged`.
+A pick never answers a question or changes open question, unsent or sent comment counts.
 The reviewer can dismiss a pick until they follow it in a Send. Resolving it after that
-returns `409 comment_frozen`. To change the decision, answer the question. Reopening stays
-available. Adding a comment returns `409 invalid_state`.
+returns `409 comment_frozen`. To change the decision, answer the question or follow new picks.
+Reopening stays available. Adding a comment returns `409 invalid_state`.
 
 Only the newest pick in insertion order for a question and contributor (machine name and label,
 across grants) can be current. It must also be undismissed and unchanged. Take and Send
@@ -4322,8 +4327,9 @@ check against the newest revision.
 `POST /reviews/:id/picks/take` requires a reviewer session with scope `comment` and a strict
 `TakePicksRequest = { revision, name, label, picks: uuid[] }`. The page names 1 to 600 distinct
 pick comment ids. The server checks the review first, then the revision (`409 stale_revision`),
-then the contributor (`404 not_found`). The ids must match the contributor's entire set of
-current picks on screen, including those on answered questions. A mismatch gives
+then the contributor (`404 not_found`). The page sends the ids of that contributor's current picks
+as of its last load, including those on answered questions. They must match the contributor's entire set of
+current picks when the server checks them. A mismatch gives
 `409 invalid_state` (`picks_changed`) and writes nothing. In the same transaction the server
 turns the picks into answer drafts, skipping questions with a reviewer draft or an answer sent
 on the newest revision. An answer sent on an earlier revision stays in the thread and does
@@ -4470,7 +4476,7 @@ Both name the newest revision or fail with `stale_revision`. Each Send owns the 
 comments saved afterwards wait for the next Send.
 `followPicks` names up to 600 distinct pick comment ids. For each included question the ids
 must name all and only its current picks. They must agree on the same set of choices and
-none may already stand, even from an earlier revision. The newest revision must ask the question.
+none may have been followed before, even on an earlier revision. The newest revision must ask the question.
 A reviewer draft or an answer sent on that revision blocks following the picks. An answer sent
 on an earlier revision does not. The server checks these conditions and binds the picks in the Send
 transaction. A mismatch gives `409 invalid_state` (`picks_changed`, “The picks changed. Check them

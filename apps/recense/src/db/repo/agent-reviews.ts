@@ -8,12 +8,24 @@ import {
   LIMITS,
   tagNameKey,
 } from "@recense/contract";
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { Principal } from "../../server/auth/principal.ts";
 import { yieldToLoop } from "../../server/pacing.ts";
-import type { Db } from "../client.ts";
-import { deliveries, diffImages, files, itemTags, reviews, revisions, sends, tags } from "../schema.ts";
+import type { Db, Queries } from "../client.ts";
+import {
+  comments,
+  deliveries,
+  diffImages,
+  files,
+  itemTags,
+  picks,
+  reviews,
+  revisions,
+  sends,
+  tags,
+  threads,
+} from "../schema.ts";
 
 import { listItemTags } from "./item-tags.ts";
 
@@ -32,6 +44,47 @@ const commentSend = sql`left join sends s on s.owner_id=c.owner_id and s.review_
 const sameReview = sql`t.owner_id=revision_questions.owner_id and t.review_id=revision_questions.review_id`;
 const answer = sql`t.question_id=revision_questions.question_id and c.author='user' and (c.send_id is null or s.revision_id=revision_questions.revision_id)`;
 export const isQuestionOpen = sql<number>`not exists(select 1 from ${threadComments} ${commentSend} where ${sameReview} and ${answer})`;
+
+export async function overriddenPicks(ownerId: string, q: Queries, reviewId: string) {
+  const original = alias(sends, "original_send");
+  const other = alias(picks, "other_pick");
+  // Only a later Send overrides a decision. Picks followed together stand together.
+  const laterSend = and(
+    eq(sends.ownerId, ownerId),
+    eq(sends.reviewId, reviewId),
+    sql`${sends}.rowid > ${original}.rowid`,
+  );
+  const laterAnswer = q
+    .select({ id: comments.id })
+    .from(threads)
+    .innerJoin(
+      comments,
+      and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId), eq(comments.threadId, threads.id)),
+    )
+    .innerJoin(sends, and(laterSend, eq(sends.id, comments.sendId)))
+    .where(
+      and(
+        eq(threads.ownerId, ownerId),
+        eq(threads.reviewId, reviewId),
+        eq(threads.questionId, picks.questionId),
+        eq(comments.author, "user"),
+      ),
+    );
+  const laterPick = q
+    .select({ id: other.commentId })
+    .from(other)
+    .innerJoin(sends, and(laterSend, eq(sends.id, other.sendId)))
+    .where(and(eq(other.ownerId, ownerId), eq(other.reviewId, reviewId), eq(other.questionId, picks.questionId)));
+  const overrides = await q
+    .select({ id: picks.commentId })
+    .from(picks)
+    .innerJoin(
+      original,
+      and(eq(original.ownerId, ownerId), eq(original.reviewId, reviewId), eq(original.id, picks.sendId)),
+    )
+    .where(and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId), or(exists(laterAnswer), exists(laterPick))));
+  return new Set(overrides.map(({ id }) => id));
+}
 
 type DiffRow = Pick<
   typeof files.$inferSelect,

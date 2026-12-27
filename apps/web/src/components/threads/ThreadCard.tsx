@@ -37,7 +37,7 @@ import {
 } from "../../lib/drafts.ts";
 import { hidesThreadQuote, hidesWriteupBlock } from "../../lib/hidden-writeup.ts";
 import { useChangeLevel } from "../../lib/layout-store.ts";
-import { answerBaseline, answerTarget, isPickThread, pickLabels } from "../../lib/questions.ts";
+import { answerBaseline, answerTarget, followedLabel, isPickThread, pickLabels } from "../../lib/questions.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { ReviewIssues } from "../../lib/review-issues.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
@@ -219,7 +219,7 @@ export function ThreadCard({
   ) : null;
   useThreadComposer(replyOpen && !collapsed);
   const canReply = canReplyToThread(fullThread);
-  const canResolve = canReply || resolved || (pick && !fullThread.comments.some((comment) => comment.pick?.stands));
+  const canResolve = canReply || resolved || (pick && !fullThread.comments.some((comment) => comment.pick?.followed));
   const resolution = useThreadResolution(reviewId, fullThread, !readOnly && !locked && canResolve);
   const answerLink = !!question && !!openQuestion && thread.placement.status === "placed";
   return (
@@ -681,7 +681,7 @@ function Comment({
           <div className="flex flex-wrap items-center gap-2">
             <bdi className="font-medium">{pickLabels(comment.pick)}</bdi>
             {comment.pick.questionChanged && <ChangedMarker revision={revision} label="Question changed" />}
-            {comment.pick.stands && <span>You followed this</span>}
+            {comment.pick.followed && <span>{followedLabel(comment.pick)}</span>}
           </div>
         )}
         {comment.author === "user" && comment.answer && (

@@ -20,14 +20,19 @@ export function FollowAll() {
 export function PickSummary({ question }: { question: QuestionView }) {
   const summary = use(QuestionPicks)?.summaries.get(question.id);
   if (!summary) return "Later";
-  if (!summary.labels) return "Picks differ";
-  if (summary.standing)
+  if (summary.decision)
     return (
       <>
-        You followed <bdi>{summary.labels}</bdi>
+        You followed <bdi>{summary.decision}</bdi>
+        {summary.labels && (
+          <>
+            . Agents now pick <bdi>{summary.labels}</bdi>
+          </>
+        )}
         {summary.differ && ". Newer picks differ"}
       </>
     );
+  if (!summary.labels) return "Picks differ";
   return (
     <>
       Agents pick <bdi>{summary.labels}</bdi>

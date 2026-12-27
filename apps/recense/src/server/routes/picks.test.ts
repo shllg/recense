@@ -68,6 +68,14 @@ beforeEach(async () => {
 const path = (action: string) => `/reviews/${id}/${action}`;
 const view = async (revision = 1) =>
   RevisionView.parse(await (await f.request(path(`revisions/${revision}`), "GET")).json());
+async function viewPicks(revision = 1) {
+  const { threads } = await view(revision);
+  return threads.flatMap((thread) =>
+    thread.comments.flatMap(({ id, pick }) =>
+      pick ? [{ id, followed: !!pick.followed, stands: !!pick.stands, changed: !!pick.questionChanged }] : [],
+    ),
+  );
+}
 const inbox = async () =>
   InboxList.parse(await (await f.request("/reviews", "GET")).json()).items.find((row) => row.id === id);
 const target = (questionId: string) => ({ kind: "question", questionId, path: "garden.json" });
@@ -256,7 +264,7 @@ test("two recommendations remain separate from answers and only the reviewer can
     sentComments: 0,
   });
   expect((await view()).threads.map((row) => row.comments[0])).toMatchObject(
-    ids.map(() => ({ sent: false, sentOn: null, pick: { stands: true } })),
+    ids.map(() => ({ sent: false, sentOn: null, pick: { followed: true, stands: true } })),
   );
 });
 
@@ -335,11 +343,47 @@ test("take writes one batch of newest answer drafts, reuses an empty thread and 
   expect(await (await request(2)).json()).toEqual({ taken: 0 });
 });
 
+test("a replacement recommendation leaves the followed pick standing in the view and hand-off", async () => {
+  const yes = await contribute("Clay");
+  expect((await follow([yes.first.commentId])).status).toBe(201);
+  const no = await contribute("Clay", [pick("plant", ["no"])]);
+  expect(await viewPicks()).toMatchObject([
+    { id: yes.first.commentId, followed: true, stands: true },
+    { id: no.first.commentId, followed: false, stands: false },
+  ]);
+  expect((await delivery()).picks).toMatchObject([
+    { id: yes.first.commentId, stands: true },
+    { id: no.first.commentId, stands: false },
+  ]);
+});
+
+test("clearing a dismissed replacement cannot revive an earlier decision in the view or hand-off", async () => {
+  const yes = await contribute("Clay");
+  expect((await follow([yes.first.commentId])).status).toBe(201);
+  const dismissed = await contribute("Clay", [pick("plant", ["no"])]);
+  expect((await f.request(`/threads/${dismissed.first.threadId}/resolve`)).status).toBe(204);
+  const no = await contribute("Sand", [pick("plant", ["no"])]);
+  expect((await follow([no.first.commentId])).status).toBe(201);
+  expect(await (await f.request(path("contributors/clear"), "POST", yes.contributor)).json()).toEqual({ deleted: 1 });
+  expect(await viewPicks()).toMatchObject([
+    { id: yes.first.commentId, followed: true, stands: false },
+    { id: no.first.commentId, followed: true, stands: true },
+  ]);
+  expect((await delivery()).picks).toMatchObject([
+    { id: yes.first.commentId, stands: false },
+    { id: no.first.commentId, stands: true },
+  ]);
+});
+
 test("one take delivers both followed picks but only the later Send stands", async () => {
   const yes = await contribute("Clay");
   expect((await follow([yes.first.commentId])).status).toBe(201);
   const no = await contribute("Clay", [pick("plant", ["no"])]);
   expect((await follow([no.first.commentId])).status).toBe(201);
+  expect(await viewPicks()).toMatchObject([
+    { id: yes.first.commentId, followed: true, stands: false },
+    { id: no.first.commentId, followed: true, stands: true },
+  ]);
   expect((await delivery()).picks).toMatchObject([
     { id: yes.first.commentId, choices: [{ id: "yes" }], stands: false },
     { id: no.first.commentId, choices: [{ id: "no" }], stands: true },
@@ -467,7 +511,9 @@ test("clearing preserves followed picks, and a later sent answer wins at deliver
   await error(await clear(), 409, "comment_frozen");
   expect((await view()).threads).toMatchObject([{ id: a.first.threadId, comments: [{ pick: { stands: true } }] }]);
   await answer();
+  expect(await viewPicks()).toMatchObject([{ id: a.first.commentId, followed: true, stands: true }]);
   expect((await follow([])).status).toBe(201);
+  expect(await viewPicks()).toMatchObject([{ id: a.first.commentId, followed: true, stands: false }]);
   const result = await delivery();
   expect(result.picks).toMatchObject([{ id: a.first.commentId, stands: false }]);
   expect(result.comments).toMatchObject([{ answer: { choices: [{ id: "no" }] } }]);
@@ -483,6 +529,8 @@ test("a followed pick delivers its original question as context after a change",
   const a = await contribute("Clay");
   expect((await follow([a.first.commentId])).status).toBe(201);
   await publish([{ id: "plant", type: "yes-no", prompt: "Plant in June?" }]);
+  expect(await viewPicks(1)).toEqual([{ id: a.first.commentId, followed: true, stands: true, changed: false }]);
+  expect(await viewPicks(2)).toEqual([{ id: a.first.commentId, followed: true, stands: false, changed: true }]);
   await error(await take([]), 426, "client_outdated");
   expect((await delivery()).picks).toMatchObject([
     { id: a.first.commentId, prompt: "Plant now?", stands: false, questionChanged: true },
