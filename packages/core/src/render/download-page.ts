@@ -10,6 +10,7 @@ import {
 import { fromHtml } from "hast-util-from-html";
 import rehypeStringify from "rehype-stringify";
 import { unified } from "unified";
+import { recommendationLabel } from "../link/content.ts";
 import { HTML_ELEMENT_LIMIT, parseDocHtml } from "../place/html.ts";
 import type { DownloadLook } from "../theme/download.ts";
 import { resolveTheme } from "../theme/theme.ts";
@@ -594,6 +595,13 @@ async function threadCard(thread: DownloadThread, state: AssetState, showWhere: 
             { className: ["em-comment-head"] },
           ),
           ...(comment.choiceLine ? [element("p", [text(`Answer: ${comment.choiceLine}`)])] : []),
+          ...(comment.pickLabels
+            ? [
+                element("p", [
+                  text(`${recommendationLabel(comment.questionChanged)}: ${comment.pickLabels.join(", ")}`),
+                ]),
+              ]
+            : []),
           await commentBody(comment, state),
         ],
         { className: ["em-comment"], role: "listitem", dataAuthor: comment.author },

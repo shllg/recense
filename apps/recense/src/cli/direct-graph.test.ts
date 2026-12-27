@@ -86,7 +86,7 @@ const tableBindings = new Map<
   [
     "db/repo/agent-reviews.ts",
     {
-      reason: "Reads whether a live Send exists on the newest revision to report the turn; never writes Sends.",
+      reason: "Reads Sends to report the turn and which followed picks a later Send overrides; never writes Sends.",
       tables: ["sends"],
       updates: {},
     },

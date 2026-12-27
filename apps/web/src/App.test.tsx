@@ -36,6 +36,7 @@ import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import * as questionsLoader from "./lib/load-questions.ts";
 import { rememberPairingSecret, takePairingSecret } from "./lib/pairing-secret.ts";
 import { answerBaseline } from "./lib/questions.ts";
+import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { loadReadingPosition, readingPositionKey } from "./lib/reading-position.ts";
 import { hiddenContributorsKey } from "./lib/use-contributor-filter.ts";
 import { resumeDraft } from "./lib/use-resumed-draft.ts";
@@ -652,7 +653,7 @@ function settingsWithPublicOrigin(publicOrigin: string) {
 const grantPath = `/api/v1/reviews/${id}/grants`;
 const grant = {
   id,
-  scopes: ["comment"],
+  scopes: ["comment", "pick"],
   createdAt: new Date().toISOString(),
   expiresAt: new Date(Date.now() + LIMITS.grantMs).toISOString(),
   contributors: 0,
@@ -726,7 +727,7 @@ test.each([1280, 390])(
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         grantPath,
-        expect.objectContaining({ method: "POST", body: JSON.stringify({ scopes: ["comment"] }) }),
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ scopes: ["comment", "pick"] }) }),
       ),
     );
     pending.resolve(Response.json({ grant, code: opinionCode }, { status: 201 }));
@@ -5236,6 +5237,710 @@ function openAsk(
 const askCard = (n: number) => screen.findByRole("region", { name: `Question ${n} of 5` });
 const askButton = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
 
+test("the card tallies hidden contributors too and reveals their reasons without picking or advancing", async () => {
+  localStorage.setItem(
+    hiddenContributorsKey,
+    JSON.stringify([[id, contributorKey({ name: "Workshop", label: "Bee" })]]),
+  );
+  const { writes } = openAsk(1280, "", ({ postPick }) => {
+    postPick("start", "Bee", ["yes"], "Warm soil.").html = "<p><em>Warm soil.</em></p>";
+    postPick("start", "Finch", ["yes"], "<img onerror=alert(1)>");
+    postPick("start", "Pine", ["no"], "Wait for rain.");
+  });
+  const card = await askCard(1);
+  expect(card.textContent).toContain("2 of 3 recommend Yes");
+  expect(screen.queryByText("Warm soil.")).toBeNull();
+  const reasons = askButton("Reasons");
+  expect(reasons.tabIndex).toBe(0);
+  reasons.focus();
+  expect(fireEvent.keyDown(reasons, { key: "Enter" })).toBe(true);
+  fireEvent.click(reasons);
+  expect(reasons.getAttribute("aria-expanded")).toBe("true");
+  expect(card.querySelector("em")?.textContent).toBe("Warm soil.");
+  expect(card.textContent).toContain("Wait for rain.");
+  expect(card.textContent).toContain("<img onerror=alert(1)>");
+  expect(card.querySelector("img")).toBeNull();
+  expect(askButton("Take Bee's picks").tabIndex).toBe(0);
+  expect(askButton("Yes").getAttribute("aria-pressed")).toBe("false");
+  expect(screen.getByRole("tab", { name: /Comments .*2 from 2 contributors/ }).textContent).not.toContain(" / ");
+  expect(writes).toHaveLength(0);
+});
+
+test.each(["same revision", "new context", "new prompt"])("Reasons dates an earlier pick with %s", async (change) => {
+  newest = change === "same revision" ? 1 : 2;
+  openAsk(1280, `?rev=${newest}`, ({ set, older, postPick }) => {
+    postPick("start", "Bee");
+    older.set(1, structuredClone(set));
+    const first = set.questions[0];
+    if (!first) throw new Error("Missing test question");
+    if (change === "new prompt") first.prompt = "Plant outside?";
+    if (change === "new context")
+      first.context = [
+        {
+          ...draftBlock,
+          section: "q-start",
+          id: "q-start-12345678",
+          text: "Rain tonight.",
+          html: "<p>Rain tonight.</p>",
+        },
+      ];
+  });
+  const card = await askCard(1);
+  if (change === "new context") expect(card.textContent).toContain("Rain tonight.");
+  expect(card.textContent?.includes("1 of 1 recommends Yes")).toBe(change !== "new prompt");
+  fireEvent.click(askButton("Reasons"));
+  const reason = screen.getByText("Good for planting.").closest("li");
+  expect(reason?.textContent?.includes("Picked on revision 1")).toBe(newest > 1);
+  expect(reason?.textContent?.includes("Question changed")).toBe(change === "new prompt");
+});
+
+test("a changed pick shows its original label and reason but cannot break agreement, be taken or stand", async () => {
+  let current = "";
+  const { writes } = openAsk(390, "", (fixture) => {
+    onlyStart(fixture);
+    const old = fixture.postPick("start", "<svg>", ["no"], "Too cold.");
+    old.pick.questionChanged = true;
+    old.pick.choices[0] = { id: "no", label: "<script>Wait</script>" };
+    current = fixture.postPick("start", "Bee").id;
+  });
+  const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+  expect(card.textContent).toContain("1 of 1 recommends Yes");
+  expect(card.textContent).toContain("Question changed");
+  fireEvent.click(askButton("Reasons"));
+  expect(screen.getByText("Too cold.").closest("li")?.textContent).toContain("Question changed");
+  expect(card.textContent).toContain("<script>Wait</script>");
+  expect(card.querySelector("script, bdi svg")).toBeNull();
+  expect(card.textContent).toContain("Too cold.");
+  expect(screen.queryByRole("button", { name: /Take <svg>/ })).toBeNull();
+  fireEvent.click(askButton("Later"));
+  fireEvent.click(await screen.findByRole("button", { name: "Follow agent picks" }));
+  fireEvent.click(askButton("Send and follow picks on 1 question"));
+  await sentToast();
+  expect(writes[0]?.payload).toEqual({ revision: 1, kind: "go", followPicks: [current] });
+});
+
+test("a fresh draft clears a pick's change marker on the card and summary but keeps it in Reasons", async () => {
+  openAsk(1280, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.postPick("start", "Bee").pick.questionChanged = true;
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("Question changed");
+  fireEvent.click(askButton(/Start planting/));
+  fireEvent.click(await screen.findByRole("button", { name: "Yes" }));
+  expect((await screen.findByRole("region", { name: "Question summary" })).textContent).not.toContain(
+    "Question changed",
+  );
+  fireEvent.click(askButton(/Start planting/));
+  const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+  expect(card.textContent).not.toContain("Question changed");
+  fireEvent.click(askButton("Reasons"));
+  expect(screen.getByText("Good for planting.").closest("li")?.textContent).toContain("Question changed");
+});
+
+test("an answer sent on this revision hides only the pick's change marker on a reopened card", async () => {
+  openAsk(1280, "?tab=comments", ({ set, threads, postPick }) => {
+    for (const q of set.questions) if (q.id === "water") q.open = false;
+    threads.push(questionThread("water", true));
+    postPick("water", "Bee").pick.questionChanged = true;
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Answer on the card" }));
+  expect((await askCard(5)).textContent).not.toContain("Question changed");
+  fireEvent.click(askButton("Reasons"));
+  expect(screen.getByText("Good for planting.").closest("li")?.textContent).toContain("Question changed");
+});
+
+test("Take writes one contributor's picks as answer drafts across cards and stays on this card", async () => {
+  const picks: string[] = [];
+  const { threads } = openAsk(1280, "", ({ set, postPick }) => {
+    set.questions = set.questions.filter((q) => q.type === "yes-no");
+    postPick("start", "Bee", ["no"]);
+    picks.push(postPick("start", "Bee").id);
+    postPick("start", "Pine", ["no"]);
+    picks.push(postPick("water", "Bee").id);
+  });
+  const reasons = await screen.findByRole("button", { name: "Reasons" });
+  fireEvent.click(reasons);
+  fetchMock.mockImplementationOnce(async (path, init) => {
+    expect(path).toBe(`/api/v1/reviews/${id}/picks/take`);
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ name: "Workshop", label: "Bee", revision: 1, picks });
+    threads.push(questionThread("start"), questionThread("water"));
+    review = { ...review, unsentCount: 2 };
+    return Response.json({ taken: 2 });
+  });
+  const take = askButton("Take Bee's picks");
+  take.focus();
+  using focus = vi.spyOn(reasons, "focus");
+  fireEvent.click(take);
+  await screen.findByText("Saved 2 answer drafts.");
+  expect(document.activeElement).toBe(reasons);
+  expect(focus).not.toHaveBeenCalledWith(expect.objectContaining({ preventScroll: true }));
+  expect(askButton("Yes").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("button", { name: /Take .*picks/ })).toBeNull();
+  expect(askButton("Send 2 answers").disabled).toBe(false);
+  fireEvent.click(askButton("Next"));
+  await screen.findByText("Water now?");
+  expect(askButton("Yes").getAttribute("aria-pressed")).toBe("true");
+});
+
+test.each(["this", "another"])("Take waits for an unsaved note on %s card", async (where) => {
+  const { threads, writes } = openAsk(1280, "", ({ set, postPick }) => {
+    set.questions = set.questions.filter((q) => q.type === "yes-no");
+    postPick("start", "Bee");
+    postPick("water", "Bee");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  const note = "Wait for rain.";
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: note } });
+  if (where === "another") {
+    fireEvent.click(askButton("Later"));
+    await screen.findByText("Water now?");
+  }
+  const reasons = askButton("Reasons");
+  fireEvent.click(reasons);
+  fetchMock.mockClear();
+  fireEvent.click(askButton("Take Bee's picks"));
+  expect(screen.getByRole("alert").textContent).toBe("Save or discard your notes on the questions first.");
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(reasons);
+  if (where === "another") {
+    fireEvent.click(askButton("Back"));
+    fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  }
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note" }).value).toBe(note);
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(writes).toMatchObject([{ payload: { target: { questionId: "start" }, body: note } }]);
+  if (where === "another") {
+    fireEvent.click(askButton("Next"));
+    await screen.findByText("Water now?");
+    fireEvent.click(askButton("Reasons"));
+  }
+  fetchMock.mockImplementationOnce(async (path) => {
+    expect(path).toBe(`/api/v1/reviews/${id}/picks/take`);
+    threads.push(questionThread("water"));
+    review = { ...review, unsentCount: 2 };
+    return Response.json({ taken: 1 });
+  });
+  fireEvent.click(askButton("Take Bee's picks"));
+  await screen.findByText("Saved 1 answer draft.");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("an ordinary comment draft leaves Take available", async () => {
+  const key = draftKey(id, { kind: "review" });
+  saveDraft(key, "Check the forecast.");
+  openAsk(1280, "", ({ postPick }) => postPick("start", "Bee"));
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  fetchMock.mockResolvedValueOnce(Response.json({ taken: 1 }));
+  fireEvent.click(askButton("Take Bee's picks"));
+  await screen.findByText("Saved 1 answer draft.");
+  expect(localStorage.getItem(key)).toBe("Check the forecast.");
+});
+
+test("Take includes answered questions but omits changed and dismissed picks", async () => {
+  const picks: string[] = [];
+  openAsk(1280, "", ({ set, threads, postPick }) => {
+    picks.push(postPick("start", "Bee").id);
+    postPick("first", "Bee", ["seed"]).pick.questionChanged = true;
+    postPick("both", "Bee", ["soil"]);
+    const dismissed = threads.at(-1);
+    if (dismissed) dismissed.state = "resolved";
+    for (const q of set.questions) if (q.id === "water") q.open = false;
+    threads.push(questionThread("water", true));
+    picks.push(postPick("water", "Bee").id);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  fetchMock.mockImplementationOnce(async (_path, init) => {
+    expect(JSON.parse(String(init?.body))).toEqual({ name: "Workshop", label: "Bee", revision: 1, picks });
+    return Response.json({ taken: 1 });
+  });
+  fireEvent.click(askButton("Take Bee's picks"));
+  await screen.findByText("Saved 1 answer draft.");
+});
+
+test.each([
+  ["stale_revision", "Stale revision.", "This page is out of date. Reload to see the newest revision."],
+  ["invalid_state", "The picks changed. Check them and try again.", "The picks changed. Check them and try again."],
+])("Take shows the specific %s refusal after reloading", async (code, message, expected) => {
+  openAsk(1280, "", ({ postPick }) => postPick("start", "Bee"));
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  fetchMock.mockResolvedValueOnce(Response.json({ error: { code, message } }, { status: 409 }));
+  fireEvent.click(askButton("Take Bee's picks"));
+  expect((await screen.findByRole("alert")).textContent).toBe(expected);
+});
+
+test("a refused Take that removes Reasons returns focus and keys to the card", async () => {
+  const { threads } = openAsk(1280, "", ({ postPick }) => postPick("start", "Bee"));
+  const card = await askCard(1);
+  fireEvent.click(askButton("Reasons"));
+  const message = "The picks changed. Check them and try again.";
+  fetchMock.mockImplementationOnce(async () => {
+    for (const thread of threads) thread.state = "resolved";
+    return Response.json({ error: { code: "invalid_state", message } }, { status: 409 });
+  });
+  const take = askButton("Take Bee's picks");
+  take.focus();
+  fireEvent.click(take);
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
+  expect(screen.queryByRole("button", { name: "Reasons" })).toBeNull();
+  expect(document.activeElement).toBe(card);
+  fireEvent.keyDown(card, { key: "ArrowUp" });
+  await askCard(2);
+});
+
+test.each(["choice", "tab"])("removing Reasons leaves focus on the %s", async (where) => {
+  const { threads } = openAsk(1280, "", ({ postPick }) => postPick("start", "Bee"));
+  await askCard(1);
+  const other = where === "choice" ? askButton("Yes") : screen.getByRole("tab", { name: "Questions" });
+  askButton("Reasons").focus();
+  other.focus();
+  threads.length = 0;
+  await act(refreshAsk);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Reasons" })).toBeNull());
+  expect(document.activeElement).toBe(other);
+});
+
+test("leaving a card with focus on Reasons does not refocus that card", async () => {
+  openAsk(1280, "", ({ postPick }) => postPick("start", "Bee"));
+  const card = await askCard(1);
+  const reasons = askButton("Reasons");
+  reasons.focus();
+  using focus = vi.spyOn(card, "focus");
+  fireEvent.keyDown(reasons, { key: "ArrowUp" });
+  const next = await askCard(2);
+  expect(document.activeElement).toBe(next);
+  expect(focus).not.toHaveBeenCalled();
+});
+
+test("a later pick never shadows the reviewer's draft and Take waits through an answer save and reload", async () => {
+  const answer = questionThread("start");
+  const { writes } = openAsk(1280, "", ({ threads, postPick }) => {
+    threads.push(answer);
+    postPick("start", "Bee", ["no"]);
+    postPick("water", "Bee");
+  });
+  await askCard(1);
+  expect(askButton("Yes").getAttribute("aria-pressed")).toBe("true");
+  expect(askButton("Send 1 answer").disabled).toBe(false);
+  fireEvent.click(askButton("Reasons"));
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton("No"));
+  await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+  expect(askButton("Take Bee's picks").disabled).toBe(true);
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalledOnce());
+  expect(askButton("Take Bee's picks").disabled).toBe(true);
+  const reasons = askButton("Reasons");
+  reasons.focus();
+  expect(fireEvent.keyDown(reasons, { key: "Enter" })).toBe(true);
+  fireEvent.click(reasons);
+  expect(reasons.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => hold.read.resolve());
+  await askCard(2);
+  expect(writes).toMatchObject([{ method: "PATCH", path: `/api/v1/comments/${answer.comments[0]?.id}` }]);
+});
+
+test("Send counts one followed question and includes all three agreeing contributors' pick ids", async () => {
+  const ids: string[] = [];
+  const { writes } = openAsk(1280, "", (fixture) => {
+    onlyStart(fixture);
+    for (const label of ["Bee", "Pine", "Finch"]) ids.push(fixture.postPick("start", label).id);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Follow" }));
+  expect(screen.getByText("Follow picks on 1 question")).toBeTruthy();
+  fireEvent.click(askButton("Send and follow picks on 1 question"));
+  await sentToast();
+  expect(writes[0]?.payload).toMatchObject({ revision: 1, kind: "go", followPicks: ids });
+});
+
+test("Follow agent picks sends only agreed sets and leaves a majority with dissent open", async () => {
+  localStorage.setItem(
+    hiddenContributorsKey,
+    JSON.stringify([[id, contributorKey({ name: "Workshop", label: "Bee" })]]),
+  );
+  const ids: string[] = [];
+  const { writes } = openAsk(390, "", ({ set, postPick }) => {
+    set.questions = set.questions.slice(0, 3);
+    ids.push(postPick("start", "Bee").id, postPick("start", "Pine").id);
+    postPick("first", "Bee", ["soil"]);
+    postPick("first", "Pine", ["seed"]);
+    postPick("first", "Finch", ["seed"]);
+    ids.push(postPick("both", "Bee", ["seed", "soil"]).id, postPick("both", "Pine", ["soil", "seed"]).id);
+  });
+  for (const prompt of ["Start planting?", "What comes first?", "What goes in the tray?"]) {
+    await screen.findByText(prompt);
+    if (prompt === "What goes in the tray?") expect(document.body.textContent).toContain("2 of 2 recommend Seed, Soil");
+    fireEvent.click(askButton("Later"));
+  }
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("0 answered · 3 for later");
+  expect(summary.textContent).toContain("Agents pick Yes");
+  expect(summary.textContent).toContain("Picks differ");
+  expect(screen.getAllByRole("radio", { name: "Follow" })).toHaveLength(2);
+  expect(askButton("Send answers").disabled).toBe(true);
+  fireEvent.click(askButton("Follow agent picks"));
+  fireEvent.click(askButton("Leave open"));
+  expect(askButton("Send answers").disabled).toBe(true);
+  fireEvent.click(askButton("Follow agent picks"));
+  fireEvent.click(askButton("Send and follow picks on 2 questions"));
+  await sentToast();
+  expect(writes[0]?.payload).toEqual({ revision: 1, kind: "go", followPicks: ids });
+  await waitFor(() => expect(summary.textContent).toContain("You followed Yes"));
+  expect(summary.textContent).toContain("You followed Seed, Soil");
+  expect(screen.queryByRole("radio", { name: "Follow" })).toBeNull();
+  expect(summary.textContent).toContain("Picks differ");
+  fireEvent.click(askButton(/Start planting/));
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  expect(screen.getAllByText("You followed this")).toHaveLength(2);
+});
+
+test.each([
+  ["alone", 1, undefined],
+  ["with agreement", 1, "yes"],
+  ["with disagreement", 1, "no"],
+  ["when asked again", 2, "no"],
+] as const)("the summary names only the followed decision %s", async (_case, revision, later) => {
+  newest = revision;
+  openAsk(1280, `?rev=${revision}`, (fixture) => {
+    onlyStart(fixture);
+    fixture.send(1, [fixture.postPick("start", "Bee").id]);
+    if (later) fixture.postPick("start", "Pine", [later]);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  expect(screen.getAllByText("You followed this")).toHaveLength(1);
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("You followed Yes");
+  expect(summary.textContent?.includes("Newer picks differ")).toBe(later === "no");
+  expect(screen.queryByRole("radio", { name: "Follow" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Follow agent picks" })).toBeNull();
+});
+
+test("a replacement keeps the decision in Reasons and offers only the new pick on the summary", async () => {
+  const { threads, writes } = openAsk(1280, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.send(1, [fixture.postPick("start", "Bee", ["yes"], "Warm soil.").id]);
+    fixture.postPick("start", "Bee", ["no"], "Frost tonight.");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  expect(document.body.textContent).toContain("1 of 1 recommends No");
+  const previous = screen.getByText("Warm soil.").closest("li");
+  expect(previous?.textContent).toContain("You followed this");
+  expect(previous?.querySelector("button")).toBeNull();
+  expect(askButton("Take Bee's picks").closest("li")?.textContent).toContain("Frost tonight.");
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("You followed Yes. Agents now pick No");
+  fireEvent.click(screen.getByRole("radio", { name: "Follow" }));
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton("Send and follow picks on 1 question"));
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalled());
+  expect(writes[0]?.payload).toMatchObject({ followPicks: [threads[1]?.comments[0]?.id] });
+  const flags = (rows: ThreadView[]) => rows.map((row) => row.comments[0]?.pick);
+  expect(flags(cachedAsk()?.threads ?? [])).toEqual([
+    { choices: [{ id: "yes", label: "Yes" }], followed: true },
+    { choices: [{ id: "no", label: "No" }], followed: true, stands: true },
+  ]);
+  expect(flags(threads)).toEqual(flags(cachedAsk()?.threads ?? []));
+  await act(async () => hold.read.resolve());
+  await waitFor(() => expect(summary.textContent).toContain("You followed No"));
+  expect(summary.textContent).not.toContain("You followed Yes");
+});
+
+test("the Send cache clears a decision only on the answered question, even in an older view", async () => {
+  newest = 2;
+  const fixture = openAsk(1280, "?rev=2", ({ postPick, send, threads }) => {
+    send(1, [postPick("start", "Bee").id, postPick("water", "Bee").id]);
+    threads.push(questionThread("start"));
+  });
+  await askCard(1);
+  const key = ["revision", id, 2];
+  const current = client.getQueryData<RevisionView>(key);
+  if (!current) throw new Error("Missing revision");
+  client.setQueryData(askRevisionKey, { ...current, seq: 1, threads: current.threads.slice(0, 2) });
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton("Send 1 answer"));
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalled());
+  for (const view of [cachedAsk(), client.getQueryData<RevisionView>(key), fixture.view(2)]) {
+    expect(view?.threads[0]?.comments[0]?.pick).toEqual({ choices: [{ id: "yes", label: "Yes" }], followed: true });
+    expect(view?.threads[1]?.comments[0]?.pick).toMatchObject({ followed: true, stands: true });
+  }
+  await act(async () => hold.read.resolve());
+});
+
+test.each(["dismissed", "same choice"])("a %s replacement keeps the decision without another Follow", async (state) => {
+  openAsk(1280, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.send(1, [fixture.postPick("start", "Bee").id]);
+    fixture.postPick("start", "Bee", [state === "dismissed" ? "no" : "yes"]);
+    const replacement = fixture.threads.at(-1);
+    if (replacement && state === "dismissed") replacement.state = "resolved";
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  expect(screen.getByText("You followed this")).toBeTruthy();
+  if (state === "dismissed") {
+    expect(document.body.textContent).not.toContain("recommends");
+    expect(screen.queryByRole("button", { name: /Take Bee/ })).toBeNull();
+  }
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("You followed Yes");
+  expect(summary.textContent).not.toMatch(/Agents now pick|Newer picks differ/);
+  expect(screen.queryByRole("radio", { name: "Follow" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Follow agent picks" })).toBeNull();
+});
+
+test("clearing a contributor leaves their older decision in the tally without calling it newer", async () => {
+  openAsk(1280, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.send(1, [fixture.postPick("start", "Bee", ["yes"], "Warm soil.").id]);
+    fixture.postPick("start", "Bee", ["no"]);
+    const replacement = fixture.threads.at(-1);
+    if (replacement) replacement.state = "resolved";
+    fixture.send(1, [fixture.postPick("start", "Pine", ["no"], "Frost tonight.").id]);
+    fixture.threads.splice(1, 1);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  expect(document.body.textContent).toContain("Picks differ: 1 Yes, 1 No");
+  expect(screen.getByText("You followed this earlier").closest("li")?.textContent).toContain("Warm soil.");
+  expect(screen.getByText("You followed this").closest("li")?.textContent).toContain("Frost tonight.");
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("You followed No");
+  expect(summary.textContent).not.toMatch(/You followed Yes|Agents now pick|Newer picks differ/);
+  expect(screen.queryByRole("radio", { name: "Follow" })).toBeNull();
+});
+
+test.each([
+  ["disagreement", "no", "Picks differ: 1 Yes, 1 No", "Picks differ"],
+  ["agreement", "yes", "2 of 2 recommend Yes", "Agents pick Yes"],
+  ["one pick", undefined, "1 of 1 recommends Yes", "Agents pick Yes"],
+] as const)("after a later answer the summary matches the tally with %s", async (_case, later, tally, text) => {
+  newest = 2;
+  openAsk(1280, "?rev=2", (fixture) => {
+    onlyStart(fixture);
+    fixture.send(1, [fixture.postPick("start", "Bee").id]);
+    const answer = questionThread("start");
+    for (const comment of answer.comments) comment.answer = { choices: [{ id: "no", label: "No" }] };
+    fixture.threads.push(answer);
+    fixture.send(1);
+    for (const question of fixture.set.questions) question.open = true;
+    if (later) fixture.postPick("start", "Pine", [later]);
+  });
+  const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+  expect(card.textContent).toContain(tally);
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain(text);
+  expect(summary.textContent).not.toContain("You followed");
+  expect(screen.queryByRole("radio", { name: "Follow" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Follow agent picks" })).toBeNull();
+});
+
+test.each([1280, 390])("keyboard Follow sends exactly the selected ids with an answer at %i px", async (size) => {
+  let selected = "";
+  const { writes } = openAsk(size, "", ({ set, threads, postPick }) => {
+    set.questions = set.questions.slice(0, 3);
+    threads.push(questionThread("start"));
+    postPick("start", "Pine", ["no"]);
+    selected = postPick("first", "Bee", ["seed"]).id;
+    postPick("both", "Bee", ["soil"]);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  await screen.findByText("What comes first?");
+  fireEvent.click(askButton("Later"));
+  await screen.findByText("What goes in the tray?");
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  const [first, second] = within(summary).getAllByRole("radio", { name: "Leave open" });
+  if (!first || !second) throw new Error("Missing choices");
+  expect(first.tabIndex).toBe(0);
+  first.focus();
+  fireEvent.keyDown(first, { key: "ArrowRight" });
+  expect(document.activeElement?.textContent).toBe("Follow");
+  expect(second.getAttribute("aria-checked")).toBe("true");
+  const label = "Send 1 answer, follow picks on 1 question";
+  if (size === 390) {
+    fireEvent.click(askButton("Open comments"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    fireEvent.click(await screen.findByRole("button", { name: `${label} on revision 1` }));
+  } else {
+    expect(within(summary).queryByRole("button", { name: /Send/ })).toBeNull();
+    fireEvent.click(askButton(label));
+  }
+  await sentToast();
+  expect(writes[0]?.payload).toMatchObject({ revision: 1, kind: "go", followPicks: [selected] });
+});
+
+test("choosing Follow on a review blocks the Approve button and shortcut until Leave open", async () => {
+  const { writes } = openAsk(
+    1280,
+    "?tab=comments",
+    (fixture) => {
+      onlyStart(fixture);
+      fixture.postPick("start", "Bee");
+    },
+    "review",
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "View question" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  const follow = await screen.findByRole("radio", { name: "Follow" });
+  fireEvent.click(follow);
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Questions" })).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const approve = askButton("Approve revision 1");
+  expect(approve.disabled).toBe(true);
+  expect(approve.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(document.getElementById(approve.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "Send the picks you follow first, or leave them open.",
+  );
+  expect(fireEvent.keyDown(document.body, { key: "A", shiftKey: true })).toBe(true);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(writes).toEqual([]);
+  fireEvent.click(askButton("View question"));
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Leave open" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Questions" })).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(approve.disabled).toBe(false));
+});
+
+test("a replacement pick resets Follow even with the same choices, and picks_changed reloads the offer", async () => {
+  const { postPick } = openAsk(1280, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.postPick("start", "Bee");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Follow agent picks" }));
+  expect(askButton("Send and follow picks on 1 question").disabled).toBe(false);
+  postPick("start", "Bee");
+  await act(refreshAsk);
+  await waitFor(() =>
+    expect(screen.getByRole("radio", { name: "Leave open" }).getAttribute("aria-checked")).toBe("true"),
+  );
+  fireEvent.click(askButton("Follow agent picks"));
+  postPick("start", "Finch", ["no"]);
+  const message = "The picks changed. Check them and try again.";
+  fetchMock.mockResolvedValueOnce(Response.json({ error: { code: "invalid_state", message } }, { status: 409 }));
+  fireEvent.click(askButton("Send and follow picks on 1 question"));
+  await screen.findByText(message);
+  await screen.findByText("Picks differ");
+  expect(screen.queryByRole("button", { name: "Follow agent picks" })).toBeNull();
+  fireEvent.click(askButton(/Start planting/));
+  await screen.findByText("Start planting?");
+  expect(document.body.textContent).toContain("Picks differ: 1 Yes, 1 No");
+});
+
+test.each(["older", "read-only"])("%s reviews show recommendations without Take or Follow", async (state) => {
+  newest = state === "older" ? 2 : 1;
+  const fixture = askFixture();
+  onlyStart(fixture);
+  fixture.postPick("start", "Bee");
+  review = { ...item, kind: "ask", unsentCount: 0 };
+  openingRevision({ ...fixture.view(1), writeup: { sections: [] } });
+  const history = createMemoryHistory({ initialEntries: [`/r/${id}?rev=1`] });
+  render(
+    <ReadOnlyReview value={state === "read-only"}>
+      <App queryClient={client} history={history} />
+    </ReadOnlyReview>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  expect(screen.getByText("Good for planting.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Take Bee/ })).toBeNull();
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("Agents pick Yes");
+  expect(screen.queryByRole("radio", { name: "Follow" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Follow agent picks" })).toBeNull();
+});
+
+test.each(["standing", "overridden"])("a %s pick in Comments stays frozen with View question", async (state) => {
+  const { writes } = openAsk(1280, "?tab=comments", ({ postPick, send, threads }) => {
+    send(1, [postPick("water", "Bee").id]);
+    if (state === "overridden") {
+      threads.push(questionThread("water"));
+      send(1);
+    }
+  });
+  const group = within(await screen.findByRole("region", { name: "Questions" }));
+  const link = group.getByRole("button", { name: "View question" });
+  expect(group.getByText(state === "standing" ? "You followed this" : "You followed this earlier")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: state === "standing" ? /Dismiss|Resolve/ : "Dismiss" })).toBeNull();
+  link.focus();
+  expect(fireEvent.keyDown(link, { key: "r" })).toBe(true);
+  expect(writes).toEqual([]);
+  fireEvent.click(link);
+  await askCard(5);
+});
+
+test("Delete all appears only for contributors who have more than followed picks", async () => {
+  openAsk(1280, "?tab=comments", ({ postPick, send, threads }) => {
+    send(1, [postPick("water", "Bee").id, postPick("water", "Pine").id]);
+    threads.push(questionThread("water"));
+    send(1);
+    postPick("start", "Pine");
+  });
+  fireEvent.click(await screen.findByText("3 from 2 contributors", { selector: "summary" }));
+  expect(screen.getAllByRole("button", { name: "Hide" })).toHaveLength(2);
+  expect(askButton("Delete all…").closest("li")?.textContent).toContain("Pine");
+});
+
+test("a pick in Comments links to its card and offers Dismiss and Restore without Adopt or Reply", async () => {
+  const { threads } = openAsk(1280, "?tab=comments", ({ postPick }) => {
+    postPick("water", "Bee", ["no"], "Check the soil.");
+  });
+  const group = within(await screen.findByRole("region", { name: "Questions" }));
+  expect(group.getByText("Check the soil.")).toBeTruthy();
+  expect(group.getByText("No")).toBeTruthy();
+  expect(group.queryByRole("button", { name: /Adopt|Reply/ })).toBeNull();
+  expect(group.queryByRole("textbox")).toBeNull();
+  const pick = threads[0];
+  if (!pick) throw new Error("Missing pick");
+  fetchMock.mockImplementationOnce(async () => {
+    pick.state = "resolved";
+    return new Response(null, { status: 204 });
+  });
+  fireEvent.click(group.getByRole("button", { name: "Dismiss" }));
+  fireEvent.click(await screen.findByText("Dismissed (1)"));
+  fetchMock.mockImplementationOnce(async () => {
+    pick.state = "open";
+    return new Response(null, { status: 204 });
+  });
+  fireEvent.click(askButton("Restore"));
+  await screen.findByRole("button", { name: "Dismiss" });
+  fireEvent.click(askButton("View question"));
+  await askCard(5);
+});
+
+test("a second opinion on a review with questions requests the pick scope", async () => {
+  const settings = pendingLinkSettings();
+  const pending = mockGrants();
+  openingRevision({ questionSet: askFixture().set, writeupEmpty: false });
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+  mount(`/r/${id}`);
+  settings.resolve(settingsWithPublicOrigin("https://team.example"));
+  await screen.findByRole("tab", { name: "Writeup" });
+  const menu = await openItemMenu();
+  const issue = menu.getByRole("menuitem", { name: issueLabel });
+  await waitFor(() => expect(issue.getAttribute("aria-disabled")).not.toBe("true"));
+  fireEvent.click(issue);
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      grantPath,
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ scopes: ["comment", "pick"] }) }),
+    ),
+  );
+  pending.resolve(
+    Response.json({ grant: { ...grant, scopes: ["comment", "pick"] }, code: opinionCode }, { status: 201 }),
+  );
+  await screen.findByText(/command copied/i);
+});
+
 test("the full-screen phone Ask opens the resume command from Sent after approval", async () => {
   width = 390;
   review = { ...item, kind: "ask", state: "approved", unsentCount: 0 };
@@ -8260,6 +8965,7 @@ test.each([true, false])("Delete all confirms one contributor and preserves repl
   fireEvent.click(within(row).getByRole("button", { name: "Delete all…" }));
   const dialog = await screen.findByRole("alertdialog", { name: /Delete all comments/ });
   expect(dialog.textContent).toContain("Your own replies stay");
+  expect(dialog.textContent).toContain("Picks you followed stay.");
   expect(dialog.textContent).toContain("Workshop calls itself “Routes”");
   expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);

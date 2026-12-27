@@ -1,24 +1,28 @@
 import {
+  type Contributor,
   effectiveQuestionOptions,
   type QuestionTarget,
   type RevisionView,
+  type TakePicksRequest,
+  TakePicksResult,
   type Target,
   type ThreadView,
 } from "@recense/contract";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, use, useSyncExternalStore } from "react";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, use, useState, useSyncExternalStore } from "react";
 import {
   answerEditBaseline,
   editDraftKey,
   hasDraft,
   isReviewDraftSaving,
   isReviewSending,
+  listDrafts,
   loadDraft,
   saveDraft,
   subscribeDrafts,
   trackReviewDraftSave,
 } from "../lib/drafts.ts";
-import { answerBaseline, draftAnswer, isDraftAnswer } from "../lib/questions.ts";
+import { answerBaseline, answerTarget, draftAnswer, isDraftAnswer } from "../lib/questions.ts";
 import { ApiError } from "./client.ts";
 import { mutationMessage, useReviewMutation } from "./mutations.ts";
 import { revisionQuery } from "./queries.ts";
@@ -42,6 +46,45 @@ export function useReviewBusy(reviewId: string) {
 export function useAnswerLocked(enabled = true) {
   const { waiting, retry } = use(AnswerControls);
   return enabled && (!!waiting || !!retry);
+}
+
+function latestFeedback(client: QueryClient, reviewId: string, revision: number) {
+  const read = client.getQueryState<RevisionView>(["revision", reviewId, revision]);
+  return read?.status === "success" && !read.isInvalidated ? read.data : undefined;
+}
+
+const waitForFeedback = "Wait for the latest feedback.";
+const answerConflict = "This answer changed elsewhere. Check it and try again.";
+
+export function useTakePicks(reviewId: string, revision: number) {
+  const client = useQueryClient();
+  const mutation = useReviewMutation(reviewId, undefined, TakePicksResult);
+  const locked = useAnswerLocked();
+  const [error, setError] = useState<string>();
+  const take = async (contributor: Contributor, picks: string[]) => {
+    if (listDrafts(reviewId).some(({ target }) => target?.kind === "question")) {
+      setError("Save or discard your notes on the questions first.");
+      return;
+    }
+    if (locked || busy(reviewId) || !latestFeedback(client, reviewId, revision)) {
+      setError(waitForFeedback);
+      return;
+    }
+    const finish = trackReviewDraftSave(reviewId);
+    try {
+      await mutation.mutateAsync({
+        path: `/api/v1/reviews/${encodeURIComponent(reviewId)}/picks/take`,
+        body: { revision, ...contributor, picks } satisfies TakePicksRequest,
+        refresh: "answer",
+      });
+      setError(undefined);
+    } catch (error) {
+      setError(mutationMessage(error as Error));
+    } finally {
+      finish();
+    }
+  };
+  return { take, locked, pending: mutation.isPending, taken: mutation.data?.taken, error };
 }
 
 type Comment = ThreadView["comments"][number];
@@ -77,9 +120,7 @@ export function answerRequest(
 
 // A new answer has no comment yet. A different thread or row is never a retry target.
 function currentAnswer(view: RevisionView, { target, threadId, comment, source }: AnswerEdit) {
-  const thread = view.threads.findLast(
-    (t) => t.target.kind === "question" && t.target.questionId === target.questionId,
-  );
+  const thread = view.threads.findLast((t) => answerTarget(t)?.questionId === target.questionId);
   if (thread?.id !== threadId) return null;
   const current =
     source === "comments"
@@ -116,24 +157,21 @@ export function useAnswerWrite(reviewId: string, revision: number, draftKey?: st
   const client = useQueryClient();
   const mutation = useReviewMutation(reviewId, draftKey);
   const locked = useAnswerLocked(enabled);
-  const key = ["revision", reviewId, revision];
-  const conflict = "This answer changed elsewhere. Check it and try again.";
   async function write(edit: AnswerEdit, answer: Answer | "delete", draft?: Draft): Promise<WriteResult> {
-    const read = client.getQueryState<RevisionView>(key);
-    if (locked || busy(reviewId) || !read?.data || read.isInvalidated || read.status !== "success")
-      return { error: "Wait for the latest feedback." };
+    const view = latestFeedback(client, reviewId, revision);
+    if (locked || busy(reviewId) || !view) return { error: waitForFeedback };
     const editKey = edit.source === "comments" && edit.comment ? draft?.key : undefined;
     const refuse = (current?: Comment | null) => {
       if (editKey && current && hasDraft(editKey)) saveDraft(editKey, loadDraft(editKey), answerBaseline(current));
-      return { error: conflict, conflict: true, current };
+      return { error: answerConflict, conflict: true, current };
     };
-    const current = currentAnswer(read.data, edit);
+    const current = currentAnswer(view, edit);
     const baseline = editKey ? answerEditBaseline(editKey) : edit.comment && answerBaseline(edit.comment);
     if (current === null || (current && answerBaseline(current) !== baseline)) return refuse(current);
     if (answer === "delete") {
       if (!draftKey && edit.comment && hasDraft(editDraftKey(reviewId, edit.comment.id)))
         return { error: "Save or discard the edit in Comments first." };
-    } else if (!acceptsChoices(read.data, edit.target.questionId, answer.choices))
+    } else if (!acceptsChoices(view, edit.target.questionId, answer.choices))
       return { error: "This revision cannot save this answer." };
     const finish = trackReviewDraftSave(reviewId);
     try {
@@ -143,16 +181,11 @@ export function useAnswerWrite(reviewId: string, revision: number, draftKey?: st
         deleteDraft: answer === "delete" ? draftKey : undefined,
       });
       // Invalidation can settle after a failed, cancelled or skipped read.
-      const result = client.getQueryState<RevisionView>(key);
-      return { refreshed: result?.status === "success" && !result.isInvalidated };
+      return { refreshed: !!latestFeedback(client, reviewId, revision) };
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
-        const latest = client.getQueryState<RevisionView>(key);
-        return refuse(
-          latest?.status === "success" && !latest.isInvalidated && latest.data
-            ? currentAnswer(latest.data, edit)
-            : undefined,
-        );
+        const latest = latestFeedback(client, reviewId, revision);
+        return refuse(latest && currentAnswer(latest, edit));
       }
       return { error: mutationMessage(error as Error) };
     } finally {

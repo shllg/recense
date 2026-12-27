@@ -142,6 +142,7 @@ async function readThreads(
   ctx: ReadContext,
   reviewId: string,
   revision: Revision,
+  latestRevisionId: string,
   heading: number,
   start: { part: number; unit: number | ItemThreadKey },
   pager: ItemPager,
@@ -183,7 +184,7 @@ async function readThreads(
         }
         return false;
       };
-      const content = await readThread(ctx, reviewId, revision, row.id, { start: resume?.at, add });
+      const content = await readThread(ctx, reviewId, revision, row.id, { start: resume?.at, add, latestRevisionId });
       if (pager.next || (content.note && add("n", content.note))) return;
     }
     const last = rows.at(-1);
@@ -238,7 +239,7 @@ export async function readReviewItem(
     }
     if (pager.next) break;
   }
-  if (!pager.next) await readThreads(ctx, reviewId, shown, parts.length, start, pager, checkTime);
+  if (!pager.next) await readThreads(ctx, reviewId, shown, latest.id, parts.length, start, pager, checkTime);
   checkTime();
   const { next } = pager;
   if (next && !Number.isSafeInteger(start.page + 1)) throw new ApiError("not_found");

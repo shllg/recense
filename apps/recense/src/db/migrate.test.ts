@@ -83,6 +83,7 @@ test("migrations apply to an empty file and a second run applies nothing", async
       "item_views",
       "owners",
       "pairings",
+      "picks",
       "placements",
       "question_sets",
       "repos",

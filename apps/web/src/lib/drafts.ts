@@ -1,6 +1,6 @@
 import { Target, type ThreadView } from "@recense/contract";
 import { isUnsentComment } from "./comments.ts";
-import { answerBaseline, draftAnswer } from "./questions.ts";
+import { answerBaseline, answerTarget, draftAnswer } from "./questions.ts";
 
 const prefix = "recense.draft.";
 const instructionPrefix = "recense.instruction.";
@@ -108,7 +108,7 @@ export function reconcileDrafts(reviewId: string, threads: ThreadView[]) {
         if (stored !== baseline) store(baselinePrefix + key, baseline);
       }
     } else if (target?.kind === "question" && !threadId && !loadDraft(key) && !isDraftSaving(key)) {
-      const thread = threads.findLast((t) => t.target.kind === "question" && t.target.questionId === target.questionId);
+      const thread = threads.findLast((t) => answerTarget(t)?.questionId === target.questionId);
       if (!draftAnswer(thread)?.body) clearDraft(key);
     }
   }

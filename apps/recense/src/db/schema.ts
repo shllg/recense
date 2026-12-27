@@ -772,6 +772,28 @@ export const comments = sqliteTable(
   ],
 );
 
+export const picks = sqliteTable(
+  "picks",
+  {
+    commentId: text("comment_id").primaryKey(),
+    ownerId: ownerId(),
+    reviewId: text("review_id").notNull(),
+    questionId: text("question_id").notNull(),
+    choices: text("choices", { mode: "json" }).$type<StoredAnswer["choices"]>().notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    sendId: text("send_id"),
+  },
+  (t) => [
+    index("picks_owner_review_idx").on(t.ownerId, t.reviewId),
+    index("picks_owner_review_send_idx").on(t.ownerId, t.reviewId, t.sendId),
+    foreignKey({ columns: [t.ownerId, t.commentId], foreignColumns: [comments.ownerId, comments.id] }),
+    foreignKey({
+      columns: [t.ownerId, t.reviewId, t.sendId],
+      foreignColumns: [sends.ownerId, sends.reviewId, sends.id],
+    }),
+  ],
+);
+
 export const devices = sqliteTable(
   "devices",
   {

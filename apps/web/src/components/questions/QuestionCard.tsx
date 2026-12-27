@@ -9,12 +9,12 @@ import { answerText, carriedAnswerReason } from "../../lib/questions.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { ignoreShortcutEvent } from "../../lib/shortcuts.ts";
 import { BlockView } from "../reading/BlockView.tsx";
-import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { Composer } from "../threads/Composer.tsx";
 import { Button, type ButtonProps } from "../ui/Button.tsx";
 import { Kbd } from "../ui/Kbd.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
 import { EarlierAnswers } from "./EarlierAnswers.tsx";
+import { PickReasons, QuestionChanged } from "./PickReasons.tsx";
 import { type Decision, useQuestionSwipe } from "./use-question-swipe.ts";
 
 function Action({
@@ -179,7 +179,12 @@ export function QuestionCard({
           ignoreShortcutEvent(event.nativeEvent, { allowRepeat: true })
         )
           return;
-        if (!locked && event.key === "Enter" && event.target !== event.currentTarget) return;
+        if (
+          event.key === "Enter" &&
+          event.target !== event.currentTarget &&
+          (!locked || document.activeElement?.getAttribute("data-question-key") === "")
+        )
+          return;
         const key = event.key.toLowerCase() === "n" ? "N" : event.key;
         if (!/^(?:[1-6N]|ArrowLeft|ArrowRight|ArrowUp|Enter|Backspace)$/.test(key)) return;
         event.preventDefault();
@@ -201,7 +206,7 @@ export function QuestionCard({
             </div>
           )}
           <h2 className="m-0 [font:var(--type-h1)]">{question.prompt}</h2>
-          {thread?.questionChanged && <ChangedMarker revision={revision} label="Question changed" />}
+          <QuestionChanged question={question} thread={thread} draft={draft} revision={revision} />
           {question.context?.map((block) => (
             <BlockView key={block.id} block={block} />
           ))}
@@ -223,6 +228,12 @@ export function QuestionCard({
               {option.recommended && <small className="text-fg-2">Recommended</small>}
             </Action>
           ))}
+          <PickReasons
+            reviewId={reviewId}
+            revision={revision}
+            questionId={question.id}
+            returnFocus={visible ? region : undefined}
+          />
           {retry && (
             <div role="alert">
               Could not load the latest feedback.{" "}

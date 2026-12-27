@@ -51,7 +51,8 @@ export function computeContributionPlacements(
     target.kind === "writeup-span" || target.kind === "doc-span" || target.kind === "html-span"
       ? { ...target, prefix: "", suffix: "" }
       : target;
-  return placeAcrossRevisions(ownerId, threadId, input, snapshots, deps, true);
+  // Question placement already checks the original path and id. There is no quote to complete.
+  return placeAcrossRevisions(ownerId, threadId, input, snapshots, deps, target.kind !== "question");
 }
 
 function placementRefusal(target: Target): ContributionRefusal {

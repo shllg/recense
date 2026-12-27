@@ -41,15 +41,16 @@ export function opinionLabel({ count, contributors }: OpinionCount) {
 
 /** The filter manages individual comments, including ones in replied and dismissed threads. */
 export function contributorRows(threads: ThreadView[], hidden: ReadonlySet<string>) {
-  const rows = new Map<string, { contributor: Contributor; count: number; hidden: boolean }>();
+  const rows = new Map<string, { contributor: Contributor; count: number; hidden: boolean; canDelete: boolean }>();
   let total = 0;
   let hiddenCount = 0;
   for (const thread of threads) {
-    for (const { contributor } of thread.comments) {
+    for (const { contributor, pick } of thread.comments) {
       if (!contributor) continue;
       const key = contributorKey(contributor);
-      const row = rows.get(key) ?? { contributor, count: 0, hidden: hidden.has(key) };
+      const row = rows.get(key) ?? { contributor, count: 0, hidden: hidden.has(key), canDelete: false };
       row.count++;
+      if (!pick?.followed) row.canDelete = true;
       rows.set(key, row);
       total++;
       if (row.hidden) hiddenCount++;

@@ -129,19 +129,51 @@ known exceptions, not to copy.
      switches revision by itself.
    - Send and Approve are disabled on an older revision ("Revision N is newer. Switch to it to
      send or approve."). On desktop the header's button reads "Approve revision N"; on the phone it
-     reads "Approve". Approve waits for unsent comments and asks first: "Approve revision N?".
+     reads "Approve". Approve waits for unsent comments and picks chosen for the next Send.
+     Choosing **Follow** disables the button and shortcut and closes any approval dialog.
+     The reason reads "Send the picks you follow first, or leave them open." When available,
+     Approve asks "Approve revision N?".
    - On the phone a Send takes two taps: the bar's **Send** opens the "Send feedback" sheet, whose
      button names the count and the revision ("Send N … on revision N"). The full-screen Ask summary names the
      count on its button and sends answers and comments in one tap. Instructions stay in the
      Send sheet. With no feedback the button reads **Send answers** and stays disabled.
      Even when no questions remain, unsent comments keep **Send** available and **Show**
      opens Comments.
-   - Every pick saves immediately, including each toggle on a multiple-choice question.
+   - Every choice the reviewer picks saves immediately, including each toggle on a multiple-choice question.
      Yes-no and single choices move on unless the note is open. A pick keeps the saved
      note and leaves unfinished text in the editor. **Next** only moves on.
      **Save note** and **Save changes** in Comments require a change to the answer text.
      An unsaved note or an open edit in Comments blocks **Send** and **Approve**. An empty card
      note counts as an edit only when it clears saved text. **Cancel** discards the card's note draft.
+   - Below the options, a tally counts each contributor's latest pick, even when their comments
+     are hidden. Multiple choices count as one set. **Reasons** shows who picked what and why.
+     For picks from an earlier revision, **Reasons** shows “Picked on revision N” even when
+     the question is unchanged. A change to the context alone leaves the pick in the tally.
+     Dismissed picks and picks marked **Question changed** for the displayed revision stay out
+     of the tally. After a draft or answer settles the question, only **Reasons** keeps the
+     marker for an outdated pick. The answer thread's own change marker still applies.
+     In Comments, a pick offers **View question** and **Dismiss** or **Restore**. Once sent,
+     a followed pick cannot be dismissed. A later Send changes the decision by answering the
+     question or following new picks.
+   - **Take** saves one contributor's picks as answer drafts for unanswered questions.
+     An unsaved note on any question blocks **Take** with “Save or discard your notes on the
+     questions first.” Other comment drafts leave **Take** available.
+     If their current picks changed since the page last loaded them, Take saves nothing and the page
+     reloads the picks for another look.
+     Picks alone leave questions open. The summary offers **Follow agent picks** for all eligible
+     questions or **Follow** on one row. The current picks must agree on a choice set that
+     differs from any standing decision. None may have been followed before. **Leave open** is the default
+     and returns when the picks change. Each Send button counts questions with followed picks
+     separately from answers and comments. Each question counts once, even when several contributors agree.
+     **You followed** names the standing decision for this wording, even when contributors
+     replace their picks or all replacements are dismissed. The summary adds **Agents now pick**
+     with the new choices when agents agree on a different set, or **Newer picks differ** when
+     they disagree. Earlier decisions do not count as newer recommendations. Without a standing
+     decision, **Agents pick** and **Picks differ** use every pick in the tally.
+     **Reasons** and Comments mark standing picks with **You followed this** and earlier ones
+     with **You followed this earlier**. A replaced standing pick stays in **Reasons** without
+     a vote in the tally or a **Take** button. Older revisions and read-only reviews show picks without
+     **Take** or **Follow**.
    - Clearing the last choice keeps a saved note. If clearing it would delete an answer
      with an unfinished note or an unsaved edit in Comments, the card asks the reader
      to save or discard the edit first. A note stays with the answer being edited.
@@ -204,8 +236,9 @@ known exceptions, not to copy.
      Unless the reader moved focus, **Restore** and **Undo** focus the restored card or,
      for a closed passage popover, its chip. **Undo** leaves the popover closed.
    - Above the Comments list, a fold counts contributor comments, including those in mixed and
-     dismissed threads, and says how many are hidden. Each contributor has **Hide** or **Show**
-     and **Delete all…**. The dialog confirms that the reviewer's replies stay. Hiding removes
+     dismissed threads, and says how many are hidden. Each contributor has **Hide** or **Show**.
+     **Delete all…** appears only if at least one of their comments can be deleted.
+     The dialog confirms that the reviewer's replies and followed picks stay. Hiding removes
      only that contributor's comments across the item. Threads with a reviewer reply keep
      their actions. A direct link still shows its thread.
    - Counts on tabs, files, topics, docs, passage chips and group headings keep threads with
@@ -566,6 +599,8 @@ to the page and closes the sheet on a phone.
   that need Shift to type digits. The card keeps its keys from switching tabs even while
   saving or reloading. Links and other content keep their own keys. N opens the note and
   Backspace goes back. Enter on the card moves on. A focused button keeps its usual Enter action.
+  Enter opens or closes **Reasons** even while answer controls are locked.
+  If a refresh removes **Reasons** while it has focus, focus returns to the same question card.
   The Questions group in `?` lists these keys.
 - The pickable paragraphs in a reader or HTML doc frame share one Tab stop. In the app,
   `aria-describedby` points to a hidden hint. In an HTML doc frame, the stop carries the hint in

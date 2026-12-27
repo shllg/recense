@@ -41,6 +41,7 @@ import {
 } from "drizzle-orm";
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
+import { overriddenPicks } from "../../db/repo/agent-reviews.ts";
 import { listGroups } from "../../db/repo/groups.ts";
 import { inboxRows, inboxSelection, isQuestionOpen } from "../../db/repo/items.ts";
 import { publicAnswer } from "../../db/repo/questions.ts";
@@ -62,6 +63,7 @@ import {
   diffImages,
   docAssets,
   files,
+  picks,
   placements,
   questionSets,
   reviewGroupMembers,
@@ -465,9 +467,10 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .orderBy(sql`${threads}.rowid`)
     .all();
   const commentRows = await q
-    .select({ comment: comments, sentOn: revisions.seq, contributor: contributorFields })
+    .select({ comment: comments, sentOn: revisions.seq, contributor: contributorFields, pick: picks })
     .from(comments)
     .leftJoin(contributors, commentContributor(ownerId, reviewId))
+    .leftJoin(picks, and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId), eq(picks.commentId, comments.id)))
     .leftJoin(sends, and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId), eq(sends.id, comments.sendId)))
     .leftJoin(
       revisions,
@@ -497,10 +500,22 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     const byId = new Map(states.map((row) => [row.id, row]));
     for (const question of questionSet.questions) question.open = !!byId.get(question.id)?.open;
     for (const { thread } of threadRows) {
-      const viewed = thread.questionId && byId.get(thread.questionId);
+      const viewed = thread.target.kind === "question" && byId.get(thread.target.questionId);
       if (viewed) viewedByThread.set(thread.id, viewed);
     }
   }
+  const fingerprints = new Map<string, string>();
+  if (commentRows.some(({ comment }) => comment.answer)) {
+    const newest = await newestRevision(ownerId, q, reviewId);
+    for (const row of await q
+      .select({ id: revisionQuestions.questionId, fingerprint: revisionQuestions.fingerprint })
+      .from(revisionQuestions)
+      .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, newest.id))))
+      fingerprints.set(row.id, row.fingerprint);
+  }
+  const overridden = commentRows.some(({ pick }) => pick?.sendId)
+    ? await overriddenPicks(ownerId, q, reviewId)
+    : undefined;
   const latestAnswers = new Map<string, string>();
   const addressed = await addressedThreads(
     ownerId,
@@ -511,16 +526,25 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     commentRows.map((row) => row.comment),
   );
   const byThread = new Map<string, ThreadView["comments"]>();
-  for (const { comment, sentOn, contributor } of commentRows) {
+  for (const { comment, sentOn, contributor, pick } of commentRows) {
     const list = byThread.get(comment.threadId) ?? [];
     if (comment.answer) latestAnswers.set(comment.threadId, comment.answer.fingerprint);
     const viewed =
       comment.author === "user" && comment.sendId === null ? viewedByThread.get(comment.threadId) : undefined;
+    const changed = pick && viewedByThread.get(comment.threadId)?.fingerprint !== pick.fingerprint;
     list.push({
       ...(comment.answer && { answer: publicAnswer(comment.answer, viewed) }),
       id: comment.id,
       author: comment.author,
       ...(contributor && { contributor }),
+      ...(pick && {
+        pick: {
+          choices: pick.choices,
+          ...(changed && { questionChanged: true }),
+          ...(pick.sendId && { followed: true }),
+          ...(pick.sendId && !changed && !overridden?.has(comment.id) && { stands: true }),
+        },
+      }),
       body: comment.body,
       updatedAt: new Date(comment.updatedAt).toISOString(),
       sent: comment.author === "user" && comment.sendId !== null,
@@ -541,15 +565,6 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
   everyComment.forEach((comment, index) => {
     comment.html = htmls[index] ?? null;
   });
-  const fingerprints = new Map<string, string>();
-  if (latestAnswers.size) {
-    const newest = await newestRevision(ownerId, q, reviewId);
-    for (const row of await q
-      .select({ id: revisionQuestions.questionId, fingerprint: revisionQuestions.fingerprint })
-      .from(revisionQuestions)
-      .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, newest.id))))
-      fingerprints.set(row.id, row.fingerprint);
-  }
   const hashes = new Set<string>();
   const removedMedia = removed.flatMap(({ hash, at }) => {
     if (!hash || at === null) return [];

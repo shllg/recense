@@ -18,6 +18,7 @@ import {
   docAssets,
   files,
   itemTags,
+  picks,
   questionSets,
   repos,
   reviews,
@@ -112,6 +113,7 @@ interface CopyGateOptions {
   hubHasResources: boolean;
   hubHasPdfPage: boolean;
   hubHasSecondOpinion: boolean;
+  hubHasPicks: boolean;
   hubHasQuestions?: boolean;
   hubHasRemovedMedia?: boolean;
   hubHasFlaggedTextSide: boolean;
@@ -129,6 +131,7 @@ async function copyGate(
     hubHasResources,
     hubHasPdfPage,
     hubHasSecondOpinion,
+    hubHasPicks,
     hubHasQuestions,
     hubHasRemovedMedia,
     hubHasFlaggedTextSide,
@@ -149,6 +152,20 @@ async function copyGate(
     .select()
     .from(questionSets)
     .where(and(eq(questionSets.ownerId, ownerId), eq(questionSets.reviewId, reviewId)));
+  const pickRows = sets.length
+    ? await q
+        .select({
+          commentId: picks.commentId,
+          questionId: picks.questionId,
+          choices: picks.choices,
+          fingerprint: picks.fingerprint,
+          sendId: picks.sendId,
+        })
+        .from(picks)
+        .where(and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId)))
+        .orderBy(sql`${picks}.rowid`)
+    : [];
+  if (!hubHasPicks && pickRows.length) return { kind: "unsupportedPicks" as const };
   if (!hubHasRemovedMedia && fileRows.some((file) => file.removedBlob !== null))
     return { kind: "unsupportedRemovedMedia" as const };
   if (!hubHasQuestions && sets.length) return { kind: "unsupportedQuestions" as const };
@@ -205,7 +222,7 @@ async function copyGate(
     )
     .get();
   if (live) return { kind: "live" as const };
-  return { kind: "ready" as const, review, fileRows, sets, agentTags, where, revisionIds };
+  return { kind: "ready" as const, review, fileRows, sets, pickRows, agentTags, where, revisionIds };
 }
 
 /** The scan skips reviews the copy gate turns away. The transaction checks every source the scan missed. */
@@ -285,6 +302,7 @@ export async function snapshot(
   hubHasPdfPage = false,
   hubHasRemovedMedia = false,
   hubHasSecondOpinion = false,
+  hubHasPicks = false,
   checkWriteups?: (bundle: ImportBundle) => ReturnType<typeof checkBundleWriteups>,
 ) {
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
@@ -300,6 +318,7 @@ export async function snapshot(
       hubHasResources,
       hubHasPdfPage,
       hubHasSecondOpinion,
+      hubHasPicks,
       hubHasFlaggedTextSide,
       hubHasQuestions,
       hubHasRemovedMedia,
@@ -467,6 +486,7 @@ export async function snapshot(
     ...(imageRows.length ? { diffImages: imageRows } : {}),
     writeups: writeupRows,
     threads: threadRows.map(dates),
+    ...(gate.pickRows.length && { picks: gate.pickRows }),
     ...(contributorRows.length && {
       contributors: contributorRows.map((row) => ({ ...row, createdAt: iso(row.createdAt) })),
     }),

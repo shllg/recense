@@ -583,3 +583,79 @@ test("only removed writeup assets carry a removal hash and epoch time together",
   ])
     expect(parse(patch).success).toBe(false);
 });
+
+test("import links picks to contributor question comments and counts a standing pick as Go feedback", () => {
+  const rows = bundle();
+  const thread = rows.threads[0];
+  const comment = rows.comments[0];
+  if (!thread || !comment) throw new Error("Missing fixture rows");
+  const { reviewId, createdAt, createdRevisionId: revisionId } = thread;
+  const target = { kind: "question", path: "fruit.json", questionId: "fruit" };
+  const file = {
+    id: randomUUID(),
+    revisionId,
+    path: target.path,
+    oldPath: null,
+    role: "questions",
+    ord: 0,
+    status: null,
+    topicSlug: null,
+    parentDocId: null,
+    oldBlob: null,
+    newBlob: "c".repeat(64),
+    renderedBlob: "d".repeat(64),
+    flag: null,
+  };
+  const contributor = { id: randomUUID(), name: "Synthetic tablet", label: "Garden", reviewId, createdAt };
+  const send = {
+    id: randomUUID(),
+    reviewId,
+    revisionId,
+    kind: "go",
+    mode: "explain",
+    instruction: null,
+    deliveryId: null,
+    setAsideAt: null,
+    createdAt,
+  };
+  const pick = {
+    commentId: comment.id,
+    questionId: target.questionId,
+    choices: [{ id: "pear", label: "Pear" }],
+    fingerprint: "e".repeat(64),
+    sendId: send.id,
+  };
+  const input = {
+    ...rows,
+    files: [file],
+    threads: [
+      { ...thread, target },
+      { ...thread, target, id: randomUUID() },
+    ],
+    contributors: [contributor],
+    comments: [{ ...comment, author: "contributor", contributorId: contributor.id }],
+    picks: [pick],
+    sends: [send],
+  };
+  const parsed = ImportBundle.parse(input);
+  expect(parsed.picks).toEqual([pick]);
+  expect(importRowCount(parsed)).toBe(importRowCount({ ...parsed, picks: [] }) + 1);
+  expect(ImportBundle.safeParse({ ...input, sends: [], picks: [{ ...pick, sendId: null }] }).success).toBe(true);
+  const dismissed = [{ ...thread, target, state: "resolved" }];
+  expect(
+    ImportBundle.safeParse({ ...input, threads: dismissed, sends: [], picks: [{ ...pick, sendId: null }] }).success,
+  ).toBe(true);
+  for (const patch of [
+    { threads: dismissed },
+    { picks: undefined, sends: [] },
+    { picks: [pick, pick] },
+    { picks: [{ ...pick, questionId: "tree" }] },
+    { picks: [{ ...pick, sendId: null }] },
+    { sends: [] },
+    { sends: [{ ...send, kind: "approve", mode: null }] },
+    { picks: [{ ...pick, commentId: randomUUID() }] },
+    { threads: [thread] },
+    { comments: [comment], threads: [thread] },
+  ])
+    expect(ImportBundle.safeParse({ ...input, ...patch }).success).toBe(false);
+});

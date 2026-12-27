@@ -49,8 +49,8 @@ test("only the issuing response carries a second-opinion code", () => {
   expect(GrantIssued.safeParse({ grant, code, hash: "secret" }).success).toBe(false);
 });
 
-test("grant requests require unique comment scopes and reject extra fields", () => {
-  expect(GrantScope.options).toEqual(["comment"]);
+test("grant requests require unique scopes and reject extra fields", () => {
+  expect(GrantScope.options).toEqual(["comment", "pick"]);
   const request = { scopes: ["comment"] };
   expect(IssueGrantRequest.parse(request)).toEqual(request);
   for (const input of [{ scopes: [] }, { scopes: ["reply"] }, { scopes: ["comment", "comment"] }, { ...request, code }])
@@ -212,7 +212,13 @@ test("a batch allows 30 comments plus one summary and counts their bodies togeth
 
 test("results identify the summary and zero-based comment indexes and explain refusals", () => {
   expect(CommentAuthor.options).toEqual(["user", "agent", "contributor"]);
-  expect(ContributionRefusal.options).toEqual(["quote-missing", "quote-repeated", "lines-mismatch", "target-missing"]);
+  expect(ContributionRefusal.options).toEqual([
+    "quote-missing",
+    "quote-repeated",
+    "lines-mismatch",
+    "target-missing",
+    "pick-invalid",
+  ]);
   const result = {
     reviewId: randomUUID(),
     revision: 2,

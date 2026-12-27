@@ -127,13 +127,22 @@ macOS. It moves only state; set `XDG_CONFIG_HOME` too for a separate config.
 
 A `question_sets` row references a revision's source and rendered question blobs.
 `revision_questions` holds each question's prompt, options and fingerprint. `threads.question_id`
-identifies its single thread in the review. `comments.answer` stores the selected and dropped choices
+identifies its single answer thread in the review. `comments.answer` stores the selected and dropped choices
 with their labels and the fingerprint of the question the reviewer answered. The comment body holds the note.
 
 `grants` stores each item's second-opinion code hash, scopes, issuer, expiry and revocation.
 `contributors` records the machine name and session label. The grant, agent token and label
 identify a session. `comments.contributor_id` identifies the contributor on comments with author
-`contributor`. Attach copies these identities and comments without grants or token ids.
+`contributor`. A contributor's pick has its own thread with a question target and a null
+`threads.question_id`. The comment holds the reasons. A `picks` row holds the question id,
+option ids and labels, fingerprint and the Send id if the reviewer followed it.
+Attach copies these identities, comments and picks without grants or token ids.
+An older hub without `contributor-picks` leaves items with picks on the original machine.
+
+CLI and MCP takes opt into picks when the server advertises `contributor-picks`.
+Only the selected options of picks with `stands: true` carry the reviewer's decision.
+A changed or removed question cancels that decision. So does a later Send that answers
+the same question or follows another pick on it. Send order follows insertion order.
 
 Each instance has a stable id and a name, defaulting to the hostname.
 Both live in the state folder's `instance.json`, which recense creates once and never rewrites. If

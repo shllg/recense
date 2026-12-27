@@ -441,12 +441,38 @@ The separate +N count shows visible second opinions.
 - Open the contributor count at the top of **Comments** to **Hide** or **Show** a contributor
   across this item in this browser. A direct link still opens the thread. **Delete all…**
   permanently removes that contributor's comments on this item, including dismissed ones.
+  Picks you followed in a Send stay. If those are the only comments left, **Delete all…** disappears.
   Your own saved replies stay. If a thread disappears while you have a draft reply,
   **Unsaved comments** in **Comments** keeps the text with **Copy text** and **Discard**.
 
-When you press **Send**, the author agent acts only on your own comments and instructions.
+When you press **Send**, the author agent acts on your comments, instructions and any picks you follow.
 A comment you replied to goes with your reply. Dismissed comments stay out. Other second
 opinions go along as context, even if you hid them.
+
+### Ask another agent to recommend options
+
+On an Ask, paste the second-opinion command into another project's session.
+Add a prompt that says what to check.
+
+```text prompt
+Check how the warehouse imports orders. Should the shop retry a failed export within the hour?
+Pick Yes or No on the Ask and cite the code that handles duplicate orders.
+Skip questions the warehouse can't help with.
+```
+
+Each pick shows the contributor's recommendation and reasons. The question stays open.
+For earlier picks, **Reasons** shows which revision the contributor read. Changing only
+the context leaves the question unchanged, so the pick still counts.
+You can take one contributor's picks as answer drafts, edit them and send your answers.
+Save or discard any unfinished notes on the questions before you press **Take**.
+**Take** saves nothing if the picks changed since the page last loaded them.
+It takes that contributor's picks for all open questions, so check the drafts before **Send**.
+For an unanswered question, you can follow agreed picks on Send or leave it open.
+If picks disagree, answer the question yourself or leave it open. A changed question needs a fresh pick.
+Before approving a review, send the picks you chose to follow or choose **Leave open**.
+After Send you can change your decision by answering the question or following new picks when
+**Follow** appears again. Followed picks stay in Comments without **Dismiss**.
+The author agent acts only on the options you followed or answered. The reasons stay context.
 
 ## Tag items for later
 

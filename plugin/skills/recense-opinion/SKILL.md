@@ -5,10 +5,8 @@ description: Give a second opinion on a recense review, pub or Ask with the code
 
 # Give a second opinion on a recense item
 
-The owner of a recense item asked you for a second opinion, often from your own project's point
-of view. Read the whole item, comment where your view adds something, and post all comments of a
-round in one batch. Your comments go to the owner. The agent that wrote the item reads them only
-as context.
+Read the whole item and post all comments of a round in one batch.
+The owner decides which recommendations to follow.
 
 This skill needs the `recense` command on `PATH`.
 If `recense` is not found, stop and tell the user to install recense. Do not try to install it.
@@ -61,16 +59,20 @@ recense read '<link>'
 ```
 
 While the result has `next`, run it again with `--next <next>`. Read every page before you write
-a comment: the writeup, each doc, the diff and the threads. Note the `revision` you read.
+a comment. Note the `revision`.
 
 ## 3. Choose where to comment
 
-Comment only where your project's view adds something the item lacks: a contract or file in your
-project that the item relies on, a caller it would break, a case its author could not see from
-their repository. Skip praise, style and points an existing comment already makes. A few precise
-comments help more than many.
+Bring evidence from your project, such as a caller this change would break.
+Skip praise, style and repeated points.
 
-For each comment:
+On an Ask, check the prompt, context and options against your project's files first.
+Skip `text` questions and any question where you have no view.
+Post one pick per question per batch. Copy the `question` target's `path` and `questionId` from the read.
+Put option ids in `pick.choices` (one unless `many`). Give your reasons and cite the file in `body`.
+A pick recommends options and leaves the question unanswered. A new pick replaces your earlier one.
+
+For comments on other targets:
 
 - Put it on the exact spot: the block, topic passage, doc passage or diff lines it is about.
 - On a block, doc or topic passage, quote the shortest passage that appears exactly once in it.
@@ -85,8 +87,8 @@ Write each comment as [the writing reference](../recense-review/references/writi
 
 ## 4. Write one summary
 
-Add one `summary` on the whole item: your overall view in a few sentences, the most important
-point first, then what you did not look at.
+Add one `summary` on the whole item when the code allows comments.
+Lead with the main point and say what you skipped.
 
 ## 5. Post one batch
 
@@ -101,7 +103,7 @@ printf '%s\n' "$opinion_dir"
 Replace `<opinion-folder>` below with the printed path; shell variables do not survive between
 tool calls. Set `revision` to the revision you read, even when a newer one exists, and `label` to
 a short name for your project. Leave the code out of the file.
-[The example](references/example.md) shows a pub and a good batch on it.
+[The example](references/example.md) covers a pub and an Ask.
 
 If a recense error line mentions an agent sandbox, show the user that line and stop.
 Do not run recense another way, retry it outside the sandbox, ask for escalated permissions,

@@ -4,13 +4,15 @@ import { type RefObject, useId, useLayoutEffect, useRef, useSyncExternalStore } 
 import { mutationMessage } from "../../api/mutations.ts";
 import { clearDraft, hasDraft, listDrafts, loadDraft, subscribeDrafts } from "../../lib/drafts.ts";
 import { firstUnsavedNote, type questionDeck } from "../../lib/question-deck.ts";
-import { answerText, feedbackCount, unsentFeedback } from "../../lib/questions.ts";
+import { answerText, sendLabel, unsentFeedback } from "../../lib/questions.ts";
 import { useReviewSend } from "../../lib/use-review-send.ts";
 import { CommentHtml } from "../reading/BlockView.tsx";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { OutcomeBadge } from "../status/OutcomeBadge.tsx";
 import { Button } from "../ui/Button.tsx";
 import { EarlierAnswers } from "./EarlierAnswers.tsx";
+import { FollowAll, FollowPicks, PickSummary } from "./FollowPicks.tsx";
+import { QuestionChanged } from "./PickReasons.tsx";
 
 type SummaryProps = ReturnType<typeof questionDeck> & {
   revision: RevisionView;
@@ -60,17 +62,19 @@ function SummarySend({
   const hidden = !deck.length && !removed.length && !unsentCount && !showDrafts && !retryFeedback;
   const hadFocus = useRef(false);
   useLayoutEffect(() => {
-    if (unsentCount > 0) return;
+    if (unsentCount > 0 || send.pickCount) return;
     if (hadFocus.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
     hadFocus.current = false;
-  }, [unsentCount, heading]);
-  if (hidden) return null;
+  }, [unsentCount, send.pickCount, heading]);
+  const error = send.mutation.error && <p role="alert">{mutationMessage(send.mutation.error)}</p>;
+  if (hidden) return error;
   return (
     <div className="space-y-2">
       <Button
         size="lg"
         variant="send"
         fullWidth
+        className="h-auto min-h-(--touch-min) whitespace-normal"
         icon={Send}
         disabled={send.disabled || !!reason}
         loading={send.sending}
@@ -81,7 +85,7 @@ function SummarySend({
           void send.submit("go");
         }}
       >
-        Send {unsentCount ? feedbackCount(unsentCount, answers) : "answers"}
+        {sendLabel(unsentCount, answers, send.pickCount, "Send answers")}
       </Button>
       {reason && (
         <div className="flex items-center gap-2 text-fg-3">
@@ -113,7 +117,7 @@ function SummarySend({
           Show
         </Button>
       )}
-      {send.mutation.error && <p role="alert">{mutationMessage(send.mutation.error)}</p>}
+      {error}
     </div>
   );
 }
@@ -164,6 +168,7 @@ export function QuestionSummary(props: SummaryProps) {
           <h2 ref={heading} tabIndex={-1} className="outline-none [font:var(--type-h2)]">
             {deck.length - later + removed.length} answered · {later} for later
           </h2>
+          <FollowAll />
           <ol>
             {deck.map(({ question, draft, thread, earlier }, i) => (
               <li key={question.id} className="border-b border-line-1">
@@ -174,9 +179,10 @@ export function QuestionSummary(props: SummaryProps) {
                   onClick={() => move(i)}
                 >
                   <span className="font-medium text-fg-1">{question.prompt}</span>
-                  {thread?.questionChanged && <ChangedMarker revision={revision.seq} label="Question changed" />}
-                  <span className="text-fg-2">{draft ? answerText(draft) : "Later"}</span>
+                  <QuestionChanged question={question} thread={thread} draft={draft} revision={revision.seq} />
+                  <span className="text-fg-2">{draft ? answerText(draft) : <PickSummary question={question} />}</span>
                 </Button>
+                <FollowPicks question={question} />
                 <EarlierAnswers {...location} thread={thread} earlier={earlier} />
               </li>
             ))}

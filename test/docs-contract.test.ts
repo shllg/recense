@@ -195,6 +195,9 @@ const themePrefix = themeSkillPrompt(UNRELEASED_VERSION);
 const themes = { file: "docs/usage.md", depth: 3, title: "Themes" };
 
 const tagPrompt = "Publish your finished report with the tag evening so I can find it when I review your work tonight.";
+const pickPrompt = `Check how the warehouse imports orders. Should the shop retry a failed export within the hour?
+Pick Yes or No on the Ask and cite the code that handles duplicate orders.
+Skip questions the warehouse can't help with.`;
 const guidePrompt = `Draft .recense/review.md for this repository: a short plain Markdown review guide that recense-review reads before it groups a change for review.
 
 1. Read the agent instructions (AGENTS.md, CLAUDE.md or similar), .github/CODEOWNERS, .coderabbit.yaml and the linguist-generated lines of .gitattributes, where they exist.
@@ -212,6 +215,7 @@ function unknownPrompts(root: string, files: ReadonlyMap<string, TrackedKind>): 
       ({ file, text }) =>
         !(file === "docs/usage.md" && text.startsWith(linkPrompt) && parseReviewUrl(text.slice(linkPrompt.length))) &&
         !(file === "docs/usage.md" && text === tagPrompt) &&
+        !(file === "docs/usage.md" && text === pickPrompt) &&
         !(file === "docs/usage.md" && text === guidePrompt) &&
         !text.startsWith("Rules:") &&
         !text.startsWith(themePrefix) &&
@@ -220,7 +224,7 @@ function unknownPrompts(root: string, files: ReadonlyMap<string, TrackedKind>): 
     .map(({ file, line }) => `${file}:${line}: unexpected text prompt fence`);
 }
 
-test("every marked repository prompt matches a setup, integration, theme, tag, review guide or review link prompt", () => {
+test("every marked prompt matches a setup, integration, theme, tag, pick, review guide or review link prompt", () => {
   expect(unknownPrompts(repo, tracked)).toEqual([]);
 });
 

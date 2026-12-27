@@ -1,7 +1,6 @@
-# Example: a second opinion on a pub
+# Second opinions on a pub and an Ask
 
-A synthetic pub and a good batch on it. The owner of a shop project published a plan and asked
-the agent of their warehouse project for a second opinion.
+A shop asks the warehouse project to check its export plan.
 
 ## The pub
 
@@ -44,10 +43,21 @@ Should refunds go into the same file?
 }
 ```
 
-## Why this batch works
+Each quote appears once in its block. Both comments explain what the importer does.
 
-- Each comment sits on the passage it is about, and its quote appears once in that block.
-- Each comment brings the warehouse's view, which the shop's plan could not see: when the import
-  runs and how it handles a repeated file.
-- The summary gives the overall view first and names what the agent did not check.
-- It leaves the open question to the owner. It answers, approves and sends nothing.
+## A pick on an Ask
+
+The shop asks “Retry failed exports within the hour?” in `exports.json`.
+The warehouse checks its importer and recommends Yes. The question stays open.
+
+```json
+{
+  "revision": 1,
+  "label": "Warehouse",
+  "comments": [{
+    "target": { "kind": "question", "path": "exports.json", "questionId": "retry" },
+    "pick": { "choices": ["yes"] },
+    "body": "Our importer skips known order ids in import/orders.ts. A retry can still meet the 05:00 UTC cutoff."
+  }]
+}
+```

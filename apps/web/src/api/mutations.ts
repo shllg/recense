@@ -42,6 +42,7 @@ import {
 import { inboxSections } from "../lib/inbox-list.ts";
 import { recordOwnViewSave, recordSentViewSave } from "../lib/own-view-saves.ts";
 import { cancelFirstItemsRead, refreshQueries } from "../lib/query-refresh.ts";
+import { isDraftAnswer, isPickThread } from "../lib/questions.ts";
 import { useReadOnlyReview } from "../lib/read-only-review.ts";
 import { viewedState } from "../lib/viewed-state.ts";
 import { viewedTargets } from "../lib/viewed-targets.ts";
@@ -176,10 +177,10 @@ function invalidateItemLists(client: QueryClient) {
   ]);
 }
 
-type Accepted = { kind: "send" | "approve"; revision?: number };
+type Accepted = { kind: "send" | "approve"; revision?: number; followPicks?: string[] };
 
 /** Shows an accepted Send or Approve in the cached review, inbox and revisions before the refetch lands. */
-function applyAccepted(client: QueryClient, reviewId: string, { kind, revision }: Accepted) {
+function applyAccepted(client: QueryClient, reviewId: string, { kind, revision, followPicks }: Accepted) {
   const inbox = client.getQueryData<InboxData>(["inbox"]);
   const settings = client.getQueryData<SettingsView>(["settings"]);
   const estimate = serverNow(inbox);
@@ -226,12 +227,35 @@ function applyAccepted(client: QueryClient, reviewId: string, { kind, revision }
       : list,
   );
   if (kind === "send" && revision !== undefined) {
+    const followed = new Set(followPicks);
+    // Older cached views may not have loaded the new pick or answer yet.
+    const sent = client.getQueryData<RevisionView>(["revision", reviewId, revision]);
+    const decided = new Set<string>();
+    for (const { target, comments } of sent?.threads ?? []) {
+      if (target.kind === "question" && comments.some((c) => isDraftAnswer(c) || followed.has(c.id)))
+        decided.add(target.questionId);
+    }
     client.setQueriesData<RevisionView>({ queryKey: ["revision", reviewId] }, (view) =>
       view
         ? {
             ...view,
-            threads: view.threads.map((thread) =>
-              thread.comments.some(isUnsentComment)
+            threads: view.threads.map((thread) => {
+              if (thread.target.kind === "question" && decided.has(thread.target.questionId) && isPickThread(thread)) {
+                return {
+                  ...thread,
+                  comments: thread.comments.map((c) => {
+                    if (!c.pick) return c;
+                    const pick = { ...c.pick };
+                    delete pick.stands;
+                    if (followed.has(c.id)) {
+                      pick.followed = true;
+                      if (!pick.questionChanged) pick.stands = true;
+                    }
+                    return { ...c, pick };
+                  }),
+                };
+              }
+              return thread.comments.some(isUnsentComment)
                 ? {
                     ...thread,
                     state: "sent",
@@ -239,8 +263,8 @@ function applyAccepted(client: QueryClient, reviewId: string, { kind, revision }
                       isUnsentComment(comment) ? { ...comment, sent: true, sentOn: revision } : comment,
                     ),
                   }
-                : thread,
-            ),
+                : thread;
+            }),
           }
         : view,
     );
@@ -263,7 +287,11 @@ export const runningCommentSaves: MutationFilters = {
   predicate: (mutation) => !mutation.state.isPaused && hasDraft(mutation.state.variables),
 };
 
-export function useReviewMutation(reviewId: string, key?: string) {
+export function useReviewMutation<T = undefined>(
+  reviewId: string,
+  key?: string,
+  schema?: { parse(value: unknown): T },
+) {
   const readOnly = useReadOnlyReview();
   const client = useQueryClient();
   const pending = useSyncExternalStore(subscribeDrafts, () => (key ? isDraftSaving(key) : false));
@@ -308,11 +336,12 @@ export function useReviewMutation(reviewId: string, key?: string) {
           invalidateItemLists(client),
         ]);
       try {
-        let result: unknown;
+        let result: T | undefined;
         try {
           try {
             if (answer) await client.cancelQueries(revisions);
-            result = await change(path, method, body);
+            if (schema) result = await change(path, method, body, schema);
+            else await change(path, method, body);
             if (accepted?.kind === "send") await client.cancelQueries(revisions);
             if (accepted) applyAccepted(client, reviewId, accepted);
           } finally {
@@ -353,13 +382,13 @@ function refreshGrants(client: QueryClient, reviewId: string, action: "issue" | 
   void client.invalidateQueries({ queryKey, refetchType: "all" });
 }
 
-export function useIssueGrant(reviewId: string) {
+export function useIssueGrant(reviewId: string, scopes: IssueGrantRequest["scopes"]) {
   const client = useQueryClient();
   return useMutation({
     // Never queue a clipboard operation for a later reconnect or keep the issued code after reset.
     networkMode: "always",
     gcTime: 0,
-    mutationFn: () => post(grantsPath(reviewId), { scopes: ["comment"] } satisfies IssueGrantRequest, GrantIssued),
+    mutationFn: () => post(grantsPath(reviewId), { scopes } satisfies IssueGrantRequest, GrantIssued),
     onSuccess: () => refreshGrants(client, reviewId, "issue"),
   });
 }

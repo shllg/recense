@@ -16,6 +16,7 @@ import {
 } from "./drafts.ts";
 import { openHandoffNotice, type SendBaseline } from "./handoff-notices.ts";
 import { useReadOnlyReview } from "./read-only-review.ts";
+import { QuestionPicks } from "./use-question-picks.ts";
 
 export function olderRevisionReason(revision: number | undefined, newest: number) {
   return revision !== undefined && revision < newest
@@ -45,6 +46,8 @@ export function useReviewSend({
   surface?: "bar" | "summary";
 }) {
   const { waiting, retry: retryFeedback } = use(AnswerControls);
+  const picks = use(QuestionPicks);
+  const followPicks = picks?.followPicks ?? [];
   const readOnly = useReadOnlyReview();
   const [mode, setMode] = useState<GoMode>(DEFAULT_MODE);
   const storageKey = instructionKey(reviewId);
@@ -75,6 +78,11 @@ export function useReviewSend({
       : `${unsavedCount} unsaved comments: save or discard them first.`
     : undefined;
   const retiredReason = retired ? "This review is retired. Reopen it to send or approve." : undefined;
+  const pendingApprovalReason = followPicks.length
+    ? "Send the picks you follow first, or leave them open."
+    : unsentCount > 0
+      ? "Send or delete before approving"
+      : undefined;
   const sendReason =
     (retryFeedback ? "Could not load the latest feedback." : undefined) ??
     (readOnly ? "This is a sample. Nothing is sent." : undefined) ??
@@ -82,10 +90,12 @@ export function useReviewSend({
     unsavedReason ??
     (instruction.length > LIMITS.instructionChars
       ? `Shorten the instructions to ${LIMITS.instructionChars} characters.`
-      : unsentCount === 0 && !instruction.trim()
-        ? summary
-          ? "Answer a question first."
-          : "Write a comment or an instruction first."
+      : unsentCount === 0 && !followPicks.length && !instruction.trim()
+        ? picks?.offers.size
+          ? "Answer a question or follow agent picks first."
+          : summary
+            ? "Answer a question first."
+            : "Write a comment or an instruction first."
         : undefined);
   const submit = async (kind: "go" | "approve", onSettled?: (accepted: boolean) => void) => {
     if (
@@ -94,7 +104,7 @@ export function useReviewSend({
       listDrafts(reviewId).length > 0 ||
       isReviewDraftSaving(reviewId) ||
       isReviewSending(reviewId) ||
-      (kind === "go" ? !!sendReason : unsentCount > 0 || approved)
+      (kind === "go" ? !!sendReason : !!pendingApprovalReason || approved)
     )
       return;
     if (!beginReviewSend(reviewId)) return;
@@ -110,10 +120,18 @@ export function useReviewSend({
     try {
       await mutation.mutateAsync({
         path: `/api/v1/reviews/${encodeURIComponent(reviewId)}/sends`,
-        body: kind === "approve" || summary ? { revision, kind } : { revision, kind, mode, instruction },
+        body:
+          kind === "approve"
+            ? { revision, kind }
+            : {
+                revision,
+                kind,
+                ...(!summary && { mode, instruction }),
+                ...(followPicks.length && { followPicks }),
+              },
         // The server's answer finishes a Send; the refetch lands after and may be slow.
         refresh: "background",
-        accepted: { kind: kind === "approve" ? "approve" : "send", revision },
+        accepted: { kind: kind === "approve" ? "approve" : "send", revision, followPicks },
       });
       if (kind === "go") {
         if (!summary) clearDraftIfUnchanged(storageKey, instruction);
@@ -142,12 +160,14 @@ export function useReviewSend({
     storageKey,
     instruction,
     unsavedCount,
+    pickCount: picks?.following.size ?? 0,
     commentSaving,
     unavailable,
     olderReason,
     disabled,
     unsavedReason,
     retiredReason,
+    pendingApprovalReason,
     sendReason,
     retryFeedback,
   };

@@ -18,6 +18,8 @@ export type DownloadComment = {
   body: string;
   html: string | null;
   choiceLine?: string;
+  pickLabels?: string[];
+  questionChanged?: boolean;
   createdAt: number;
   outcome?: Outcome;
 };

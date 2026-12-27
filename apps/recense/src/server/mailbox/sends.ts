@@ -3,10 +3,11 @@ import { DEFAULT_MODE, LIMITS, type SendRequest } from "@recense/contract";
 import { and, count, eq, inArray, isNull } from "drizzle-orm";
 import type { Db } from "../../db/client.ts";
 import { revisionKind } from "../../db/repo/items.ts";
+import { picksToFollow } from "../../db/repo/picks.ts";
 import { newestRevision, requireReview } from "../../db/repo/thread-access.ts";
-import { comments, reviews, revisions, sends, threads } from "../../db/schema.ts";
+import { comments, picks, reviews, revisions, sends, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
-import { answerReserve, commentTargetReserve, envelopeBytes, jsonBytes } from "./payload.ts";
+import { answerReserve, commentTargetReserve, envelopeBytes, jsonBytes, pickReserve } from "./payload.ts";
 
 export function createSend(ownerId: string, db: Db, reviewId: string, request: SendRequest, now: number) {
   return db.transaction(async (q) => {
@@ -31,10 +32,17 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
     );
     const total = (await q.select({ count: count() }).from(comments).where(unsent).get())?.count ?? 0;
     if (request.kind === "approve" && total) throw new ApiError("unsent_comments");
-    if (request.kind === "go" && !total && !request.instruction?.trim()) throw new ApiError("empty_send");
+    const ids = request.followPicks ?? [];
+    if (request.kind === "go" && !total && !ids.length && !request.instruction?.trim())
+      throw new ApiError("empty_send");
     if (total > LIMITS.commentsPerHandoff) throw new ApiError("too_large");
     if (request.kind === "go") {
       let bytes = envelopeBytes + (request.instruction?.trim() ? jsonBytes(request.instruction) + 1 : 0);
+      if (ids.length) {
+        const following = await picksToFollow(ownerId, q, reviewId, newest.id, ids);
+        for (const pick of following) bytes += pickReserve(pick);
+        if (bytes > LIMITS.handoffBytes) throw new ApiError("too_large");
+      }
       const pending = await q
         .select({ threadId: threads.id, body: comments.body, answer: comments.answer, target: threads.target })
         .from(comments)
@@ -66,6 +74,11 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
       createdAt: now,
     });
     if (request.kind === "go") {
+      if (ids.length)
+        await q
+          .update(picks)
+          .set({ sendId })
+          .where(and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId), inArray(picks.commentId, ids)));
       await q.update(comments).set({ sendId }).where(unsent);
       await q
         .update(threads)

@@ -6,6 +6,7 @@ import type { ReviewSearch } from "../router.tsx";
 import { claimDraft } from "./composer-owner.ts";
 import { docView } from "./doc-view.ts";
 import { canResumeEdit, hasDraft, type SavedDraft, subscribeDrafts } from "./drafts.ts";
+import { isPickThread } from "./questions.ts";
 import type { ReadingNavigation } from "./use-reading-intent.ts";
 import type { ReviewTab } from "./use-review-tab.ts";
 
@@ -76,6 +77,7 @@ export function resumeDraft(
   // A reply can never fall back to a new comment on its target.
   if (draft.threadId && !thread) return;
   if (thread) {
+    if (isPickThread(thread)) return;
     if (thread.target.kind === "question") claimDraft(draft.key, "comments");
     const location = thread.placement.status === "placed" ? thread.placement.location : undefined;
     const doc = location?.kind === "doc-span" || location?.kind === "html-span" || location?.kind === "pdf-page";

@@ -296,7 +296,9 @@ test("every documented API endpoint enforces its scope even before its handler e
         path.startsWith("/api/v1/blobs/") ||
         (endpoint.method === "PUT" && path.endsWith("/viewed")) ||
         (endpoint.method === "POST" &&
-          /\/(grants|contributions|contributors\/clear|threads|comments|sends|reply|snooze|read)$/.test(path)) ||
+          /\/(grants|contributions|contributors\/clear|picks\/take|threads|comments|sends|reply|snooze|read)$/.test(
+            path,
+          )) ||
         (endpoint.method === "PATCH" && path.startsWith("/api/v1/comments/"))
       )
         await error(response, "invalid_request", endpoint.method === "HEAD");

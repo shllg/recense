@@ -37,7 +37,7 @@ import {
 } from "../../lib/drafts.ts";
 import { hidesThreadQuote, hidesWriteupBlock } from "../../lib/hidden-writeup.ts";
 import { useChangeLevel } from "../../lib/layout-store.ts";
-import { answerBaseline } from "../../lib/questions.ts";
+import { answerBaseline, answerTarget, followedLabel, isPickThread, pickLabels } from "../../lib/questions.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { ReviewIssues } from "../../lib/review-issues.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
@@ -101,7 +101,9 @@ export function threadPlaceLink(
   return `/r/${encodeURIComponent(reviewId)}?${params}#${encodeURIComponent(destination.hash)}`;
 }
 export function canReplyToThread(thread: ThreadView) {
-  return thread.state !== "resolved" && thread.comments.some((comment) => !isUnsentComment(comment));
+  return (
+    !isPickThread(thread) && thread.state !== "resolved" && thread.comments.some((comment) => !isUnsentComment(comment))
+  );
 }
 
 function ThreadActions({
@@ -162,6 +164,7 @@ export function ThreadCard({
     markAdoption,
   } = useReplyComposer(key, replyInFooter);
   const fullThread = useThreadForActions(thread);
+  const pick = isPickThread(fullThread);
   const opinion = contributorOnly(fullThread);
   // A saved reply can focus the dismissed card before the refresh moves it into its group.
   useLayoutEffect(() => {
@@ -178,6 +181,7 @@ export function ThreadCard({
   }, [cardId, opinion, thread.state]);
   const replyOpen =
     !readOnly &&
+    !pick &&
     requestedReply &&
     !replyInFooter &&
     (!opinion || thread.state !== "resolved" || claimedBy === "comments");
@@ -215,7 +219,8 @@ export function ThreadCard({
   ) : null;
   useThreadComposer(replyOpen && !collapsed);
   const canReply = canReplyToThread(fullThread);
-  const resolution = useThreadResolution(reviewId, fullThread, !readOnly && !locked && (canReply || resolved));
+  const canResolve = canReply || resolved || (pick && !fullThread.comments.some((comment) => comment.pick?.followed));
+  const resolution = useThreadResolution(reviewId, fullThread, !readOnly && !locked && canResolve);
   const answerLink = !!question && !!openQuestion && thread.placement.status === "placed";
   return (
     <article
@@ -345,7 +350,7 @@ export function ThreadCard({
             {issues && <IssueCards root={commentsRoot} scope="comments" {...issues} />}
             {resolution.error && <p role="alert">{mutationMessage(resolution.error)}</p>}
           </div>
-          {!readOnly && (canReply || resolved || replyOpen || answerLink) && (
+          {!readOnly && (canResolve || replyOpen || answerLink) && (
             <footer className="em-card__foot" data-reply-open={replyOpen ? "" : undefined}>
               {answerLink && !replyOpen && (
                 <Button
@@ -355,10 +360,10 @@ export function ThreadCard({
                   className="any-pointer-coarse:min-h-(--touch-min)"
                   onClick={() => openQuestion(question.questionId)}
                 >
-                  Answer on the card
+                  {pick ? "View question" : "Answer on the card"}
                 </Button>
               )}
-              {(canReply || resolved) && (
+              {canResolve && (
                 <div className={replyOpen ? "em-card__foot" : "contents"}>
                   {opinion && canReply && !replyOpen && (
                     <Button size="sm" disabled={locked} onClick={() => claimDraft(key, surface, ADOPT_REPLY)}>
@@ -585,7 +590,7 @@ function Comment({
   const [deleting, setDeleting] = useState<typeof comment>();
   const [deleteError, setDeleteError] = useState<string>();
   const editButton = useThreadActionFocus(reviewId, thread.id, surface, comment.id, editing);
-  const question = thread.target.kind === "question" ? thread.target : undefined;
+  const question = answerTarget(thread);
   const { mutation, locked, write } = useAnswerWrite(reviewId, revision, key, !!question);
   const remove = () => {
     if (!deleting) return;
@@ -672,6 +677,13 @@ function Comment({
         )}
       </header>
       <div>
+        {comment.pick && (
+          <div className="flex flex-wrap items-center gap-2">
+            <bdi className="font-medium">{pickLabels(comment.pick)}</bdi>
+            {comment.pick.questionChanged && <ChangedMarker revision={revision} label="Question changed" />}
+            {comment.pick.followed && <span>{followedLabel(comment.pick)}</span>}
+          </div>
+        )}
         {comment.author === "user" && comment.answer && (
           <>
             {comment.answer.choices.length > 0 && (

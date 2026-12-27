@@ -1,6 +1,6 @@
 import type { QuestionSetView, ThreadView } from "@recense/contract";
 import type { SavedDraft } from "./drafts.ts";
-import { isDraftAnswer } from "./questions.ts";
+import { answerTarget, isDraftAnswer } from "./questions.ts";
 
 export type QuestionView = QuestionSetView["questions"][number];
 export type QuestionCardData = { question: QuestionView; thread?: ThreadView } & ReturnType<typeof questionDrafts>;
@@ -14,10 +14,10 @@ function questionDrafts(thread?: ThreadView) {
 export function questionDeck(set: QuestionSetView | undefined, threads: ThreadView[], requested?: string) {
   const byQuestion = new Map<string, ThreadView>();
   for (const thread of threads) {
-    if (thread.target.kind !== "question") continue;
-    const id = thread.target.questionId;
+    const target = answerTarget(thread);
+    if (!target) continue;
     // The server returns threads (and their comments) in insertion order.
-    byQuestion.set(id, thread);
+    byQuestion.set(target.questionId, thread);
   }
   const questions = new Map(set?.questions.map((q) => [q.id, q]));
   const deck: QuestionCardData[] = [];

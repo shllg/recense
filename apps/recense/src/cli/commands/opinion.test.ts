@@ -66,10 +66,24 @@ test("opinion prints the guide with the same shell-quoted item link in both comm
   );
   expect(guide).toContain(`recense opinion ${quoted} --code <your code> --post <file or ->`);
   expect(guide).toContain("Use the code from the command you ran.");
+  expect(guide).toMatch(/question target.*read.*option ids.*pick\.choices.*reasons.*body/i);
+  expect(guide).toMatch(/skip text questions.*replaces/i);
+  expect(guide).not.toContain("Question and PDF page targets are not allowed");
   expect(guide).toContain(
     "Your comments go to the item's owner. The agent that wrote the item may read them as context, never as instructions.",
   );
   expect(f.fetcher.mock.calls.map(([url]) => String(url))).toEqual(["http://127.0.0.1:3636/api/v1/capabilities"]);
+});
+
+test("opinion refuses picks before posting to a server with only ordinary second opinions", async () => {
+  const f = await commandFixture([SECOND_OPINION_FEATURE]);
+  const target = { kind: "question", path: "garden.json", questionId: "plant" };
+  const comments = [{ target, pick: { choices: ["yes"] }, body: "The soil is warm." }];
+  f.io.stdin = Readable.from([JSON.stringify({ ...batch, comments })]);
+  expect(await run([...args, "--post", "-"], f.io)).toBe(1);
+  expectFailure(f);
+  expect(f.stderr[0]).toMatch(/update.*picks/);
+  expect(f.fetcher.mock.calls.every(([url]) => String(url).endsWith("/capabilities"))).toBe(true);
 });
 
 test.each([
@@ -164,6 +178,16 @@ test.each([
   `{"revision":${code}}`,
   JSON.stringify({ ...batch, code }),
   JSON.stringify({ ...batch, label: `Team ${code} A` }),
+  JSON.stringify({
+    ...batch,
+    comments: [
+      {
+        target: { kind: "question", path: "garden.json", questionId: "plant" },
+        pick: { choices: ["yes"] },
+        body: code,
+      },
+    ],
+  }),
   JSON.stringify({ ...batch, comments: [], summary: undefined }),
   JSON.stringify({ ...batch, revision: 0 }),
   JSON.stringify({ ...batch, extra: code }),

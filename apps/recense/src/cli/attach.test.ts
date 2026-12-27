@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   AGENT_TAGS_FEATURE,
   Capabilities,
+  CONTRIBUTOR_PICKS_FEATURE,
   ContributionResult,
   DIFF_IMAGES_FEATURE,
   FLAGGED_TEXT_SIDE_FEATURE,
@@ -384,6 +385,61 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       expect(original?.answer?.dropped).toEqual([alpha, gamma]);
     },
   );
+
+  test("attach holds picks before any upload to an old hub and preserves a followed pick on retry", async () => {
+    const f = await fixture();
+    const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+    const path = "garden.json";
+    manifest.files.push({ path, role: "questions" });
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    const question = { id: "plant", type: "yes-no", prompt: "Plant now?" };
+    await writeFile(join(f.source, path), JSON.stringify({ version: 1, questions: [question] }));
+    const { reviewId, revision } = (await f.publish()).result;
+    const local = await f.reviewer();
+    const { code } = GrantIssued.parse(
+      await (await local.request(`/reviews/${reviewId}/grants`, { scopes: ["pick"] })).json(),
+    );
+    const target = { kind: "question", path, questionId: question.id };
+    const body = "The soil is warm.";
+    const file = join(f.source, "picks.json");
+    await writeFile(
+      file,
+      JSON.stringify({ revision, label: "Garden", comments: [{ target, body, pick: { choices: ["yes"] } }] }),
+    );
+    const opinion = await f.command(["opinion", `/r/${reviewId}`, "--code", code, "--post", file]);
+    expect(opinion.code).toBe(0);
+    const { contributor, posted } = ContributionResult.parse(JSON.parse(opinion.stdout.join("")));
+    const send = (extra: object) => local.request(`/reviews/${reviewId}/sends`, { kind: "go", revision, ...extra });
+    expect((await send({ instruction: "Check the forecast." })).status).toBe(201);
+    const direct = await takeDirect(f.stateDir, reviewId, 0);
+    expect(direct).toMatchObject({ kind: "go", picks: [{ contributor, reasons: body, stands: false }] });
+    if (direct.kind !== "go") throw new Error("Missing delivery");
+    await confirmDirect(f.stateDir, direct.deliveryId);
+    expect((await send({ followPicks: [posted[0]?.commentId] })).status).toBe(201);
+
+    const fetcher = globalThis.fetch;
+    const older = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetcher(input, init);
+      if (String(input) !== `${f.hub.url}/api/v1/capabilities`) return response;
+      const caps = Capabilities.parse(await response.json());
+      return Response.json({ ...caps, features: caps.features.filter((name) => name !== CONTRIBUTOR_PICKS_FEATURE) });
+    });
+    const attach = () => f.command(["attach", f.pairing.url]);
+    const held = await attach();
+    expect(held.code).toBe(0);
+    expect(held.stderr).toContain("recense: 1 item with contributor picks left out. Update the hub and retry.\n");
+    expect(older.mock.calls.some(([url]) => /\/blobs\/|\/import$/.test(String(url)))).toBe(false);
+    older.mockRestore();
+    expect((await attach()).text).toContain("copied 1 reviews, skipped 0.");
+    const feedback = await f.command(["feedback", reviewId]);
+    expect(WaitResult.parse(JSON.parse(feedback.stdout.join("")))).toMatchObject({
+      kind: "go",
+      comments: [],
+      picks: [
+        { id: posted[0]?.commentId, contributor, stands: true, reasons: body, choices: [{ id: "yes", label: "Yes" }] },
+      ],
+    });
+  });
 
   test("attach holds second opinions until supported and omits contributors without comments", async () => {
     const f = await fixture();

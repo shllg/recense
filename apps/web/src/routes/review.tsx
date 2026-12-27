@@ -55,7 +55,7 @@ import { usePublishedRevision } from "../lib/events.tsx";
 import { keepItemsOrigin } from "../lib/item-query-url.ts";
 import { useInboxCollapsed, useLayout, usePaneMode } from "../lib/layout.ts";
 import { loadQuestions } from "../lib/load-questions.ts";
-import { unsentFeedback } from "../lib/questions.ts";
+import { answerTarget, unsentFeedback } from "../lib/questions.ts";
 import { followReadingLink } from "../lib/reading-links.ts";
 import { ReviewIssues } from "../lib/review-issues.ts";
 import { leaveReviewSpot } from "../lib/review-link.ts";
@@ -64,6 +64,7 @@ import { TopicProgress, useTopicFoldDefaults } from "../lib/topic-folds.ts";
 import { useCodeFocus } from "../lib/use-code-focus.ts";
 import { ContributorFilter, useContributorFilter } from "../lib/use-contributor-filter.ts";
 import { useItemsBackLink } from "../lib/use-items-back-link.ts";
+import { QuestionPicks, useQuestionPicks } from "../lib/use-question-picks.ts";
 import { useReadingIntent } from "../lib/use-reading-intent.ts";
 import { useReadingTarget } from "../lib/use-reading-target.ts";
 import { resumeDraft, useResumedDraft } from "../lib/use-resumed-draft.ts";
@@ -246,6 +247,7 @@ function LoadedReview({
   };
   const ready = Math.max(published, review.newestRevision);
   const downloadHref = reviewDownloadPath(review.id, seq, [], { theme });
+  const picks = useQuestionPicks(revision, ready);
   const opinions = useSecondOpinionMenu(review, (origin) => setDialog({ panel: "revoke", origin }));
   const downloadReturnFocus = useReviewFrameActions({
     opinions,
@@ -260,7 +262,7 @@ function LoadedReview({
   const requested = selection?.seq === seq ? selection : undefined;
   const sheet = !tabs.ask && !!requested;
   const feedback =
-    revision && (revision.questionSet || revision.threads.some((t) => t.target.kind === "question"))
+    revision && (revision.questionSet || revision.threads.some(answerTarget))
       ? unsentFeedback(revision.threads)
       : undefined;
   // Recheck the active query when the review-wide save ends, even if the submitting card unmounted.
@@ -445,7 +447,9 @@ function LoadedReview({
     <TopicProgress value={topicProgress}>
       <ReviewIssues value={issues}>
         <AnswerControls value={{ openQuestion, waiting, retry, view: revision, ready }}>
-          <ContributorFilter value={filter}>{page}</ContributorFilter>
+          <QuestionPicks value={picks}>
+            <ContributorFilter value={filter}>{page}</ContributorFilter>
+          </QuestionPicks>
         </AnswerControls>
       </ReviewIssues>
     </TopicProgress>
