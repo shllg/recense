@@ -49,8 +49,44 @@ function findQuestion(ownerId: string, q: Queries, reviewId: string, questionId:
 
 type QuestionVersion = Pick<typeof revisionQuestions.$inferSelect, "fingerprint" | "options" | "type">;
 
+/** A pick batch checks all its choices against one immutable question set. */
+export async function pickQuestions(ownerId: string, q: Queries, reviewId: string, revisionId: string) {
+  const rows = await q
+    .select({
+      questionId: revisionQuestions.questionId,
+      type: revisionQuestions.type,
+      options: revisionQuestions.options,
+      fingerprint: revisionQuestions.fingerprint,
+      path: questionSets.path,
+    })
+    .from(revisionQuestions)
+    .innerJoin(
+      questionSets,
+      and(eq(questionSets.ownerId, ownerId), eq(questionSets.revisionId, revisionQuestions.revisionId)),
+    )
+    .where(
+      and(
+        eq(revisionQuestions.ownerId, ownerId),
+        eq(revisionQuestions.reviewId, reviewId),
+        eq(revisionQuestions.revisionId, revisionId),
+      ),
+    );
+  return new Map(rows.map((row) => [row.questionId, row]));
+}
+
 function allowsChoices(type: QuestionVersion["type"], count: number) {
   return type === "many" || count <= (type === "text" ? 0 : 1);
+}
+
+export function choicesForWrite(question: QuestionVersion, ids: string[]) {
+  if (!allowsChoices(question.type, ids.length)) return;
+  const choices = [];
+  for (const id of ids) {
+    const option = question.options.find((o) => o.id === id);
+    if (!option) return;
+    choices.push({ id, label: option.label });
+  }
+  return { choices, fingerprint: question.fingerprint };
 }
 
 function carryAnswer(answer: StoredAnswer, current?: QuestionVersion): StoredAnswer {
@@ -78,13 +114,9 @@ export async function answerForWrite(
   if (!questionId && !input) return null;
   if (!questionId || !input || !revision) throw new ApiError("invalid_request");
   const question = await findQuestion(ownerId, q, reviewId, questionId, eq(revisions.seq, revision));
-  if (!question || !allowsChoices(question.type, input.choices.length)) throw new ApiError("invalid_request");
-  const choices = input.choices.map((id) => {
-    const option = question.options.find((o) => o.id === id);
-    if (!option) throw new ApiError("invalid_request");
-    return { id, label: option.label };
-  });
-  let answer: StoredAnswer = { choices, fingerprint: question.fingerprint };
+  const selected = question && choicesForWrite(question, input.choices);
+  if (!question || !selected) throw new ApiError("invalid_request");
+  let answer: StoredAnswer = selected;
   const newest = await newestRevision(ownerId, q, reviewId);
   if (newest.seq !== revision)
     answer = carryAnswer(answer, await findQuestion(ownerId, q, reviewId, questionId, eq(revisions.id, newest.id)));
@@ -93,7 +125,7 @@ export async function answerForWrite(
   const kept = setAside?.filter(({ id }) => !question.options.some((option) => option.id === id));
   if (!kept?.length) return answer;
   // Reserve room for every pick, even one just set aside by the carry.
-  const room = LIMITS.questionOptions - choices.length;
+  const room = LIMITS.questionOptions - selected.choices.length;
   if (!room) return answer;
   return { ...answer, dropped: [...kept.slice(-room), ...(answer.dropped ?? [])] };
 }

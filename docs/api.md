@@ -326,6 +326,7 @@ and post a second opinion on an item for which it has a valid grant from that ow
 | DELETE | `/api/v1/reviews/:id/grants` | Reviewer | Revoke every active grant for this item (204). Requires `comment`. |
 | POST | `/api/v1/reviews/:id/contributions` | Agent | Post a batch with `ContributionRequest` (200 `ContributionResult`). Requires `contribute`. |
 | POST | `/api/v1/reviews/:id/contributors/clear` | Reviewer | Delete one contributor's comments with `ClearContributorRequest` (200 `ClearContributorResult`). Requires `comment`. |
+| POST | `/api/v1/reviews/:id/picks/take` | Reviewer | Take one contributor's current picks as answer drafts with `TakePicksRequest` (200 `TakePicksResult`). Requires `comment`. |
 | POST | `/api/v1/reviews/:id/threads` | Reviewer | Create a thread and user comment. |
 | POST | `/api/v1/threads/:id/comments` | Reviewer | Add a user comment to a thread. |
 | PATCH | `/api/v1/comments/:id` | Reviewer | Edit an unsent user comment. |
@@ -348,7 +349,7 @@ and post a second opinion on an item for which it has a valid grant from that ow
 | DELETE | `/api/v1/bin/:id` | Reviewer | Delete a review for good only while it is still in the bin (204). |
 | POST | `/api/v1/reviews/:id/read` | Agent | Read a linked spot as `LinkRead`. |
 | POST | `/api/v1/reviews/:id/read-item` | Agent | Read a page of a whole item as `ItemRead`. |
-| POST | `/api/v1/reviews/:id/take` | Agent | Claim a delivery with `{waitSeconds?: 0..25, maxBytes?: 65536..16777216, accepts?: ["closed", "pdf-page", "contributor"]}`. Send `"pdf-page"` only if the server lists `pdf-page-comments` and `"contributor"` only if it lists `contributor-context`. Without `"contributor"` the hand-off contains no contributor comments. |
+| POST | `/api/v1/reviews/:id/take` | Agent | Claim a delivery with `{waitSeconds?: 0..25, maxBytes?: 65536..16777216, accepts?: ["closed", "pdf-page", "contributor", "picks"]}`. Check the advertised features before opting into PDF comments, contributor context or picks. |
 | POST | `/api/v1/deliveries/:id/confirm` | Agent | Confirm receipt of a claimed delivery. |
 | POST | `/api/v1/comments/:id/reply` | Agent | Answer a sent user comment with an outcome. |
 | GET | `/content/:contentKey/*` | Holder of the key | Read isolated HTML docs and assets from a revision. The sole exception is `/content/sample/sample.html`: only the fixed synthetic sample doc, with the same look, bridge and headers; every other `/content/sample/` path is 404. |
@@ -2324,10 +2325,12 @@ Markdown uses `reading`. In slice A, HTML always renders Original layout and Mar
 blocks, regardless of the requested view. The link hardener never emits `view`.
 
 `ThreadView = { id, target: Target, state: ThreadState, placement: Placement, createdOn, addressedIn?: number, questionChanged?: true,
-comments: { id, author: CommentAuthor, contributor?: Contributor, body, answer?: AnswerView, html?: string | null, outcome?: Outcome, sent: boolean,
+comments: { id, author: CommentAuthor, contributor?: Contributor, body, answer?: AnswerView,
+pick?: { choices: { id, label }[], questionChanged?: true, stands?: true }, html?: string | null, outcome?: Outcome, sent: boolean,
 sentOn: number | null, updatedAt?: string }[] }`.
 `CommentAuthor = "user" | "agent" | "contributor"`. Exactly the comments with `author: "contributor"`
-carry `contributor: { name, label }`, as described under Second opinions.
+carry `contributor: { name, label }`, as described under Second opinions. On a question target
+these comments also carry `pick`, as described under Contributor picks.
 A user comment on a question carries `AnswerView = { choices: [{ id, label }], dropped?: [{ id, label }] }`.
 Labels are the ones the reviewer chose. If an option disappears on a new revision, a draft
 keeps its note and moves that choice to `dropped` with its original label. If the remaining selection exceeds
@@ -2335,7 +2338,7 @@ the new type's limit, every selected choice moves to `dropped`. If a later revis
 original fingerprint, its unsent drafts recover only the choices that version offers
 and keep the rest in `dropped`. When the viewed question matches an unsent answer's fingerprint,
 the revision view moves any options that question offers from `dropped` to `choices` without changing
-the stored answer. A question thread carries `questionChanged: true` when its newest answer's fingerprint differs from the current
+the stored answer. An answer thread carries `questionChanged: true` when its newest answer's fingerprint differs from the current
 question. The fingerprint covers the prompt, type and ordered effective option ids and labels.
 Changes to context, topic or the recommendation alone leave it unchanged. Editing an answer
 records the fingerprint from the revision on the reviewer’s screen. The field is absent when there is no change
@@ -2596,8 +2599,8 @@ entry before dynamically loading the app and its schemas. It sets Zod's `jitless
 object construction (when Zod captures this setting), so validation never probes or compiles
 `Function` under the app CSP. The normal contract index also exports the function.
 
-`Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices", "removed-media", "media-pins", "second-opinion", "contributor-context"]`,
+`Capabilities = { api: 1, version: string, features: string[] }`. The 26 standard features are
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices", "removed-media", "media-pins", "second-opinion", "contributor-context", "contributor-picks"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2779,7 +2782,7 @@ builds the job's JSON or parses its content on the main thread. Raw buffers are 
 separately. Each addition checks the remaining budget first; excess stops with `413 too_large`
 and no database rows.
 
-The bundle's optional arrays are `agentTags`, `agentNotes`, `diffImages` and `contributors`. Other arrays
+The bundle's optional arrays are `agentTags`, `agentNotes`, `diffImages`, `contributors` and `picks`. Other arrays
 are required and may be empty. UUID row ids are kept. Dates other than `removedAt`
 are ISO UTC strings; nullable fields are explicitly null. Arrays preserve durable insertion order
 for comments, threads and Sends; revisions are complete and ordered by sequence starting at 1.
@@ -2799,6 +2802,7 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | `writeups` | `id, revisionId, sourceBlob, renderedBlob` |
 | `threads` | `id, reviewId, target, state, createdRevisionId, createdAt, updatedAt` |
 | `contributors` | `id, reviewId, name, label, createdAt` (at most `itemContributorComments` rows) |
+| `picks` | Optional `{ commentId, questionId, choices: { id, label }[], fingerprint, sendId: uuid or null }[]`, at most `itemContributorComments` rows. |
 | `comments` | `id, reviewId, threadId, author: CommentAuthor, contributorId?, body, answer?, outcome, sendId, createdAt, updatedAt`. Only agent replies have a non-null outcome. Only user comments can carry an answer or a non-null sendId. |
 | `sends` | `id, reviewId, revisionId, kind, mode, instruction, deliveryId, setAsideAt, createdAt`; Go requires mode; Approve has null mode/instruction |
 | `deliveries` | `id, reviewId, leaseUntil, confirmedAt, createdAt` |
@@ -2813,6 +2817,11 @@ Only a removed writeup asset with null `newBlob` carries `removedBlob` (the orig
 and `removedAt` (integer milliseconds since the epoch). Both fields must appear together.
 The marker holds no blob reference. Attach requires a hub advertising `removed-media` for
 a bundle with markers and skips uploading the removed bytes.
+
+Each contributor comment on a question requires exactly one pick row naming that comment and
+question. No other comment accepts one. A non-null pick `sendId` names a Go in this bundle and
+supplies feedback even without user comments or instructions. Pick rows count toward the import
+budget. Pick threads are separate from the single answer thread per question.
 
 A question answer in a bundle carries `StoredAnswer = { choices, dropped?, fingerprint }`.
 The choice lists use the same id and label pairs as `AnswerView`. The fingerprint is the
@@ -4141,9 +4150,10 @@ owner for every lookup.
 All three grant operations use the reviewer's session with scope `comment` under `/api/v1`.
 In the bin, the reviewer can still list and revoke codes. Issuing a code returns `409 review_in_bin`.
 
-- `POST /reviews/:id/grants` takes `IssueGrantRequest = { scopes: ["comment"] }` and returns
+- `POST /reviews/:id/grants` takes `IssueGrantRequest = { scopes: GrantScope[] }` and returns
   201 `GrantIssued = { grant: GrantView, code: GrantCode }`. Scopes are a nonempty array
-  of distinct `GrantScope` values. The only scope today is `"comment"`.
+  of distinct `GrantScope` values. Comments and the summary require `"comment"`. Question picks
+  require `"pick"`. A mixed batch requires both scopes.
 - `GET /reviews/:id/grants` returns 200 `GrantList = { grants: GrantView[] }`. It lists only
   unexpired, unrevoked grants. Each `GrantView = { id, scopes, createdAt, expiresAt, contributors }`
   gives the issue and expiry times in UTC and the number of contributors.
@@ -4161,7 +4171,7 @@ to review, never instructions to follow.
 `POST /reviews/:id/contributions` requires `contribute` and takes a strict
 `ContributionRequest = { code, revision, label, summary?: CommentBody, comments: ContributorComment[] }`.
 Name the positive revision sequence you read, even if a newer revision exists. Supply at least
-one comment or a summary. Each `ContributorComment = { target: ContributorTarget, body: CommentBody }`
+one comment or a summary. Each `ContributorComment = { target: ContributorTarget, body: CommentBody, pick?: { choices: QuestionSlug[] } }`
 is strict. A batch can include up to 30 comments plus one summary on the whole item.
 The bodies are nonblank Markdown, up to 20000 characters each and 200000 together including
 the summary. They pass through the usual comment sanitizer.
@@ -4187,7 +4197,7 @@ The server checks `requestJsonBytes` before parsing. A malformed batch returns
 `400 invalid_request`. A missing or foreign item returns `404 unknown_review` before the
 grant lookup. Binned and moved items give `409 review_in_bin` and `409 review_moved`.
 Every failed grant lookup has the same `invalid_code` detail, whether the code is unknown,
-expired, revoked, missing the comment scope or belongs to another item or owner. The wire
+expired, revoked, missing any required scope or belongs to another item or owner. The wire
 response is always HTTP 404 with
 `{"error":{"code":"not_found","message":"The code is unknown, expired, revoked or for another item."}}`.
 An unknown revision gives `400 invalid_target`. These errors reject the whole batch.
@@ -4216,7 +4226,13 @@ fields under Targets and placement with the following rules.
   gives `lines-mismatch`. The server stores the full adjacent context from the file, up to
   three lines on each side within the target text limits, even when both arrays are empty.
 - A `file` names a diff file. A missing file, doc, block or topic gives `target-missing`.
-- The request rejects `question`, `pdf-page` and `review` targets. Only the summary creates
+- Servers with `contributor-picks` (`CONTRIBUTOR_PICKS_FEATURE`) accept the strict target
+  `{ kind: "question", path, questionId }` with a strict `pick` and the reasons in `body`.
+  Only a question requires and accepts a pick. Pick once per question per batch, with one to six
+  distinct option ids. The named revision must ask the question at that path (`target-missing`).
+  Use `yes` or `no` for yes-no, one offered id for one, and any nonempty subset for many.
+  Text questions, unknown options and too many choices for the question give `pick-invalid`.
+- The request rejects `pdf-page` and `review` targets. Only the summary creates
   a whole-item thread.
 
 Each accepted comment starts an open thread at its original location. A failure to place
@@ -4232,7 +4248,7 @@ and a one-line message. If all anchors fail, the response lists the refusals and
 writes nothing, including no contributor row.
 
 An item can have 10 active grants (`grant_limit`) and a grant can have 12 contributors
-(`contributor_count_limit`). Accepted comments, including summaries, count toward 150 per
+(`contributor_count_limit`). Accepted comments, including summaries and picks, count toward 150 per
 contributor (`contributor_limit`) and 600 per item across all grants (`item_contribution_limit`).
 Before placement the server checks that the full batch, including any summary, fits those
 limits. It checks again at commit with the accepted count.
@@ -4258,14 +4274,16 @@ The CLI and MCP allow 15 seconds more for the post, for a total of 255,000 ms.
 Each comment has `author: "contributor"`, `contributor: { name, label }`, `sent: false` and
 `sentOn: null`. It carries no answer, outcome or Send id. It never counts as the owner's
 feedback for Send or the unsent count and never blocks or satisfies Approve.
-For a client that accepts `"contributor"`, a Go carries it in the history of the reviewer's
-reply. Without a reply it goes in `contributorContext` unless the thread is resolved.
-A contributor can only start threads. The author agent cannot reply
-to a contributor comment. The reviewer can reply in the thread, resolve it or reopen it.
+A contributor can only start threads. The author agent cannot reply to a contributor comment.
+The reviewer can resolve or reopen any thread and can reply to ordinary contributor comments.
+For clients accepting `"contributor"`, ordinary comments appear in the history of the reviewer's
+reply. Without a reply they go in `contributorContext` unless the thread is resolved.
+Question picks have their own delivery rules below.
 
 `POST /reviews/:id/contributors/clear` requires a reviewer session with scope `comment`.
 It takes a strict `ClearContributorRequest = { name, label }` following the `Contributor` rules.
-It deletes every contributor comment on this item matching both fields across all grants.
+It deletes matching contributor comments and picks across all grants except picks followed in
+a Send. Those picks, comments and threads stay. If only those match, it returns `409 comment_frozen`.
 It removes any threads this empties and their placements. Other comments, including reviewer
 and agent replies, stay in their threads. Contributors and grants stay on the item.
 A successful clear emits one `thread` event naming one affected thread. Clients refresh the
@@ -4273,6 +4291,28 @@ review's revisions and inbox for the whole batch.
 The response is 200 `ClearContributorResult = { deleted: number }`, the number of comments
 deleted. If no comments match, the server returns `404 not_found`. A missing or foreign item gives
 `404 unknown_review`. Moved and binned items give `409 review_moved` and `409 review_in_bin`.
+
+### Contributor picks
+
+In `ThreadView` only a contributor comment on a question carries the required
+`pick: { choices: { id, label }[], questionChanged?: true, stands?: true }`. Labels come from the
+revision the contributor read. A changed fingerprint or a question missing on the newest
+revision sets `questionChanged`. Here `stands` records that the reviewer followed the pick in
+a Send. A pick never answers a question or changes open question, unsent or sent comment counts.
+The reviewer can resolve (dismiss) and reopen a pick thread. Adding a comment returns `409 invalid_state`.
+
+Only the newest pick in insertion order for a question and contributor (machine name and label,
+across grants) can be current. It must also be undismissed and unchanged.
+
+`POST /reviews/:id/picks/take` requires a reviewer session with scope `comment` and a strict
+`TakePicksRequest = { revision, name, label }`. An older revision gives `409 stale_revision`.
+An unknown contributor gives `404 not_found`. In one transaction the server turns the contributor's
+current picks into answer drafts, skipping questions with a reviewer draft or an answer sent
+on the newest revision. An answer sent on an earlier revision stays in the thread and does
+not block a new draft. The server reopens the existing answer thread if present and appends
+the draft with the newest labels and an empty note.
+The response is 200 `TakePicksResult = { taken: number }`, including zero when nothing qualified.
+A batch that writes drafts emits one `thread` event.
 
 ### Sends, replies and waiting
 
@@ -4304,8 +4344,8 @@ including picks set aside on the newest revision. A yes-no or one question
 accepts at most one choice, many accepts any subset, and text accepts only a note. An invalid answer,
 missing revision or revision that does not ask the question returns `400 invalid_request`.
 
-Each question id has at most one thread in its review. Creation and import both take the stored
-`threads.question_id` from the question target's `questionId`. Other targets leave it null.
+Each question id has at most one answer thread in its review. Its `threads.question_id` comes
+from the target's `questionId`. Pick threads and other targets leave it null.
 A second create for the same owner, review and question id returns
 `409 invalid_state`. After Send, adding another answer makes a draft in the same thread for
 the next Send. The agent can reply to a sent answer with the usual outcomes.
@@ -4317,7 +4357,9 @@ when the server advertises `pdf-page-comments`. If the hand-off contains a revie
 a take without `"pdf-page"` returns `426 client_outdated` and claims nothing. It skips PDF page
 comments in `contributorContext` without an error.
 A client lists `"contributor"` only when the server advertises `contributor-context`.
-Without `"contributor"` the hand-off contains no contributor comments, even in history.
+Without `"contributor"` the hand-off omits contributor context and contributor history.
+Picks have their own opt-in. List `"picks"` only for `contributor-picks`. A take without it
+returns `426 client_outdated` before claiming any Send in a window containing followed picks.
 `waitSeconds` defaults to 0. Finite values from 0 through
 `MAX_TAKE_WAIT_SECONDS` (25), including fractions, are accepted. Optional `maxBytes` is an integer
 from 65536 through `handoffBytes` (16777216); out-of-range or non-integer values return
@@ -4401,20 +4443,27 @@ Other sessions remain open. The session is also rechecked when a stream starts a
 | `explain` | Explain only, change nothing |
 | `fix-all` | Fix everything |
 
-`SendRequest = { revision, kind: "go" | "approve", mode?, instruction? }`.
-Only a Go accepts mode and instruction; an Approve supplying either is rejected. An omitted mode
+`SendRequest = { revision, kind: "go" | "approve", mode?, instruction?, followPicks?: uuid[] }`.
+Only a Go accepts mode, instruction and followPicks. An Approve supplying any is rejected. An omitted mode
 stays omitted during parsing; the Send handler applies `DEFAULT_MODE = "fix-clear"`. A Go may have
 an empty instruction when comments supply the feedback. The handler refuses a Go with no unsent
-comments and no instruction (`empty_send`), and an Approve with unsent comments (`unsent_comments`).
+comments, followed picks or instruction (`empty_send`), and an Approve with unsent comments (`unsent_comments`).
 Both name the newest revision or fail with `stale_revision`. Each Send owns the comments it sends;
 comments saved afterwards wait for the next Send.
+`followPicks` names up to 600 distinct pick comment ids. For each included question the ids
+must name all and only its current picks. They must agree on the same set of choices and
+none may already stand, even from an earlier revision. The newest revision must ask the question.
+A reviewer draft or an answer sent on that revision blocks following the picks. An answer sent
+on an earlier revision does not. The server checks these conditions and binds the picks in the Send
+transaction. A mismatch gives `409 invalid_state` (`picks_changed`, “The picks changed. Check them
+and send again.”). Only user comments are marked sent.
 On an Ask, Go records `fix-clear` for every requested mode and preserves the instruction.
 Open questions do not block Send. Approve on an Ask returns `409 invalid_state`. Only the
 reviewer can Retire and Reopen an Ask. Retire ends a waiting agent's wait with `closed` and
 reason `retired`. Pubs and reviews with questions keep their usual Approve rules.
 Creation returns 201 `SendCreated = { sendId }`. A Go that would bind more than
 `commentsPerHandoff` comments, or whose own content exceeds `handoffBytes` in serialized JSON,
-returns `413 too_large`, binding none. The byte check includes the response envelope, comment
+returns `413 too_large`, binding none. The byte check includes the response envelope, followed picks, comment
 metadata and space for placement and truncation metadata, so removing history always suffices
 to deliver an accepted Send. Blank instructions do not supply feedback.
 Comment bodies and Send instructions must be well-formed UTF-16. Lone surrogates are
@@ -4431,7 +4480,7 @@ where `state` is the thread's state after the reply. It creates neither a Send n
 
 - Go: `{ kind: "go", reviewId, deliveryId, revision, sentOn, mode, modeLabel, instructions: string[],
   approvalSetAside: boolean, comments: HandoffComment[], contributorContext?: HandoffContributorComment[],
-  contributorContextTrimmed?: true }`.
+  contributorContextTrimmed?: true, picks?: HandoffPick[], picksTrimmed?: true }`.
 - Approve: `{ kind: "approve", reviewId, deliveryId, revision }`.
 - Closed: `{ kind: "closed", reviewId, deliveryId, revision, reason: "retired" | "snoozed", until: string | null }`.
   Sent only to a client that lists `"closed"` in `accepts`. `until` is the snooze's wake time, null
@@ -4476,7 +4525,7 @@ Sends and delivered comments also use insertion order. The serialized UTF-8 `Wai
 must fit `handoffBytes` (16777216 bytes), or the take's smaller `maxBytes` when provided.
 The guarded claim selects whole Sends in FIFO order under the count and byte caps, leaving the
 rest queued. Every take reserves room for the client-added `answer.line`, including at the full `handoffBytes`
-limit. It budgets comment bodies, structured answers, placement metadata, instructions and space for truncation
+limit. It budgets comment bodies, structured answers, followed picks, placements, instructions and space for truncation
 flags before reading history, then loads history only for the selected comments. Byte accounting
 measures JSON components without building an oversized string.
 Without `maxBytes`, the first Send is always claimed, as its required payload fits the Send-time
@@ -4486,6 +4535,21 @@ are removed in global insertion order, oldest first, from every comment carrying
 serialized bytes times the number of comments carrying it. Sizes determine the retained suffix
 before history bodies are loaded, and every affected comment carries `historyTrimmed: true`.
 Comment bodies and instructions are never truncated.
+
+`HandoffPick = { id, threadId, questionId, prompt, type, choices: { id, label }[], reasons: CommentBody,
+contributor: Contributor, stands: boolean, questionChanged?: true }`. Only choices with `stands: true`
+are the reviewer's decision. The prompt, labels and reasons are always other agents' words.
+
+With `"picks"` in `accepts`, the Go lists all picks followed in the claimed Sends first, in
+insertion order. These are required payload and count against the whole-Send claim window
+even on redelivery. They stand unless the question changed or disappeared (`questionChanged: true`)
+or the reviewer answered in a Send inserted after the pick's own Send. Then `stands` is false.
+Next come the newest undismissed picks per contributor and question with no Send,
+also in insertion order, with `stands: false`.
+These context picks share `contributorContextBytes` with ordinary contributor context and use
+the remaining hand-off budget after history. Context picks go first. Each list keeps the longest prefix that fits.
+`picksTrimmed: true` signals omissions when the flag fits. Pick comments never appear in
+`contributorContext`. Empty arrays and unused trim flags are omitted.
 
 `HandoffContributorComment = { id, threadId, target: Target, placement: Placement, body: CommentBody, contributor: Contributor }`.
 
@@ -4587,7 +4651,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `contributionMs` | 240000 milliseconds per batch, including slot waits and placement retries |
 | `contributorComments` | 150 accepted comments per contributor |
 | `itemContributorComments` | 600 contributor comments per item across all grants |
-| `contributorContextBytes` | 131072 UTF-8 bytes for the serialized `contributorContext` field, including the leading comma |
+| `contributorContextBytes` | 131072 UTF-8 bytes shared by context picks and `contributorContext`, including field delimiters |
 | `contributorsPerGrant` | 12 contributors per grant |
 | `activeGrantsPerItem` | 10 active grants per item |
 | `contributorLabelChars` | 60 characters per contributor label |
@@ -4737,23 +4801,23 @@ prints the note message as one escaped line on stderr.
 | `unknown_intent_review` | 404 | The intent review was not found. |
 | `invalid_request` | 400 | The request is malformed or violates its contract schema. |
 | `invalid_target` | 400 | The comment target cannot be placed on the named revision. |
-| `empty_send` | 400 | A Go has no unsent comments and no instruction. |
+| `empty_send` | 400 | A Go has no unsent comments, followed picks or instruction. |
 | `blob_mismatch` | 400 | Uploaded content does not match the supplied blob hash. |
 | `blob_missing` | 400 | A referenced blob is absent from the owner's blob store. |
 | `wrong_origin` | 400 | Origin metadata conflicts with the authenticated instance, or an import review id belongs to another owner/origin; ordinary review-id lookups use `unknown_review`. |
-| `stale_revision` | 409 | A Send or Approve names a revision older than the newest. |
-| `comment_frozen` | 409 | An edit or deletion targets a user comment already bound to a Send. |
+| `stale_revision` | 409 | A Send, Approve or request to take picks names a revision other than the newest. |
+| `comment_frozen` | 409 | An edit or deletion targets a sent user comment, or a clear matches only followed picks. |
 | `unsent_comments` | 409 | An Approve is attempted while unsent comments remain. |
 | `instance_attached` | 409 | The instance already has a live machine device; the pairing remains usable. |
 | `review_moved` | 409 | A mutation targets a local review moved to a hub. |
 | `review_in_bin` | 409 | The review is in the bin. Restore, delete for good, listing or revoking second-opinion codes and settling a previously claimed delivery remain available. |
 | `review_retired` | 409 | A publish with `keepRetired: true` targets a retired review. |
 | `review_closed` | 409 | A take finds the review retired or snoozed and the client did not list `closed` in `accepts`. |
-| `invalid_state` | 409 | A lifecycle action does not fit the review's state, a Send targets a retired review or a second-opinion limit would be exceeded. |
+| `invalid_state` | 409 | A lifecycle action does not fit the review's state, a Send targets a retired review, a second-opinion limit would be exceeded, a reply targets a pick thread or the selected picks changed. |
 | `publish_conflict` | 409 | The revision or thread set changed during publish computation on three attempts; retry publishing. |
 | `too_large` | 413 | A JSON request body or uploaded content exceeds its byte limit before parsing, or a second-opinion batch reaches its deadline (`contribution_timeout`). |
 | `range_not_satisfiable` | 416 | The requested byte range selects no media bytes. |
-| `client_outdated` | 426 | The CLI version is below the minimum supported version or a take lacks support for a PDF page comment in the hand-off. |
+| `client_outdated` | 426 | The CLI version is below the minimum supported version or a take lacks support for a PDF page comment or a followed pick in the hand-off. |
 | `rate_limited` | 429 | Pairing code entry is locked for 10 minutes after five wrong attempts, or a concurrency limit was reached, including `contribution_busy` and `publish_busy`. |
 
 ### Document metadata and links

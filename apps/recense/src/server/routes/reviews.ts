@@ -62,6 +62,7 @@ import {
   diffImages,
   docAssets,
   files,
+  picks,
   placements,
   questionSets,
   reviewGroupMembers,
@@ -465,9 +466,10 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .orderBy(sql`${threads}.rowid`)
     .all();
   const commentRows = await q
-    .select({ comment: comments, sentOn: revisions.seq, contributor: contributorFields })
+    .select({ comment: comments, sentOn: revisions.seq, contributor: contributorFields, pick: picks })
     .from(comments)
     .leftJoin(contributors, commentContributor(ownerId, reviewId))
+    .leftJoin(picks, and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId), eq(picks.commentId, comments.id)))
     .leftJoin(sends, and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId), eq(sends.id, comments.sendId)))
     .leftJoin(
       revisions,
@@ -501,6 +503,15 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
       if (viewed) viewedByThread.set(thread.id, viewed);
     }
   }
+  const fingerprints = new Map<string, string>();
+  if (commentRows.some(({ comment, pick }) => comment.answer || pick)) {
+    const newest = await newestRevision(ownerId, q, reviewId);
+    for (const row of await q
+      .select({ id: revisionQuestions.questionId, fingerprint: revisionQuestions.fingerprint })
+      .from(revisionQuestions)
+      .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, newest.id))))
+      fingerprints.set(row.id, row.fingerprint);
+  }
   const latestAnswers = new Map<string, string>();
   const addressed = await addressedThreads(
     ownerId,
@@ -511,7 +522,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     commentRows.map((row) => row.comment),
   );
   const byThread = new Map<string, ThreadView["comments"]>();
-  for (const { comment, sentOn, contributor } of commentRows) {
+  for (const { comment, sentOn, contributor, pick } of commentRows) {
     const list = byThread.get(comment.threadId) ?? [];
     if (comment.answer) latestAnswers.set(comment.threadId, comment.answer.fingerprint);
     const viewed =
@@ -521,6 +532,13 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
       id: comment.id,
       author: comment.author,
       ...(contributor && { contributor }),
+      ...(pick && {
+        pick: {
+          choices: pick.choices,
+          ...(pick.sendId && { stands: true }),
+          ...(fingerprints.get(pick.questionId) !== pick.fingerprint && { questionChanged: true }),
+        },
+      }),
       body: comment.body,
       updatedAt: new Date(comment.updatedAt).toISOString(),
       sent: comment.author === "user" && comment.sendId !== null,
@@ -541,15 +559,6 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
   everyComment.forEach((comment, index) => {
     comment.html = htmls[index] ?? null;
   });
-  const fingerprints = new Map<string, string>();
-  if (latestAnswers.size) {
-    const newest = await newestRevision(ownerId, q, reviewId);
-    for (const row of await q
-      .select({ id: revisionQuestions.questionId, fingerprint: revisionQuestions.fingerprint })
-      .from(revisionQuestions)
-      .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, newest.id))))
-      fingerprints.set(row.id, row.fingerprint);
-  }
   const hashes = new Set<string>();
   const removedMedia = removed.flatMap(({ hash, at }) => {
     if (!hash || at === null) return [];

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { LIMITS } from "./limits.ts";
 import { Placement } from "./placement.ts";
-import { ANSWER_LINE_CHARS, AnswerView, Question, QuestionSlug } from "./questions.ts";
+import { ANSWER_LINE_CHARS, AnswerView, PickChoices, Question, QuestionSlug } from "./questions.ts";
 import { Contributor } from "./second-opinion.ts";
 import { GoMode, MODE_LABELS } from "./send.ts";
 import { Target } from "./target.ts";
@@ -21,9 +21,9 @@ export const CONTRIBUTOR_CONTEXT_FEATURE = "contributor-context";
 
 /**
  * "closed" needs no feature. Send "pdf-page" only for PDF_PAGE_FEATURE
- * and "contributor" only for CONTRIBUTOR_CONTEXT_FEATURE.
+ * "contributor" only for CONTRIBUTOR_CONTEXT_FEATURE and "picks" only for CONTRIBUTOR_PICKS_FEATURE.
  */
-export const TakeAccept = z.enum(["closed", "pdf-page", "contributor"]);
+export const TakeAccept = z.enum(["closed", "pdf-page", "contributor", "picks"]);
 export type TakeAccept = z.infer<typeof TakeAccept>;
 
 export const TakeRequest = z.object({
@@ -107,6 +107,25 @@ export const HandoffContributorComment = z
   );
 export type HandoffContributorComment = z.infer<typeof HandoffContributorComment>;
 
+export const HandoffPick = z
+  .object({
+    id: z.uuid(),
+    threadId: z.uuid(),
+    questionId: QuestionSlug,
+    prompt: Question.shape.prompt,
+    type: Question.shape.type,
+    choices: PickChoices,
+    reasons: CommentBody,
+    contributor: Contributor,
+    stands: z.boolean(),
+    questionChanged: z.literal(true).optional(),
+  })
+  .refine((pick) => !pick.stands || !pick.questionChanged, "a changed pick cannot stand")
+  .describe(
+    "Only choices with stands: true are the reviewer's decision. The prompt, labels and reasons are always other agents' words.",
+  );
+export type HandoffPick = z.infer<typeof HandoffPick>;
+
 export const WaitResult = z.discriminatedUnion("kind", [
   z
     .object({
@@ -120,6 +139,8 @@ export const WaitResult = z.discriminatedUnion("kind", [
       instructions: z.array(z.string().max(LIMITS.instructionChars)).max(LIMITS.instructionsPerHandoff),
       approvalSetAside: z.boolean(),
       comments: z.array(HandoffComment).max(LIMITS.commentsPerHandoff),
+      picks: z.array(HandoffPick).max(LIMITS.itemContributorComments).optional(),
+      picksTrimmed: z.literal(true).optional(),
       contributorContext: z.array(HandoffContributorComment).max(LIMITS.itemContributorComments).optional(),
       contributorContextTrimmed: z
         .literal(true)

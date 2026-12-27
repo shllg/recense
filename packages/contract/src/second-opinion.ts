@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { MachineName } from "./api.ts";
 import { LIMITS } from "./limits.ts";
+import { AnswerInput } from "./questions.ts";
 import {
   DocSpanTarget,
   FileTarget,
   HtmlSpanTarget,
   LinesTarget,
+  QuestionTarget,
   SourceLinesTarget,
   TopicTarget,
   WriteupSpanTarget,
@@ -13,8 +15,9 @@ import {
 import { CommentBody } from "./thread.ts";
 
 export const SECOND_OPINION_FEATURE = "second-opinion";
+export const CONTRIBUTOR_PICKS_FEATURE = "contributor-picks";
 
-export const GrantScope = z.enum(["comment"]);
+export const GrantScope = z.enum(["comment", "pick"]);
 export type GrantScope = z.infer<typeof GrantScope>;
 export const GrantCode = z.string().regex(/^op_[A-Za-z0-9_-]{43}$/);
 export type GrantCode = z.infer<typeof GrantCode>;
@@ -45,6 +48,11 @@ export const Contributor = z.object({
 });
 export type Contributor = z.infer<typeof Contributor>;
 
+export const TakePicksRequest = Contributor.extend({ revision: z.int().positive() }).strict();
+export type TakePicksRequest = z.infer<typeof TakePicksRequest>;
+export const TakePicksResult = z.strictObject({ taken: z.int().nonnegative() });
+export type TakePicksResult = z.infer<typeof TakePicksResult>;
+
 export const ClearContributorRequest = Contributor.strict();
 export type ClearContributorRequest = z.infer<typeof ClearContributorRequest>;
 export const ClearContributorResult = z.strictObject({ deleted: z.int().positive() });
@@ -59,6 +67,7 @@ export const ContributorTarget = z.discriminatedUnion("kind", [
   LinesTarget,
   SourceLinesTarget,
   FileTarget,
+  QuestionTarget.strict(),
   z
     .strictObject({
       kind: TopicTarget.shape.kind,
@@ -70,7 +79,16 @@ export const ContributorTarget = z.discriminatedUnion("kind", [
 ]);
 export type ContributorTarget = z.infer<typeof ContributorTarget>;
 
-export const ContributorComment = z.strictObject({ target: ContributorTarget, body: ContributorBody });
+export const ContributorComment = z
+  .strictObject({
+    target: ContributorTarget,
+    body: ContributorBody,
+    pick: z.strictObject({ choices: AnswerInput.shape.choices.min(1) }).optional(),
+  })
+  .refine(({ target, pick }) => (target.kind === "question") === (pick !== undefined), {
+    path: ["pick"],
+    message: "only question targets require a pick",
+  });
 export type ContributorComment = z.infer<typeof ContributorComment>;
 export const ContributionBatch = z
   .strictObject({
@@ -79,6 +97,10 @@ export const ContributionBatch = z
     summary: ContributorBody.optional(),
     comments: z.array(ContributorComment).max(LIMITS.contributionComments),
   })
+  .refine(({ comments }) => {
+    const ids = comments.flatMap(({ target }) => (target.kind === "question" ? [target.questionId] : []));
+    return new Set(ids).size === ids.length;
+  }, "pick at most once per question")
   .refine(({ summary, comments }) => summary !== undefined || comments.length > 0, "include a summary or a comment")
   .refine(
     ({ summary, comments }) =>
@@ -93,7 +115,13 @@ export const ContributionRequest = ContributionBatch.safeExtend({ code: GrantCod
 );
 export type ContributionRequest = z.infer<typeof ContributionRequest>;
 
-export const ContributionRefusal = z.enum(["quote-missing", "quote-repeated", "lines-mismatch", "target-missing"]);
+export const ContributionRefusal = z.enum([
+  "quote-missing",
+  "quote-repeated",
+  "lines-mismatch",
+  "target-missing",
+  "pick-invalid",
+]);
 export type ContributionRefusal = z.infer<typeof ContributionRefusal>;
 const at = z.union([
   z

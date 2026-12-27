@@ -529,5 +529,15 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
     "statements": [
       "CREATE INDEX `comments_owner_review_contributor_idx` ON `comments` (`owner_id`,`review_id`) WHERE \"comments\".\"author\" = 'contributor';"
     ]
+  },
+  {
+    "tag": "0044_omniscient_jetstream",
+    "when": 1798354493640,
+    "hash": "ccacdc191634e0d6b4234812a6c204236676bf6d16ae36efb2b3a8382c6d734e",
+    "statements": [
+      "CREATE TABLE `picks` (\n\t`comment_id` text PRIMARY KEY NOT NULL,\n\t`owner_id` text NOT NULL,\n\t`review_id` text NOT NULL,\n\t`question_id` text NOT NULL,\n\t`choices` text NOT NULL,\n\t`fingerprint` text NOT NULL,\n\t`send_id` text,\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`comment_id`) REFERENCES `comments`(`owner_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`review_id`,`send_id`) REFERENCES `sends`(`owner_id`,`review_id`,`id`) ON UPDATE no action ON DELETE no action\n);",
+      "CREATE INDEX `picks_owner_review_idx` ON `picks` (`owner_id`,`review_id`);",
+      "CREATE INDEX `picks_owner_review_send_idx` ON `picks` (`owner_id`,`review_id`,`send_id`);"
+    ]
   }
 ];

@@ -1,13 +1,21 @@
 import { randomUUID } from "node:crypto";
-import type { AnswerInput, ContributorTarget, CreateThreadRequest, Target } from "@recense/contract";
+import {
+  type AnswerInput,
+  type ContributorTarget,
+  type CreateThreadRequest,
+  currentPicks,
+  type TakePicksRequest,
+  type Target,
+} from "@recense/contract";
 import { and, eq, gte, inArray } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import { computePlacements, type PlacementDeps } from "../../server/mailbox/placement.ts";
 import { publishSlots } from "../../server/publish/lifecycle.ts";
 import type { Db, Queries } from "../client.ts";
-import { comments, files, placements, revisions, threads, topics, writeups } from "../schema.ts";
+import { comments, contributors, files, placements, revisions, threads, topics, writeups } from "../schema.ts";
 
-import { answerForWrite, placementQuestions } from "./questions.ts";
+import { answerThreads, reviewPicks } from "./picks.ts";
+import { answerForWrite, choicesForWrite, pickQuestions, placementQuestions } from "./questions.ts";
 import { eventInfo, newestRevision, requireComment, requireReview, requireThread } from "./thread-access.ts";
 
 /** Read a single revision history for all targets in a batch. */
@@ -137,6 +145,71 @@ export async function createThread(
     release();
   }
 }
+
+export function takePicks(ownerId: string, db: Db, reviewId: string, request: TakePicksRequest, now: number) {
+  return db.transaction(async (q) => {
+    await requireReview(ownerId, q, reviewId);
+    const newest = await newestRevision(ownerId, q, reviewId);
+    if (request.revision !== newest.seq) throw new ApiError("stale_revision");
+    const person = await q
+      .select({ id: contributors.id })
+      .from(contributors)
+      .where(
+        and(
+          eq(contributors.ownerId, ownerId),
+          eq(contributors.reviewId, reviewId),
+          eq(contributors.name, request.name),
+          eq(contributors.label, request.label),
+        ),
+      )
+      .get();
+    if (!person) throw new ApiError("not_found");
+    const rows = await reviewPicks(ownerId, q, reviewId, newest.id);
+    const groups = currentPicks(
+      rows.filter(({ contributor }) => contributor.name === request.name && contributor.label === request.label),
+    );
+    const answers = await answerThreads(ownerId, q, reviewId, newest.id, [...groups.keys()]);
+    const questions = await pickQuestions(ownerId, q, reviewId, newest.id);
+    let taken = 0;
+    let first: string | undefined;
+    for (const [questionId, [pick]] of groups) {
+      const existing = answers.get(questionId);
+      const question = questions.get(questionId);
+      if (!pick || !question || (existing && !existing.open)) continue;
+      const { path } = question;
+      const answer = choicesForWrite(
+        question,
+        pick.choices.map(({ id }) => id),
+      );
+      if (!answer) throw new ApiError("invalid_state", "picks_changed");
+      const scope = { ownerId, reviewId, createdAt: now, updatedAt: now };
+      const threadId = existing?.id ?? randomUUID();
+      if (existing) {
+        await q
+          .update(threads)
+          .set({ state: "open", updatedAt: now })
+          .where(and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId), eq(threads.id, threadId)));
+      } else {
+        const target = { kind: "question" as const, questionId, path };
+        await q.insert(threads).values({ ...scope, id: threadId, target, questionId, createdRevisionId: newest.id });
+        await q.insert(placements).values({
+          ownerId,
+          reviewId,
+          threadId,
+          revisionId: newest.id,
+          status: "placed",
+          location: target,
+          carried: { path },
+        });
+      }
+      await q.insert(comments).values({ ...scope, threadId, author: "user", body: "", answer });
+      first ??= threadId;
+      taken++;
+    }
+    return { taken, threadId: first };
+  });
+}
+
 export function addComment(
   ownerId: string,
   db: Db,
@@ -148,6 +221,7 @@ export function addComment(
 ) {
   return db.transaction(async (q) => {
     const thread = await requireThread(ownerId, q, threadId);
+    if (thread.target.kind === "question" && thread.questionId === null) throw new ApiError("invalid_state");
     const commentId = randomUUID();
     await q.insert(comments).values({
       id: commentId,

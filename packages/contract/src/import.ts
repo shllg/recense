@@ -8,7 +8,7 @@ import { filledPublishMeta, type PublishMeta } from "./links.ts";
 import { hasMediaExtension, isBareRecordingPath } from "./manifest.ts";
 import type { MediaPinsEntry } from "./media-pins.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
-import { StoredAnswer } from "./questions.ts";
+import { PickChoices, QuestionSlug, StoredAnswer } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { Contributor } from "./second-opinion.ts";
 import { GoMode, SendRequest } from "./send.ts";
@@ -125,6 +125,18 @@ const ImportRows = z.object({
     .array(Contributor.extend({ ...reviewRow, createdAt: time }))
     .max(LIMITS.itemContributorComments)
     .optional(),
+  picks: z
+    .array(
+      z.object({
+        commentId: id,
+        questionId: QuestionSlug,
+        choices: PickChoices,
+        fingerprint: StoredAnswer.shape.fingerprint,
+        sendId: id.nullable(),
+      }),
+    )
+    .max(LIMITS.itemContributorComments)
+    .optional(),
   comments: z.array(
     z
       .object({
@@ -212,12 +224,28 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
     if (r.reviewId !== bundle.review.id) issue("foreign review reference");
   for (const r of [...bundle.files, ...bundle.topics, ...bundle.writeups, ...bundle.sends, ...bundle.docAssets])
     if (!revisions.has(r.revisionId)) issue("missing revision");
+  const { picksByComment, picksBySend } = index;
+  if (picksByComment.size !== (bundle.picks?.length ?? 0)) issue("duplicate comment pick");
+  for (const sendId of picksBySend.keys()) if (sends.get(sendId)?.kind !== "go") issue("missing pick Go");
+  const pickThreads = new Set<string>();
+  let pickCount = 0;
+  for (const comment of bundle.comments) {
+    const target = threads.get(comment.threadId)?.target;
+    const pick = picksByComment.get(comment.id);
+    if (comment.author === "contributor" && target?.kind === "question") {
+      if (pick?.questionId !== target.questionId) issue("missing or mismatched question pick");
+      pickThreads.add(comment.threadId);
+      pickCount++;
+    } else if (pick) issue("pick requires a contributor comment on a question");
+  }
+  if (pickCount !== picksByComment.size) issue("missing pick comment");
   const asked = new Set<string>();
   for (const thread of bundle.threads) {
     const revision = revisions.get(thread.createdRevisionId);
     if (!revision) issue("missing thread creation revision");
     if (thread.target.kind === "question") {
       if (!revision?.questionPaths.has(thread.target.path)) issue("missing thread questions file");
+      if (pickThreads.has(thread.id)) continue;
       if (asked.has(thread.target.questionId)) issue("duplicate question thread");
       asked.add(thread.target.questionId);
     }
@@ -225,6 +253,7 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
   for (const c of bundle.comments) {
     if (c.contributorId !== undefined && !index.contributors.has(c.contributorId)) issue("missing comment contributor");
     const thread = threads.get(c.threadId);
+    if (pickThreads.has(c.threadId) && c.author !== "contributor") issue("pick threads cannot have replies");
     if (!thread) issue("missing comment thread");
     else if ((thread.target.kind === "question" && c.author === "user") !== (c.answer !== undefined))
       issue("only user comments on question threads require answers");
@@ -234,7 +263,7 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
     if (s.deliveryId !== null && !deliveries.has(s.deliveryId)) issue("missing delivery");
     const comments = index.commentsBySend.get(s.id) ?? [];
     if (comments.length > LIMITS.commentsPerHandoff) issue("too many comments in Send");
-    if (s.kind === "go" && !comments.length && !s.instruction?.trim()) issue("empty Send");
+    if (s.kind === "go" && !comments.length && !picksBySend.has(s.id) && !s.instruction?.trim()) issue("empty Send");
     for (const c of comments)
       if (
         (revisions.get(threads.get(c.threadId)?.createdRevisionId ?? "")?.row.seq ?? 0) >

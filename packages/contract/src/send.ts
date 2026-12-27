@@ -16,6 +16,11 @@ export const SendRequest = z.discriminatedUnion("kind", [
     revision: z.int().positive(),
     kind: z.literal("go"),
     mode: GoMode.optional(),
+    followPicks: z
+      .array(z.uuid())
+      .max(LIMITS.itemContributorComments)
+      .refine((ids) => new Set(ids).size === ids.length, "duplicate pick")
+      .optional(),
     instruction: z
       .string()
       .max(LIMITS.instructionChars)
@@ -26,6 +31,7 @@ export const SendRequest = z.discriminatedUnion("kind", [
     revision: z.int().positive(),
     kind: z.literal("approve"),
     mode: z.never().optional(),
+    followPicks: z.never().optional(),
     instruction: z.never().optional(),
   }),
 ]);

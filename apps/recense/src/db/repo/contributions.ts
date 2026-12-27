@@ -4,10 +4,11 @@ import {
   type ContributionRefusal,
   type ContributionRequest,
   type ContributionResult,
+  type GrantScope,
   LIMITS,
   MachineName,
 } from "@recense/contract";
-import { and, count, eq, inArray, isNull, not, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, not, notInArray, sql } from "drizzle-orm";
 import { machineDevice } from "../../server/auth/machines.ts";
 import type { Principal } from "../../server/auth/principal.ts";
 import { hashSecret, principalIsLive } from "../../server/auth/tokens.ts";
@@ -16,8 +17,9 @@ import { computeContributionPlacements, type PlacementDeps } from "../../server/
 import { type WorkerExecutor, workerExecutor } from "../../server/publish/executor.ts";
 import { checkPublishSignal, contributionSlots, publishSlots } from "../../server/publish/lifecycle.ts";
 import type { Db, Queries } from "../client.ts";
-import { comments, contributors, instances, placements, threads, tokens } from "../schema.ts";
-import { requireCommentGrant } from "./grants.ts";
+import { comments, contributors, instances, picks, placements, threads, tokens } from "../schema.ts";
+import { requireGrant } from "./grants.ts";
+import { choicesForWrite, pickQuestions } from "./questions.ts";
 import { newestRevision, requireReview, threadHasComments } from "./thread-access.ts";
 import { placementSnapshots } from "./threads.ts";
 
@@ -25,6 +27,8 @@ const messages: Record<ContributionRefusal, string> = {
   "quote-missing": "The quote does not match the named passage.",
   "quote-repeated": "The quote occurs more than once in the named passage.",
   "lines-mismatch": "The lines or their context do not match the named range.",
+  "pick-invalid":
+    "Use option ids from this revision. Pick a single option unless the question allows many. Skip text questions.",
   "target-missing": "The target does not exist on this revision.",
 };
 
@@ -51,20 +55,31 @@ async function prepareBatch(
   ownerId: string,
   request: ContributionRequest,
   snapshots: Awaited<ReturnType<typeof placementSnapshots>>,
+  questions: Awaited<ReturnType<typeof pickQuestions>> | undefined,
   deps: PlacementDeps,
 ) {
-  const inputs = request.comments.map(({ target, body }, at) => ({ at, target, body }));
+  const inputs = request.comments.map((comment, at) => ({ at, ...comment }));
   const summary =
     request.summary === undefined
       ? []
-      : [{ at: "summary" as const, target: { kind: "review" as const }, body: request.summary }];
+      : [{ at: "summary" as const, target: { kind: "review" as const }, body: request.summary, pick: undefined }];
   const accepted = [];
   const refused: ContributionResult["refused"] = [];
-  for (const { at, target, body } of [...inputs, ...summary]) {
+  for (const { at, target, body, pick: input } of [...inputs, ...summary]) {
+    const question = target.kind === "question" ? questions?.get(target.questionId) : undefined;
+    if (target.kind === "question" && question?.path !== target.path) {
+      refused.push({ at, reason: "target-missing", message: "Check the question id and file path on this revision." });
+      continue;
+    }
+    const pick = question && input && choicesForWrite(question, input.choices);
+    if (input && !pick) {
+      refused.push({ at, reason: "pick-invalid", message: messages["pick-invalid"] });
+      continue;
+    }
     const threadId = randomUUID();
     const computed = await computeContributionPlacements(ownerId, threadId, target, snapshots, deps);
     if (typeof computed === "string") refused.push({ at, reason: computed, message: messages[computed] });
-    else accepted.push({ at, threadId, commentId: randomUUID(), body, ...computed });
+    else accepted.push({ at, threadId, commentId: randomUUID(), body, pick, ...computed });
   }
   return { accepted, refused };
 }
@@ -127,19 +142,33 @@ export function clearContributor(ownerId: string, db: Db, reviewId: string, { na
           eq(contributors.label, label),
         ),
       );
-    const deleted = await q
-      .delete(comments)
+    const byContributor = and(
+      eq(comments.ownerId, ownerId),
+      eq(comments.reviewId, reviewId),
+      eq(comments.author, "contributor"),
+      inArray(comments.contributorId, matching),
+    );
+    const scopedPicks = and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId));
+    await q
+      .delete(picks)
       .where(
         and(
-          eq(comments.ownerId, ownerId),
-          eq(comments.reviewId, reviewId),
-          eq(comments.author, "contributor"),
-          inArray(comments.contributorId, matching),
+          scopedPicks,
+          isNull(picks.sendId),
+          inArray(picks.commentId, q.select({ id: comments.id }).from(comments).where(byContributor)),
         ),
-      )
+      );
+    const remaining = q.select({ id: picks.commentId }).from(picks).where(scopedPicks);
+    const deleted = await q
+      .delete(comments)
+      .where(and(byContributor, notInArray(comments.id, remaining)))
       .returning({ threadId: comments.threadId });
     const first = deleted[0];
-    if (!first) throw new ApiError("not_found");
+    if (!first) {
+      if (await q.select({ id: comments.id }).from(comments).where(byContributor).get())
+        throw new ApiError("comment_frozen");
+      throw new ApiError("not_found");
+    }
     const touched = deleted.map((row) => row.threadId);
     const empty = and(
       eq(threads.ownerId, ownerId),
@@ -178,11 +207,13 @@ export async function contribute(
   const codeHash = hashSecret(request.code);
   const { revision, label } = request;
   const targets = request.comments.map(({ target }) => target);
+  const required = new Set<GrantScope>(request.comments.map(({ pick }) => (pick ? "pick" : "comment")));
+  if (request.summary !== undefined) required.add("comment");
   async function checkAccess(q: Queries) {
     // The grant admits a paired machine or the server's own machine, across this owner's instances.
     await requireReview(ownerId, q, reviewId);
     await contributionMachine(ownerId, q, principal, now());
-    return requireCommentGrant(ownerId, q, reviewId, codeHash, now());
+    return requireGrant(ownerId, q, reviewId, codeHash, required, now());
   }
   let releaseBatch: (() => void) | undefined;
   let releasePublish: (() => void) | undefined;
@@ -199,13 +230,17 @@ export async function contribute(
     releasePublish = await publishSlots.acquire(signal);
     if (!deps.executor) worker = workerExecutor();
     for (let attempt = 0; attempt < 3; attempt++) {
-      const snapshots = await db.query(async (q) => {
+      const { snapshots, createdRevisionId, questions } = await db.query(async (q) => {
         await checkAccess(q);
-        return placementSnapshots(ownerId, q, reviewId, revision, targets);
+        const snapshots = await placementSnapshots(ownerId, q, reviewId, revision, targets);
+        const createdRevisionId = snapshots[0]?.revision.id;
+        if (!createdRevisionId) throw new ApiError("invalid_target");
+        const questions = required.has("pick")
+          ? await pickQuestions(ownerId, q, reviewId, createdRevisionId)
+          : undefined;
+        return { snapshots, createdRevisionId, questions };
       });
-      const createdRevisionId = snapshots[0]?.revision.id;
-      if (!createdRevisionId) throw new ApiError("invalid_target");
-      const { accepted, refused } = await prepareBatch(ownerId, request, snapshots, {
+      const { accepted, refused } = await prepareBatch(ownerId, request, snapshots, questions, {
         blobs: deps.blobs,
         signal,
         executor: deps.executor ?? worker,
@@ -214,7 +249,7 @@ export async function contribute(
         checkPublishSignal(signal);
         await requireReview(ownerId, q, reviewId);
         const time = now();
-        const { id: grantId } = await requireCommentGrant(ownerId, q, reviewId, codeHash, time);
+        const { id: grantId } = await requireGrant(ownerId, q, reviewId, codeHash, required, time);
         const machine = await contributionMachine(ownerId, q, principal, time);
         const newest = await newestRevision(ownerId, q, reviewId);
         if (newest.id !== snapshots.at(-1)?.revision.id) return null;
@@ -247,12 +282,14 @@ export async function contribute(
               ...result.contributor,
               createdAt: time,
             });
-          for (const { at, threadId, commentId, target, body, rows } of accepted) {
+          for (const { at, threadId, commentId, target, body, rows, pick } of accepted) {
             const scope = { ownerId, reviewId, createdAt: time, updatedAt: time };
             await q.insert(threads).values({ ...scope, id: threadId, target, createdRevisionId });
             await q
               .insert(comments)
               .values({ ...scope, id: commentId, threadId, author: "contributor", contributorId, body });
+            if (pick && target.kind === "question")
+              await q.insert(picks).values({ ownerId, reviewId, commentId, questionId: target.questionId, ...pick });
             for (const row of rows) await q.insert(placements).values({ ownerId, reviewId, threadId, ...row });
             result.posted.push({ at, threadId, commentId });
           }

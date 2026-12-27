@@ -55,6 +55,8 @@ function buildIndex(bundle: ImportBundle) {
     files: byId(bundle.files),
     threads: byId(bundle.threads),
     contributors: byId(bundle.contributors ?? []),
+    picksByComment: new Map(bundle.picks?.map((row) => [row.commentId, row])),
+    picksBySend: group(bundle.picks ?? [], (row) => row.sendId),
     sends: byId(bundle.sends),
     deliveries: byId(bundle.deliveries),
     commentsBySend: group(bundle.comments, (c) => c.sendId),

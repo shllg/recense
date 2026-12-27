@@ -1,5 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { type GrantIssued, type GrantList, type GrantView, type IssueGrantRequest, LIMITS } from "@recense/contract";
+import {
+  type GrantIssued,
+  type GrantList,
+  type GrantScope,
+  type GrantView,
+  type IssueGrantRequest,
+  LIMITS,
+} from "@recense/contract";
 import { and, count, desc, eq, gt, isNull } from "drizzle-orm";
 import { hashSecret } from "../../server/auth/tokens.ts";
 import { ApiError } from "../../server/http/errors.ts";
@@ -91,11 +98,12 @@ export function revokeGrants(ownerId: string, db: Db, reviewId: string, now: () 
   });
 }
 
-export async function requireCommentGrant(
+export async function requireGrant(
   ownerId: string,
   q: Queries,
   reviewId: string,
   codeHash: string,
+  required: ReadonlySet<GrantScope>,
   now: number,
 ) {
   const grant = await q
@@ -103,6 +111,7 @@ export async function requireCommentGrant(
     .from(grants)
     .where(and(active(ownerId, reviewId, now), eq(grants.codeHash, codeHash)))
     .get();
-  if (!grant?.scopes.includes("comment")) throw new ApiError("not_found", "invalid_code");
+  if (!grant || ![...required].every((scope) => grant.scopes.includes(scope)))
+    throw new ApiError("not_found", "invalid_code");
   return grant;
 }

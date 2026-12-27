@@ -10,7 +10,7 @@ import { IssueRefs, PublishLinks, RepoUrl } from "./links.ts";
 import { CheckedKind, NeedsYouKind, NewInRevisionSection, WriteupArea } from "./manifest.ts";
 import { Placement } from "./placement.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
-import { AnswerView, QuestionFields, QuestionSet, QuestionSlug, questionList } from "./questions.ts";
+import { AnswerView, PickChoices, QuestionFields, QuestionSet, QuestionSlug, questionList } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { Contributor } from "./second-opinion.ts";
 import { ApprovedActiveHours, ApprovedActiveLimit } from "./settings.ts";
@@ -403,6 +403,13 @@ export const ThreadView = z
           id: z.uuid(),
           author: CommentAuthor,
           contributor: Contributor.optional(),
+          pick: z
+            .object({
+              choices: PickChoices,
+              questionChanged: z.literal(true).optional(),
+              stands: z.literal(true).optional(),
+            })
+            .optional(),
           body: CommentText,
           answer: AnswerView.optional(),
           // The body as server-rendered, sanitized HTML; null (or absent) means show `body` as plain text.
@@ -435,6 +442,12 @@ export const ThreadView = z
         message: "only question threads can mark a changed question",
       });
     for (const [index, comment] of thread.comments.entries()) {
+      if ((comment.author === "contributor" && isQuestion) !== (comment.pick !== undefined))
+        ctx.addIssue({
+          code: "custom",
+          path: ["comments", index, "pick"],
+          message: "picks belong to contributor comments on questions",
+        });
       if (comment.author === "user" && isQuestion !== (comment.answer !== undefined))
         ctx.addIssue({
           code: "custom",

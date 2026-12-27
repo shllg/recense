@@ -2,15 +2,19 @@ import {
   ANSWER_LINE_CHARS,
   type HandoffComment,
   type HandoffContributorComment,
+  type HandoffPick,
   LIMITS,
   MODE_LABELS,
+  newestPicks,
   type Placement,
   type Target,
   type UnplacedReason,
   type WaitResult,
 } from "@recense/contract";
-import { sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Queries } from "../../db/client.ts";
+import { type ReviewPick, reviewPicks } from "../../db/repo/picks.ts";
+import { comments } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
 
 type Go = Extract<WaitResult, { kind: "go" }>;
@@ -31,6 +35,7 @@ export const envelopeBytes = Math.max(
       instructions: [],
       approvalSetAside: false,
       comments: [],
+      picks: [],
     }),
   ),
 );
@@ -136,9 +141,114 @@ export function pendingCommentSizes(ownerId: string, reviewId: string, revisionI
       and s.delivery_id is null and s.set_aside_at is null and c.author = 'user'`;
 }
 
-export function sendSizes() {
-  return sql`select send_id, count(*) as comment_count, sum(bytes) as bytes
-    from pending_comments group by send_id`;
+export function sendSizes(ownerId: string, reviewId: string) {
+  // A followed pick stays required even if its question later changes. Reserve the longer
+  // representation, including questionChanged, as in pickReserve. Only user comments count.
+  return sql`select send_id, sum(comment_count) as comment_count, sum(bytes) as bytes from (
+    select send_id, 1 as comment_count, bytes from pending_comments
+    union all
+    select k.send_id, 0, length(cast(json_object(
+      'id', k.comment_id, 'threadId', pc.thread_id, 'questionId', k.question_id,
+      'prompt', rq.prompt, 'type', rq.type, 'choices', json(k.choices), 'reasons', pc.body,
+      'contributor', ${contributorJson}, 'stands', json('false'), 'questionChanged', json('true')) as blob)) + 1
+    from picks k
+    join sends ps on ps.owner_id = ${ownerId} and ps.review_id = ${reviewId} and ps.id = k.send_id
+    join comments pc on pc.owner_id = ${ownerId} and pc.review_id = ${reviewId} and pc.id = k.comment_id
+    join contributors co on co.owner_id = ${ownerId} and co.review_id = ${reviewId} and co.id = pc.contributor_id
+    join threads pt on pt.owner_id = ${ownerId} and pt.review_id = ${reviewId} and pt.id = pc.thread_id
+    join revision_questions rq on rq.owner_id = ${ownerId} and rq.review_id = ${reviewId}
+      and rq.revision_id = pt.created_revision_id and rq.question_id = k.question_id
+    where k.owner_id = ${ownerId} and k.review_id = ${reviewId} and k.send_id is not null
+      and ps.delivery_id is null and ps.set_aside_at is null
+  ) group by send_id`;
+}
+
+function handoffPick(row: ReviewPick, stands: boolean): HandoffPick {
+  const { id, threadId, questionId, prompt, type, choices, contributor, questionChanged } = row;
+  return {
+    id,
+    threadId,
+    questionId,
+    prompt,
+    type,
+    choices,
+    contributor,
+    reasons: "",
+    stands: stands && !questionChanged,
+    ...(questionChanged && { questionChanged: true }),
+  };
+}
+
+export function pickReserve(row: ReviewPick) {
+  return jsonBytes({ ...handoffPick(row, false), questionChanged: true }) + row.reasonBytes + 1;
+}
+
+async function fillReasons(ownerId: string, q: Queries, reviewId: string, entries: HandoffPick[]) {
+  const rows = await q
+    .select({ id: comments.id, body: comments.body })
+    .from(comments)
+    .where(
+      and(
+        eq(comments.ownerId, ownerId),
+        eq(comments.reviewId, reviewId),
+        inArray(
+          comments.id,
+          entries.map((entry) => entry.id),
+        ),
+      ),
+    );
+  const reasons = new Map(rows.map(({ id, body }) => [id, body]));
+  for (const entry of entries) {
+    const body = reasons.get(entry.id);
+    if (!body) throw new Error("Missing pick reasons within transaction");
+    entry.reasons = body;
+  }
+}
+
+/** Bind the required picks before sizing history. Keep only metadata for optional context. */
+export async function loadPicks(ownerId: string, q: Queries, result: Go, revisionId: string, claimed: Set<string>) {
+  const rows = await reviewPicks(ownerId, q, result.reviewId, revisionId);
+  const required = rows.filter((row) => row.sendId !== null && claimed.has(row.sendId));
+  if (required.length) {
+    const { reviewId, deliveryId } = result;
+    // A later answer can override one pick but precede another in the same delivery.
+    const overrides = await q.values<[string]>(sql`
+      select k.comment_id from picks k
+      join sends ps on ps.owner_id = ${ownerId} and ps.review_id = ${reviewId} and ps.id = k.send_id
+      where k.owner_id = ${ownerId} and k.review_id = ${reviewId} and ps.delivery_id = ${deliveryId}
+        and exists (
+          select 1 from threads t
+          join comments c on c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.thread_id = t.id
+          join sends s on s.owner_id = ${ownerId} and s.review_id = ${reviewId} and s.id = c.send_id
+          where t.owner_id = ${ownerId} and t.review_id = ${reviewId}
+            and t.question_id = k.question_id and c.author = 'user' and s.rowid > ps.rowid
+        )`);
+    const overridden = new Set(overrides.map(([id]) => id));
+    result.picks = required.map((row) => handoffPick(row, !overridden.has(row.id)));
+    await fillReasons(ownerId, q, result.reviewId, result.picks);
+  }
+  return newestPicks(rows).filter((row) => row.sendId === null);
+}
+
+const picksTrimmedBytes = Buffer.byteLength(',"picksTrimmed":true');
+export async function loadPickContext(ownerId: string, q: Queries, result: Go, rows: ReviewPick[], available: number) {
+  if (!rows.length || available < picksTrimmedBytes) return { used: 0, field: 0 };
+  const kept: HandoffPick[] = [];
+  let field = result.picks ? 0 : Buffer.byteLength(',"picks":[]');
+  for (const row of rows) {
+    const entry = handoffPick(row, false);
+    const next = field + jsonBytes(entry) + row.reasonBytes + (result.picks || kept.length ? 1 : 0);
+    const flag = kept.length + 1 < rows.length ? picksTrimmedBytes : 0;
+    if (next > LIMITS.contributorContextBytes || next + flag > available) break;
+    kept.push(entry);
+    field = next;
+  }
+  if (kept.length < rows.length) result.picksTrimmed = true;
+  if (kept.length) {
+    await fillReasons(ownerId, q, result.reviewId, kept);
+    result.picks = [...(result.picks ?? []), ...kept];
+  } else field = 0;
+  return { used: field + (result.picksTrimmed ? picksTrimmedBytes : 0), field };
 }
 
 export function placementOrMissing(
@@ -300,6 +410,7 @@ export async function loadContributorContext(
   revisionId: string,
   available: number,
   withPdfPages: boolean,
+  cap: number = LIMITS.contributorContextBytes,
 ) {
   // Even the trim flag must fit without displacing feedback or retained history.
   if (available < contextTrimmedBytes) return;
@@ -319,6 +430,7 @@ export async function loadContributorContext(
     ${joins}
     where c.owner_id = ${ownerId} and c.review_id = ${reviewId}
       and c.author = 'contributor' and t.state <> 'resolved' ${pageFilter}
+      and json_extract(t.target, '$.kind') <> 'question'
       and not exists (
         select 1 from comments u where u.owner_id = ${ownerId} and u.review_id = ${reviewId}
           and u.thread_id = c.thread_id and u.author = 'user')
@@ -331,12 +443,7 @@ export async function loadContributorContext(
     const nextBytes = fieldBytes + bytes + (kept.length ? 1 : 0);
     // The trim flag counts against the take budget only. The last candidate needs no flag.
     const flag = kept.length + 1 < sizes.length ? contextTrimmedBytes : 0;
-    if (
-      kept.length === LIMITS.itemContributorComments ||
-      nextBytes > LIMITS.contributorContextBytes ||
-      nextBytes + flag > available
-    )
-      break;
+    if (kept.length === LIMITS.itemContributorComments || nextBytes > cap || nextBytes + flag > available) break;
     kept.push(order);
     fieldBytes = nextBytes;
   }

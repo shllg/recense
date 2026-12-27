@@ -18,7 +18,7 @@ const contributor = { name: "Synthetic laptop", label: "Routing" };
 
 test("takes can opt in to contributor context independently of PDF page comments", () => {
   expect(CONTRIBUTOR_CONTEXT_FEATURE).toBe("contributor-context");
-  expect(TakeAccept.options).toEqual(["closed", "pdf-page", "contributor"]);
+  expect(TakeAccept.options).toEqual(["closed", "pdf-page", "contributor", "picks"]);
   expect(TakeRequest.parse({ accepts: ["contributor"] }).accepts).toEqual(["contributor"]);
   expect(TakeRequest.safeParse({ accepts: Array(5).fill("contributor") }).success).toBe(false);
 });

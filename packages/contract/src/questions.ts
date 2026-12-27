@@ -127,6 +127,7 @@ function answerFields<T extends z.ZodType<z.infer<typeof AnswerChoice>>>(choice:
   const choices = z.array(choice).max(LIMITS.questionOptions).superRefine(uniqueIds);
   return { choices, dropped: choices.optional() };
 }
+export const PickChoices = z.array(AnswerChoice).min(1).max(LIMITS.questionOptions).superRefine(uniqueIds);
 export const AnswerView = z.object(answerFields(AnswerChoice));
 export type AnswerView = z.infer<typeof AnswerView>;
 export const StoredAnswer = z.strictObject({

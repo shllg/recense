@@ -23,6 +23,8 @@ import {
   jsonBytes,
   loadContributorContext,
   loadHistory,
+  loadPickContext,
+  loadPicks,
   pendingCommentSizes,
   placementOrMissing,
   sendSizes,
@@ -114,7 +116,7 @@ async function claimSends(
     // prefix of whole Sends. A page comment beyond this window can wait.
     const nextSends = sql`
       with pending_comments as materialized (${pendingCommentSizes(ownerId, reviewId, newest.id)}),
-        send_sizes as materialized (${sendSizes()})
+        send_sizes as materialized (${sendSizes(ownerId, reviewId)})
       select id from (
         select s.id, row_number() over (order by +s.rowid) as position,
           sum(coalesce(ss.comment_count, 0))
@@ -131,16 +133,25 @@ async function claimSends(
         and instruction_count <= ${LIMITS.instructionsPerHandoff}
         and payload_bytes + ${envelopeBytes} <= ${byteLimit})`;
     const withPdfPages = accepts.includes("pdf-page");
-    if (!withPdfPages) {
-      // Probe the selected Sends by index, just as when loading their comments below.
-      const pageComment = await q.values(sql`
-        select 1 from (${nextSends}) next
+    const withPicks = accepts.includes("picks");
+    // Size the FIFO prefix once for both compatibility probes.
+    const probes = [];
+    if (!withPdfPages)
+      probes.push(sql`
+        select 1 from next
         cross join comments c indexed by comments_owner_review_send_idx
           on c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.send_id = next.id
         join threads t on t.owner_id = ${ownerId} and t.review_id = ${reviewId} and t.id = c.thread_id
-        where c.author = 'user' and json_extract(t.target, '$.kind') = 'pdf-page'
-        limit 1`);
-      if (pageComment.length) throw new ApiError("client_outdated");
+        where c.author = 'user' and json_extract(t.target, '$.kind') = 'pdf-page'`);
+    if (!withPicks)
+      probes.push(sql`
+        select 1 from next
+        cross join picks k indexed by picks_owner_review_send_idx
+          on k.owner_id = ${ownerId} and k.review_id = ${reviewId} and k.send_id = next.id`);
+    if (probes.length) {
+      const unsupported = await q.values(sql`
+        with next as materialized (${nextSends}) ${sql.join(probes, sql` union all `)} limit 1`);
+      if (unsupported.length) throw new ApiError("client_outdated");
     }
     const deliveryId = randomUUID();
     await q
@@ -272,8 +283,21 @@ async function claimSends(
     };
     const withContributors = accepts.includes("contributor");
     const budget = byteLimit - clientLineBytes;
+    const context = withPicks
+      ? await loadPicks(ownerId, q, result, newest.id, new Set(go.map(({ send }) => send.id)))
+      : [];
     const bytes = await loadHistory(ownerId, q, result, commentOrders, budget, withContributors);
-    if (withContributors) await loadContributorContext(ownerId, q, result, newest.id, budget - bytes, withPdfPages);
+    const { used, field } = await loadPickContext(ownerId, q, result, context, budget - bytes);
+    if (withContributors)
+      await loadContributorContext(
+        ownerId,
+        q,
+        result,
+        newest.id,
+        budget - bytes - used,
+        withPdfPages,
+        LIMITS.contributorContextBytes - field,
+      );
     return result;
   });
 }
