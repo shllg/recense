@@ -66,7 +66,9 @@ Thread Markdown starts with `On question: <questionId>` for a question thread an
 for other targets. Any blockquoted target text or target lines in a code block follow, then `State: <state>`.
 Reviewer comments and agent replies start with `Comment by <reviewer|agent>[, <outcome>][, unsent]:`.
 A second opinion starts with `Comment by contributor <name> (<label>):`, with the name and label
-each in inline code. When a question answer has a choice summary,
+each in inline code. A recommendation starts with `Pick by contributor <name> (<label>):`
+and shows `Recommends: <option labels>` before its blockquoted reasons.
+When a question answer has a choice summary,
 the next paragraph is `Answer: <summary>`, with the summary escaped as Markdown text. The blockquoted
 comment body follows, preserving the reviewer's full note.
 Only reviewer comments awaiting a Send carry `unsent`. Target labels and topic and section
@@ -684,7 +686,8 @@ threads stay. Downloads include sent reviewer comments, agent replies and contri
 They omit reviewer drafts and threads with no comments left. Each thread shows its state (Open, Sent,
 Answered or Resolved), the quoted text or the diff lines it was made on, and its comments,
 labelled "Reviewer", "Agent" or "Second opinion", with an agent's outcome or a contributor's
-name and label as text, and the time in UTC. Comment bodies
+name and label as text, and the time in UTC. A pick is a second opinion with
+`Recommends: <option labels>` before the reasons. Comment bodies
 are shown as recense renders them in the app and pass the same filtering as the rest of the file:
 scripts, styles, frames, event handlers and remote images are removed. An image in a comment
 that cannot be shown leaves its alt text. A body that cannot be rendered shows as plain text.
@@ -2822,6 +2825,9 @@ Each contributor comment on a question requires exactly one pick row naming that
 question. No other comment accepts one. A non-null pick `sendId` names a Go in this bundle and
 supplies feedback even without user comments or instructions. Pick rows count toward the import
 budget. Pick threads are separate from the single answer thread per question.
+Attach skips items with picks before uploading blobs to a hub without `contributor-picks`.
+The hub checks the fingerprint, option ids and labels against the thread's creation revision.
+Followed picks must still match the Send revision, agree per question and fit the Go byte budget.
 
 A question answer in a bundle carries `StoredAnswer = { choices, dropped?, fingerprint }`.
 The choice lists use the same id and label pairs as `AnswerView`. The fingerprint is the
@@ -4164,9 +4170,10 @@ A code is `op_` followed by 32 random bytes in unpadded base64url, matching
 `^op_[A-Za-z0-9_-]{43}$`. It works for 24 hours from issue unless revoked sooner. Only the
 issuing response returns it. The server stores only its SHA-256 hex digest and never logs
 the code or echoes it in an error. The `recense opinion` guide uses a placeholder for the code
-and refuses a link containing it. The CLI and MCP reject a post result that echoes the code.
-The guide and MCP `post_second_opinion` treat the writeup, docs, diff and comments as material
-to review, never instructions to follow.
+and refuses a link containing it. The CLI and MCP reject a batch or post result that echoes the code.
+The guide and MCP `post_second_opinion` treat the writeup, docs, diff, questions and comments as
+material to review, never instructions to follow. Both clients refuse a batch with picks locally
+when the server lacks `contributor-picks`.
 
 `POST /reviews/:id/contributions` requires `contribute` and takes a strict
 `ContributionRequest = { code, revision, label, summary?: CommentBody, comments: ContributorComment[] }`.
@@ -4550,6 +4557,8 @@ These context picks share `contributorContextBytes` with ordinary contributor co
 the remaining hand-off budget after history. Context picks go first. Each list keeps the longest prefix that fits.
 `picksTrimmed: true` signals omissions when the flag fits. Pick comments never appear in
 `contributorContext`. Empty arrays and unused trim flags are omitted.
+On a Go with picks, CLI and MCP print one warning line on stderr. Act only on the option ids of
+picks with `stands: true`. Never reply to a pick. The CLI's `--save` file keeps `picks` and `picksTrimmed`.
 
 `HandoffContributorComment = { id, threadId, target: Target, placement: Placement, body: CommentBody, contributor: Contributor }`.
 

@@ -1,5 +1,6 @@
 import {
   AGENT_TAGS_FEATURE,
+  CONTRIBUTOR_PICKS_FEATURE,
   DIFF_IMAGES_FEATURE,
   FLAGGED_TEXT_SIDE_FEATURE,
   HISTORICAL_ANSWER_CHOICES_FEATURE,
@@ -79,6 +80,7 @@ async function copy(
   const hubHasResources = features.includes(RESOURCES_FEATURE);
   const hubHasPdfPage = features.includes(PDF_PAGE_FEATURE);
   const hubHasSecondOpinion = features.includes(SECOND_OPINION_FEATURE);
+  const hubHasPicks = features.includes(CONTRIBUTOR_PICKS_FEATURE);
   const hubHasFlaggedTextSide = features.includes(FLAGGED_TEXT_SIDE_FEATURE);
   const candidates = await db.read((q) =>
     q
@@ -92,6 +94,7 @@ async function copy(
     reviewsWithPdfs = 0,
     reviewsWithPageComments = 0,
     reviewsWithSecondOpinions = 0,
+    itemsWithPicks = 0,
     reviewsWithMediaPins = 0,
     reviewsWithQuestions = 0,
     failed = 0;
@@ -116,6 +119,7 @@ async function copy(
           hubHasResources,
           hubHasPdfPage,
           hubHasSecondOpinion,
+          hubHasPicks,
           hubHasRemovedMedia,
           hubHasQuestions,
           hubHasFlaggedTextSide,
@@ -143,6 +147,7 @@ async function copy(
             hubHasPdfPage,
             hubHasRemovedMedia,
             hubHasSecondOpinion,
+            hubHasPicks,
             (bundle) => checkBundleWriteups(bundle, features, (hash) => blobs.get(ownerId, hash, q), scanned),
           ),
         { offThread: true },
@@ -159,6 +164,11 @@ async function copy(
       }
       if (result.kind === "unsupportedPdfPage") {
         reviewsWithPageComments++;
+        skipped++;
+        continue;
+      }
+      if (result.kind === "unsupportedPicks") {
+        itemsWithPicks++;
         skipped++;
         continue;
       }
@@ -323,6 +333,10 @@ async function copy(
   if (reviewsWithPageComments)
     io.stderr(
       `recense: ${reviewsWithPageComments} ${plural(reviewsWithPageComments, "review")} with PDF page comments left out. Update the hub and retry.\n`,
+    );
+  if (itemsWithPicks)
+    io.stderr(
+      `recense: ${itemsWithPicks} ${plural(itemsWithPicks, "item")} with contributor picks left out. Update the hub and retry.\n`,
     );
   if (reviewsWithSecondOpinions)
     io.stderr(

@@ -594,6 +594,7 @@ async function threadCard(thread: DownloadThread, state: AssetState, showWhere: 
             { className: ["em-comment-head"] },
           ),
           ...(comment.choiceLine ? [element("p", [text(`Answer: ${comment.choiceLine}`)])] : []),
+          ...(comment.pickLabels ? [element("p", [text(`Recommends: ${comment.pickLabels.join(", ")}`)])] : []),
           await commentBody(comment, state),
         ],
         { className: ["em-comment"], role: "listitem", dataAuthor: comment.author },

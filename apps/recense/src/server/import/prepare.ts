@@ -14,10 +14,12 @@ import {
   PublishRequest,
   publishItemKind,
   recordingContainerError,
+  tallyPicks,
   writeupIsEmpty,
 } from "@recense/contract";
 import { decodeText } from "@recense/core";
 import { and, eq } from "drizzle-orm";
+import { choicesForWrite } from "../../db/repo/questions.ts";
 import {
   blobs,
   changedBlocks as changedTable,
@@ -26,7 +28,7 @@ import {
 } from "../../db/schema.ts";
 import type { AppDeps } from "../app.ts";
 import { ApiError } from "../http/errors.ts";
-import { answerReserve, commentTargetReserve, envelopeBytes, jsonBytes } from "../mailbox/payload.ts";
+import { answerReserve, commentTargetReserve, envelopeBytes, jsonBytes, pickReserve } from "../mailbox/payload.ts";
 import { yieldToLoop } from "../pacing.ts";
 import { changeWork, type PreviousDocRow } from "../publish/changed.ts";
 import { countDiffFiles, createDiffCountBudget } from "../publish/counts.ts";
@@ -151,6 +153,8 @@ export async function prepareImport(
   const counted = new Map<string, Awaited<ReturnType<typeof countDiffFiles>>>();
   try {
     const targetReserves = new Map<string, number>();
+    const pickBudgets = new Map<string, number>();
+    const answered = new Set<string>();
     let checkedComments = 0;
     for (const send of bundle.sends) {
       let bytes = envelopeBytes + (send.instruction?.trim() ? jsonBytes(send.instruction) + 1 : 0);
@@ -164,7 +168,17 @@ export async function prepareImport(
         }
         bytes += targetBytes + jsonBytes(comment.body) - 2 + answerReserve(comment.body, comment.answer);
         if (bytes > LIMITS.handoffBytes) throw new ApiError("too_large");
+        if (index.picksBySend.size && comment.answer && thread.target.kind === "question")
+          answered.add(`${send.revisionId}:${thread.target.questionId}`);
         if (++checkedComments % 500 === 0) await yieldToLoop("import-prepare-comments");
+      }
+      const followed = index.picksBySend.get(send.id);
+      if (followed) {
+        // A later answer may override a pick. An earlier revision's answer doesn't block it.
+        for (const [id, group] of Map.groupBy(followed, (pick) => pick.questionId))
+          if (answered.has(`${send.revisionId}:${id}`) || !tallyPicks(group).agreed)
+            throw new ApiError("invalid_request");
+        pickBudgets.set(send.id, LIMITS.handoffBytes - bytes);
       }
     }
     let previous: { renderedBlob: string; docs: PreviousDocRow[] } | undefined;
@@ -352,7 +366,57 @@ export async function prepareImport(
     const optionKey = (questionId: string, { id, label }: QuestionRow["options"][number]) =>
       JSON.stringify([questionId, id, label]);
     const unmatched = new Set<string>();
+    const pickThreads = new Set<string>();
     for (const comment of bundle.comments) {
+      const pick = index.picksByComment.get(comment.id);
+      if (pick) {
+        const thread = index.threads.get(comment.threadId);
+        const created = thread && index.revisions.get(thread.createdRevisionId)?.row;
+        const question =
+          created && rendered.get(created.id)?.questionSet?.rows.find((q) => q.questionId === pick.questionId);
+        const selected =
+          question &&
+          choicesForWrite(
+            question,
+            pick.choices.map(({ id }) => id),
+          );
+        if (
+          !thread ||
+          !created ||
+          !question ||
+          !selected ||
+          selected.fingerprint !== pick.fingerprint ||
+          selected.choices.some(({ label }, i) => label !== pick.choices[i]?.label) ||
+          pickThreads.has(thread.id)
+        )
+          throw new ApiError("invalid_request");
+        pickThreads.add(thread.id);
+        if (pick.sendId !== null) {
+          const send = index.sends.get(pick.sendId);
+          const sentOn = send && index.revisions.get(send.revisionId)?.row;
+          const sentQuestion =
+            sentOn && rendered.get(sentOn.id)?.questionSet?.rows.find((q) => q.questionId === pick.questionId);
+          const person = comment.contributorId && index.contributors.get(comment.contributorId);
+          if (!person || !sentOn || created.seq > sentOn.seq || sentQuestion?.fingerprint !== pick.fingerprint)
+            throw new ApiError("invalid_request");
+          const remaining =
+            (pickBudgets.get(pick.sendId) ?? 0) -
+            pickReserve({
+              ...pick,
+              id: comment.id,
+              threadId: thread.id,
+              state: thread.state,
+              contributor: { name: person.name, label: person.label },
+              prompt: question.prompt,
+              type: question.type,
+              questionChanged: false,
+              reasonBytes: jsonBytes(comment.body) - 2,
+            });
+          if (remaining < 0) throw new ApiError("too_large");
+          pickBudgets.set(pick.sendId, remaining);
+        }
+        continue;
+      }
       const answer = comment.answer;
       if (!answer) continue;
       const target = index.threads.get(comment.threadId)?.target;
@@ -400,7 +464,7 @@ export async function prepareImport(
       if (!(await deps.blobs.hasContent(ownerId, hash, sizes.get(hash) ?? 0))) throw new ApiError("blob_missing");
     }
     checkImportSignal(signal);
-    return { staged, holds, rendered, empty, decisionCounts, counted, placements, changedBlocks };
+    return { staged, holds, rendered, empty, decisionCounts, counted, placements, changedBlocks, pickThreads };
   } catch (error) {
     deps.blobs.release(holds);
     throw error;

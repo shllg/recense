@@ -282,7 +282,7 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
         await insert(t.docAssets, bundle.docAssets, (r) => ({ ...r, ownerId }));
         await insert(t.changedBlocks, prepared.changedBlocks, (r) => ({ ...r, ownerId }));
         await insert(t.threads, bundle.threads, (r) => ({
-          questionId: r.target.kind === "question" ? r.target.questionId : null,
+          questionId: r.target.kind === "question" && !prepared.pickThreads.has(r.id) ? r.target.questionId : null,
           ...r,
           ownerId,
           createdAt: at(r.createdAt),
@@ -324,6 +324,7 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
           createdAt: at(r.createdAt),
           updatedAt: at(r.updatedAt),
         }));
+        await insert(t.picks, bundle.picks ?? [], (row) => ({ ...row, ownerId, reviewId: bundle.review.id }));
         const newest = bundle.revisions.reduce((a, b) => (a.seq > b.seq ? a : b));
         const latestSet = prepared.rendered.get(newest.id)?.questionSet;
         if (latestSet) await pruneDraftChoices(ownerId, q, bundle.review.id, latestSet.rows);

@@ -43,6 +43,7 @@ import {
   contributors,
   docAssets,
   files,
+  picks,
   placements,
   repos,
   reviews,
@@ -330,6 +331,7 @@ async function revisionDownload(
         contributor: contributorFields,
         body: comments.body,
         answer: comments.answer,
+        pickChoices: picks.choices,
         questionId: threads.questionId,
         sendRevision: sends.revisionId,
         outcome: comments.outcome,
@@ -338,6 +340,7 @@ async function revisionDownload(
       })
       .from(comments)
       .leftJoin(contributors, commentContributor(ownerId, reviewId))
+      .leftJoin(picks, and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId), eq(picks.commentId, comments.id)))
       .leftJoin(sends, and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId), eq(sends.id, comments.sendId)))
       .innerJoin(
         threads,
@@ -382,6 +385,7 @@ async function revisionDownload(
       list.push({
         author: row.author,
         ...(row.contributor && { contributor: row.contributor }),
+        ...(row.pickChoices && { pickLabels: row.pickChoices.map(({ label }) => label) }),
         sent: row.sendId !== null,
         body: row.body,
         choiceLine:

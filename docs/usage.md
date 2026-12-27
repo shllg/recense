@@ -441,12 +441,30 @@ The separate +N count shows visible second opinions.
 - Open the contributor count at the top of **Comments** to **Hide** or **Show** a contributor
   across this item in this browser. A direct link still opens the thread. **Delete all…**
   permanently removes that contributor's comments on this item, including dismissed ones.
+  Picks you followed in a Send stay.
   Your own saved replies stay. If a thread disappears while you have a draft reply,
   **Unsaved comments** in **Comments** keeps the text with **Copy text** and **Discard**.
 
-When you press **Send**, the author agent acts only on your own comments and instructions.
+When you press **Send**, the author agent acts on your comments, instructions and any picks you follow.
 A comment you replied to goes with your reply. Dismissed comments stay out. Other second
 opinions go along as context, even if you hid them.
+
+### Ask another agent to recommend options
+
+On an Ask, paste the second-opinion command into another project's session.
+Add a prompt that says what to check.
+
+```text prompt
+Check how the warehouse imports orders. Should the shop retry a failed export within the hour?
+Pick Yes or No on the Ask and cite the code that handles duplicate orders.
+Skip questions the warehouse can't help with.
+```
+
+Each pick shows the contributor's recommendation and reasons. The question stays open.
+You can take one contributor's picks as answer drafts, edit them and send your answers.
+For an unanswered question, you can follow agreed picks on Send or leave it open.
+If picks disagree, answer the question yourself or leave it open. A changed question needs a fresh pick.
+The author agent acts only on the options you let stand. The reasons stay context.
 
 ## Tag items for later
 

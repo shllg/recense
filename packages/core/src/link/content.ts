@@ -1,4 +1,5 @@
 import type {
+  AnswerView,
   CommentAuthor,
   Contributor,
   LinkRead,
@@ -53,13 +54,14 @@ export function threadTargetMarkdown(
 type ThreadComment = {
   author: CommentAuthor;
   contributor?: Contributor | null;
+  pickChoices?: AnswerView["choices"] | null;
   outcome: Outcome | null;
   sendId: string | null;
   body: string;
 };
 
 export function threadCommentParts(comment: ThreadComment, choiceLine?: string, mode: "item" | "spot" = "item") {
-  const { contributor } = comment;
+  const { contributor, pickChoices } = comment;
   const author =
     comment.author === "contributor" && contributor
       ? `contributor ${inlineCode(singleLine(contributor.name))} (${inlineCode(contributor.label)})`
@@ -67,11 +69,12 @@ export function threadCommentParts(comment: ThreadComment, choiceLine?: string, 
         ? "reviewer"
         : comment.author;
   const labels = [author, comment.outcome, comment.author === "user" && comment.sendId === null ? "unsent" : null];
-  const selection = choiceLine
-    ? `Answer: ${singleLine(choiceLine).replace(/[\\`*_{}[\]()<>#!|&~]/gu, "\\$&")}\n\n`
+  const choices = pickChoices?.map(({ label }) => label).join(", ") ?? choiceLine;
+  const selection = choices
+    ? `${pickChoices ? "Recommends" : "Answer"}: ${singleLine(choices).replace(/[\\`*_{}[\]()<>#!|&~]/gu, "\\$&")}\n\n`
     : "";
   const body = mode === "item" ? blockquote(selection + comment.body) : selection + blockquote(comment.body);
-  return { lead: `Comment by ${labels.filter(Boolean).join(", ")}:`, body };
+  return { lead: `${pickChoices ? "Pick" : "Comment"} by ${labels.filter(Boolean).join(", ")}:`, body };
 }
 
 export function threadCommentMarkdown(comment: ThreadComment, choiceLine?: string) {

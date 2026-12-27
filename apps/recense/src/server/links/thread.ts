@@ -18,7 +18,7 @@ import {
 import { and, eq, gt, sql } from "drizzle-orm";
 import { readHandoffAnswers } from "../../db/repo/questions.ts";
 import { commentContributor, commentOrder, contributorFields } from "../../db/repo/thread-access.ts";
-import { comments, contributors, placements, revisions, threads } from "../../db/schema.ts";
+import { comments, contributors, picks, placements, revisions, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
 import { type ReadContext, type Revision, readTopic, writeupBytes } from "./sources.ts";
 
@@ -118,6 +118,7 @@ export async function readThread(
       .select({
         body: comments.body,
         answer: comments.answer,
+        pickChoices: picks.choices,
         author: comments.author,
         contributor: contributorFields,
         outcome: comments.outcome,
@@ -127,6 +128,7 @@ export async function readThread(
       })
       .from(comments)
       .leftJoin(contributors, commentContributor(ownerId, reviewId))
+      .leftJoin(picks, and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId), eq(picks.commentId, comments.id)))
       .where(
         and(
           eq(comments.ownerId, ownerId),

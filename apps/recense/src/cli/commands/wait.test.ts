@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { CONTRIBUTOR_CONTEXT_FEATURE, LEASE_SECONDS, PDF_PAGE_FEATURE, type WaitResult } from "@recense/contract";
+import {
+  CONTRIBUTOR_CONTEXT_FEATURE,
+  CONTRIBUTOR_PICKS_FEATURE,
+  LEASE_SECONDS,
+  PDF_PAGE_FEATURE,
+  type WaitResult,
+} from "@recense/contract";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { run } from "../../main.ts";
 import { createToken } from "../../server/auth/tokens.ts";
@@ -13,6 +19,7 @@ const reviewId = randomUUID();
 const approve: WaitResult = { kind: "approve", reviewId, deliveryId: randomUUID(), revision: 1 };
 
 test.each([
+  { features: [CONTRIBUTOR_PICKS_FEATURE], accepts: ["closed", "picks"] },
   { features: [PDF_PAGE_FEATURE, CONTRIBUTOR_CONTEXT_FEATURE], accepts: ["closed", "pdf-page", "contributor"] },
   { features: [PDF_PAGE_FEATURE], accepts: ["closed", "pdf-page"] },
   { features: [CONTRIBUTOR_CONTEXT_FEATURE], accepts: ["closed", "contributor"] },

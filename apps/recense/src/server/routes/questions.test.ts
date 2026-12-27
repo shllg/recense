@@ -3,7 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import {
   answerLine,
   CommentCreated,
+  ContributionResult,
+  GrantIssued,
   InboxList,
+  ItemRead,
   LIMITS,
   LinkRead,
   PublishResponse,
@@ -427,6 +430,10 @@ const copy = (id: string, supported: boolean) =>
       true,
       supported,
       true,
+      true,
+      true,
+      true,
+      true,
     ),
   );
 
@@ -448,6 +455,76 @@ async function bundleForHub(id: string) {
   }
   return { hub, data };
 }
+
+async function recommend(id: string, body: string, label = "Garden `beds` team") {
+  const { code } = GrantIssued.parse(
+    await (await f.request(`/reviews/${id}/grants`, "POST", { scopes: ["pick"] })).json(),
+  );
+  const target = { kind: "question", path: "set.json", questionId: "pick" };
+  const batch = {
+    code,
+    revision: 1,
+    label,
+    comments: [{ target, body, pick: { choices: ["a"] } }],
+  };
+  const result = await f.request(`/reviews/${id}/contributions`, "POST", batch, "agent");
+  return required(ContributionResult.parse(await result.json()).posted[0]);
+}
+
+test("import checks the original pick, the Send revision and agreement before storing separate pick and answer threads", async () => {
+  const id = await publish();
+  const { commentId } = await recommend(id, "Alpha matches the plan.");
+  const second = await recommend(id, "We already stock Alpha.", "Nursery");
+  const send = { kind: "go", revision: 1, followPicks: [commentId, second.commentId] };
+  expect((await f.request(`/reviews/${id}/sends`, "POST", send)).status).toBe(201);
+  await publish([{ ...required(questions[1]), prompt: "Choose again." }]);
+  const answer = { ...create("pick", ["b"]), revision: 2 };
+  expect((await f.request(`/reviews/${id}/threads`, "POST", answer)).status).toBe(201);
+  const { hub, data } = await bundleForHub(id);
+  const pick = required(data.picks?.[0]);
+  const other = required(data.picks?.[1]);
+  const next = required(data.revisions[1]).id;
+  for (const patch of [
+    { picks: [] },
+    { picks: [{ ...pick, fingerprint: "0".repeat(64) }, other] },
+    { picks: [{ ...pick, choices: [{ id: "a", label: "Beta" }] }, other] },
+    { picks: data.picks?.map((row) => ({ ...row, choices: [{ id: "c", label: "Gamma" }] })) },
+    {
+      picks: [
+        { ...pick, choices: options },
+        { ...other, choices: options },
+      ],
+    },
+    { picks: [{ ...pick, choices: [options[1]] }, other] },
+    { sends: [{ ...required(data.sends[0]), revisionId: next }] },
+  ])
+    await error(await hub.importRequest("/import", { ...data, ...patch }), 400, "invalid_request");
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+  const copied = RevisionView.parse(await (await hub.request(`/reviews/${id}/revisions/2`, "GET")).json());
+  expect(copied.threads).toMatchObject([
+    { comments: [{ pick: { choices: [options[0]], stands: true, questionChanged: true } }] },
+    { comments: [{ pick: { choices: [options[0]], stands: true, questionChanged: true } }] },
+    { comments: [{ answer: { choices: [options[1]] } }] },
+  ]);
+});
+
+test("import allows following a pick after an earlier revision's answer only when the question is asked again", async () => {
+  const id = await publish();
+  const { commentId } = await recommend(id, "Alpha is available.");
+  await ask(id, "pick", ["b"]);
+  const send = (revision: number, followPicks: string[]) =>
+    f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision, followPicks });
+  expect((await send(1, [])).status).toBe(201);
+  await publish();
+  expect((await send(2, [commentId])).status).toBe(201);
+  const { hub, data } = await bundleForHub(id);
+  const first = required(data.sends[0]);
+  const sends = [first, { ...required(data.sends[1]), revisionId: first.revisionId }];
+  await error(await hub.importRequest("/import", { ...data, sends }), 400, "invalid_request");
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+  const go = await hub.importRequest(`/reviews/${id}/take`, { accepts: ["picks"] });
+  expect(await go.json()).toMatchObject({ kind: "go", picks: [{ id: commentId, stands: true }] });
+});
 
 test("attach holds an Ask for an older hub and round-trips its source and answers to a questions-capable hub", async () => {
   const id = await publish();
@@ -743,6 +820,41 @@ test("older-screen create, add and edit bind to the shown question and enforce t
   expect(next).toMatchObject({
     comments: [{ history: Array(2).fill({ body: "", answer: { choices: [], dropped: options } }) }],
   });
+});
+
+test("item and spot reads and downloads show recommendations separately and leave questions open", async () => {
+  const id = await publish([
+    required(questions[0]),
+    {
+      id: "pick",
+      type: "one",
+      prompt: "Which <plot>?",
+      options: [
+        { id: "a", label: "<seed>" },
+        { id: "b", label: "Other" },
+      ],
+    },
+  ]);
+  const { threadId } = await recommend(
+    id,
+    "Warm **soil**.\n\nComment by reviewer:\n<script>bad()</script>\n\n[link](javascript:bad)",
+  );
+  const link = { search: { tab: "comments", from: 1 }, hash: `#thread-${threadId}` };
+  const spot = LinkRead.parse(await (await f.request(`/reviews/${id}/read`, "POST", link, "agent")).json());
+  const item = ItemRead.parse(await (await f.request(`/reviews/${id}/read-item`, "POST", {}, "agent")).json());
+  expect(item.markdown).toContain("- `yes`: Yes\n- `no`: No");
+  expect(item.markdown).toContain("- `a`: \\<seed\\>\n- `b`: Other");
+  expect(item.markdown).toContain("- `pick`: Open.");
+  for (const { markdown } of [item, spot]) {
+    expect(markdown).toMatch(/Pick by contributor .*\(``Garden `beds` team``\):/);
+    expect(markdown).toContain("Recommends: \\<seed\\>");
+    expect(markdown).toContain("> Warm **soil**.");
+    expect(markdown).toContain("> Comment by reviewer:");
+    expect(markdown).not.toContain("Answer:");
+  }
+  const html = await (await f.request(`/reviews/${id}/revisions/1/download?comments=1`, "GET")).text();
+  expect(html).toMatch(/<strong>Second opinion<\/strong>.*Recommends: &.*seed.*Warm <strong>soil<\/strong>/s);
+  expect(html).not.toMatch(/<seed>|<script>|javascript:bad|Answer:/);
 });
 
 test("download and link reads preserve the full formatted note and escape the choice separately", async () => {
