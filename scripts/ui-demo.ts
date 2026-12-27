@@ -24,6 +24,7 @@ import { api, createSealedLifecycle } from "./screenshots/sealed.ts";
 import { worktreePort } from "./ui-browser-mcp.ts";
 import { seedAddressed } from "./ui-demo-addressed.ts";
 import { seedContributors } from "./ui-demo-contributors.ts";
+import { seedPicks } from "./ui-demo-picks.ts";
 import { seedRecordings } from "./ui-demo-recordings.ts";
 import { seedShots } from "./ui-demo-shots.ts";
 
@@ -480,10 +481,10 @@ type UiRound = (context: Parameters<DemoRound>[0]) => Promise<UiRoundResult>;
 
 export function startRound(
   agentTags: boolean, pdfs = false, asks = false, recordings = false, shots = false, addressed = false,
-  contributors = false,
+  contributors = false, picks = false,
   steps = {
     playRound, makeReviewer, seedAgentTags, seedIssueReview, seedAskReview, seedPdfReview, seedRecordings, seedShots,
-    seedAddressed, seedContributors,
+    seedAddressed, seedContributors, seedPicks,
   },
 ): UiRound {
   return async (context) => {
@@ -492,6 +493,7 @@ export function startRound(
     const tags = agentTags ? await steps.seedAgentTags(context, reviewer) : undefined;
     const issueReviewId = await steps.seedIssueReview(context, reviewer);
     const askReviewId = asks ? await steps.seedAskReview(context, reviewer) : undefined;
+    if (picks && askReviewId) await steps.seedPicks(context, reviewer, askReviewId);
     const pdfReviewId = pdfs ? await steps.seedPdfReview(context) : undefined;
     const recordingReviews = recordings ? await steps.seedRecordings(context) : undefined;
     const shotReviews = shots ? await steps.seedShots(context) : undefined;
@@ -846,19 +848,20 @@ export function demoCommand(args: string[]) {
   if (command === "start" && options.size === flags.length &&
       flags.every((flag) =>
         flag === "--agent-tags" || flag === "--pdfs" || flag === "--asks" || flag === "--recordings" ||
-        flag === "--shots" || flag === "--addressed" || flag === "--contributors"))
+        flag === "--shots" || flag === "--addressed" || flag === "--contributors" || flag === "--picks"))
     return {
       command, agentTags: options.has("--agent-tags"), pdfs: options.has("--pdfs"),
-      asks: options.has("--asks"), recordings: options.has("--recordings"), shots: options.has("--shots"),
+      asks: options.has("--asks") || options.has("--picks"), picks: options.has("--picks"),
+      recordings: options.has("--recordings"), shots: options.has("--shots"),
       addressed: options.has("--addressed"), contributors: options.has("--contributors"),
     };
   if (args.length === 1 && (command === "rebuild" || command === "pair" || command === "stop"))
     return {
       command, agentTags: false, pdfs: false, asks: false, recordings: false, shots: false,
-      addressed: false, contributors: false,
+      addressed: false, contributors: false, picks: false,
     };
   throw new UsageError(
-    "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--asks] [--recordings] [--shots] [--addressed] [--contributors] | rebuild | pair | stop>",
+    "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--asks] [--recordings] [--shots] [--addressed] [--contributors] [--picks] | rebuild | pair | stop>",
   );
 }
 
@@ -888,9 +891,9 @@ export function startLines(demo: UiRoundResult & { origin: string }): string[] {
 
 if (import.meta.main) {
   try {
-    const { command, agentTags, pdfs, asks, recordings, shots, addressed, contributors } = demoCommand(process.argv.slice(2));
+    const { command, agentTags, pdfs, asks, recordings, shots, addressed, contributors, picks } = demoCommand(process.argv.slice(2));
     if (command === "start") {
-      const demo = await startDemo(checkout, startRound(agentTags, pdfs, asks, recordings, shots, addressed, contributors));
+      const demo = await startDemo(checkout, startRound(agentTags, pdfs, asks, recordings, shots, addressed, contributors, picks));
       console.log(startLines(demo).join("\n"));
     } else if (command === "rebuild") console.log(await rebuild(checkout));
     else if (command === "stop") await stop(checkout);

@@ -15,6 +15,7 @@ import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pdfInfo } from "../apps/recense/src/server/publish/pdf-info.ts";
 import { PublishManifest } from "../packages/contract/src/manifest.ts";
+import { ContributionBatch } from "../packages/contract/src/second-opinion.ts";
 import { CreateThreadRequest } from "../packages/contract/src/thread.ts";
 import type { RevisionView } from "../packages/contract/src/views.ts";
 import type { DemoRound, playRound } from "./screenshots/demo.ts";
@@ -25,6 +26,7 @@ import {
 } from "./ui-demo.ts";
 import { seedAddressed } from "./ui-demo-addressed.ts";
 import { seedContributors } from "./ui-demo-contributors.ts";
+import { seedPicks } from "./ui-demo-picks.ts";
 import { seedShots } from "./ui-demo-shots.ts";
 
 const recense = join(import.meta.dirname, "..", "apps", "recense");
@@ -34,12 +36,13 @@ test("only start accepts the optional demo seeds, separately or together", () =>
   for (const command of ["start", "rebuild", "pair", "stop"])
     assert.deepEqual(demoCommand([command]), {
       command, agentTags: false, pdfs: false, asks: false, recordings: false, shots: false,
-      addressed: false, contributors: false,
+      addressed: false, contributors: false, picks: false,
     });
   for (const flags of [
     ["--agent-tags"], ["--pdfs"], ["--asks"], ["--recordings"], ["--shots"],
     ["--addressed"], ["--addressed", "--shots"],
     ["--contributors"], ["--contributors", "--addressed"],
+    ["--picks"], ["--picks", "--asks"], ["--picks", "--contributors"],
     ["--pdfs", "--agent-tags"], ["--agent-tags", "--pdfs"], ["--asks", "--agent-tags"],
     ["--pdfs", "--asks"], ["--recordings", "--pdfs"], ["--agent-tags", "--recordings"], ["--recordings", "--asks"],
     ["--shots", "--recordings"], ["--asks", "--shots"],
@@ -53,7 +56,8 @@ test("only start accepts the optional demo seeds, separately or together", () =>
   ])
     assert.deepEqual(demoCommand(["start", ...flags]), {
       command: "start", agentTags: flags.includes("--agent-tags"), pdfs: flags.includes("--pdfs"),
-      asks: flags.includes("--asks"), recordings: flags.includes("--recordings"), shots: flags.includes("--shots"),
+      asks: flags.includes("--asks") || flags.includes("--picks"), picks: flags.includes("--picks"),
+      recordings: flags.includes("--recordings"), shots: flags.includes("--shots"),
       addressed: flags.includes("--addressed"), contributors: flags.includes("--contributors"),
     });
   for (const args of [
@@ -66,18 +70,19 @@ test("only start accepts the optional demo seeds, separately or together", () =>
     ["rebuild", "--shots"], ["pair", "--shots"], ["stop", "--shots"],
     ["start", "--addressed", "--addressed"], ["start", "--addressed", "--other"],
     ["rebuild", "--addressed"], ["pair", "--addressed"], ["stop", "--addressed"],
+    ["start", "--picks", "--picks"], ["rebuild", "--picks"], ["pair", "--picks"], ["stop", "--picks"],
     ["start", "--contributors", "--contributors"], ["start", "--contributors", "--other"],
     ["rebuild", "--contributors"], ["pair", "--contributors"], ["stop", "--contributors"],
     ["rebuild", "--recordings"], ["pair", "--recordings"], ["stop", "--recordings"],
   ]) {
     assert.throws(() => demoCommand(args), {
       message:
-        "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--asks] [--recordings] [--shots] [--addressed] [--contributors] | rebuild | pair | stop>",
+        "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--asks] [--recordings] [--shots] [--addressed] [--contributors] [--picks] | rebuild | pair | stop>",
     });
   }
 });
 
-for (const [agentTags, pdfs, asks, recordings, expectedCalls, shots = false, addressed = false, contributors = false] of [
+for (const [agentTags, pdfs, asks, recordings, expectedCalls, shots = false, addressed = false, contributors = false, picks = false] of [
   [false, false, false, false, ["base", "reviewer", "issues"]],
   [true, false, false, false, ["base", "reviewer", "tags", "issues"]],
   [false, true, false, false, ["base", "reviewer", "issues", "pdfs"]],
@@ -98,12 +103,13 @@ for (const [agentTags, pdfs, asks, recordings, expectedCalls, shots = false, add
   [true, true, true, true, ["base", "reviewer", "tags", "issues", "asks", "pdfs", "recordings", "shots"], true],
   [false, false, false, false, ["base", "reviewer", "issues", "addressed"], false, true],
   [false, false, false, false, ["base", "reviewer", "issues", "contributors"], false, false, true],
+  [false, false, true, false, ["base", "reviewer", "issues", "asks", "picks"], false, false, false, true],
   [true, true, true, true, [
     "base", "reviewer", "tags", "issues", "asks", "pdfs", "recordings", "shots", "addressed", "contributors",
   ], true, true, true],
 ] as const) {
   const label = `agentTags=${agentTags}, pdfs=${pdfs}, asks=${asks}, recordings=${recordings}, ` +
-    `shots=${shots}, addressed=${addressed}, contributors=${contributors}`;
+    `shots=${shots}, addressed=${addressed}, contributors=${contributors}, picks=${picks}`;
   test(`start seed order with ${label}`, async () => {
     const calls: string[] = [];
     const context = {} as Parameters<DemoRound>[0];
@@ -112,7 +118,7 @@ for (const [agentTags, pdfs, asks, recordings, expectedCalls, shots = false, add
     const tags = { agentItem: "agent-item", sharedItem: "shared-item" };
     const recordingReviews = { writeupReviewId: "recording-writeup", docReviewId: "recording-doc" };
     const shotReviews = { writeupReviewId: "shots-writeup", docReviewId: "shots-doc" };
-    const round = startRound(agentTags, pdfs, asks, recordings, shots, addressed, contributors, {
+    const round = startRound(agentTags, pdfs, asks, recordings, shots, addressed, contributors, picks, {
       async playRound(received) {
         calls.push("base");
         assert.equal(received, context);
@@ -140,6 +146,12 @@ for (const [agentTags, pdfs, asks, recordings, expectedCalls, shots = false, add
         assert.equal(received, context);
         assert.equal(review, reviewer);
         return "ask-review";
+      },
+      async seedPicks(received, review, reviewId) {
+        calls.push("picks");
+        assert.equal(received, context);
+        assert.equal(review, reviewer);
+        assert.equal(reviewId, "ask-review");
       },
       async seedPdfReview(received) {
         calls.push("pdfs");
@@ -839,6 +851,43 @@ test("the sealed demo places two contributors' comments and one owner's note", {
   }
 });
 
+test("the picks seed posts three opinions on the same Ask with a pick code", async (t) => {
+  const sealedRoot = mkdtempSync(join(tmpdir(), "recense-picks-test-"));
+  t.after(() => rmSync(sealedRoot, { recursive: true, force: true }));
+  const batches: ContributionBatch[] = [];
+  const context = {
+    sealedRoot,
+    server: {
+      async cli(args: string[]) {
+        assert.deepEqual(args.slice(0, 5), ["opinion", "/r/export", "--code", "test-code", "--post"]);
+        const file = args[5];
+        assert(file);
+        const batch = ContributionBatch.parse(JSON.parse(readFileSync(file, "utf8")));
+        batches.push(batch);
+        return JSON.stringify({ posted: batch.comments.map((_, at) => ({ at })), refused: [] });
+      },
+    },
+  };
+  await seedPicks(context, async (method, path, body) => {
+    assert.equal(method, "POST");
+    assert.equal(path, "/api/v1/reviews/export/grants");
+    assert.deepEqual(body, { scopes: ["comment", "pick"] });
+    return { code: "test-code" };
+  }, "export");
+  assert.equal(new Set(batches.map(({ label }) => label)).size, 3);
+  const picks = batches.flatMap(({ revision, comments }) => comments.map(({ target, pick }) => {
+    assert.equal(revision, 2);
+    assert(target.kind === "question" && pick);
+    assert.equal(target.path, "questions.json");
+    return [target.questionId, ...pick.choices.toSorted()];
+  }));
+  assert.deepEqual(picks.sort(), [
+    ["export-columns", "branch", "title"], ["export-columns", "branch", "title"],
+    ["export-format", "csv"], ["export-format", "csv"], ["export-format", "json"],
+    ["export-next", "yes"], ["export-next", "yes"], ["export-next", "yes"],
+  ]);
+});
+
 test("the sealed demo keeps answered threads for changed and dropped Ask questions", { timeout: 60_000 }, async (t) => {
   const demo = await startTestDemo(t, async (context) => {
     const reviewer = await demoTestReviewer(context);
@@ -870,6 +919,12 @@ test("the sealed demo keeps answered threads for changed and dropped Ask questio
       assert.equal(agent.outcome, "explained");
       assert.equal(agent.body, reply);
     }
+    await seedPicks(context, reviewer, askReviewId);
+    const seeded = await reviewer("GET", `${review}/revisions/2`) as RevisionView;
+    const picks = seeded.threads.flatMap(({ comments }) => comments.filter(({ pick }) => pick));
+    assert.equal(picks.length, 8);
+    assert.equal(new Set(picks.map(({ contributor }) => contributor?.label)).size, 3);
+    assert.deepEqual(seeded.questionSet, second.questionSet);
     return { reviewId: askReviewId, askReviewId };
   });
   try {
