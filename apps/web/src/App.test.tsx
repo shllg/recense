@@ -5332,7 +5332,8 @@ test("Take writes one contributor's picks as answer drafts across cards and stay
     postPick("start", "Pine", ["no"]);
     picks.push(postPick("water", "Bee").id);
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Reasons" }));
+  const reasons = await screen.findByRole("button", { name: "Reasons" });
+  fireEvent.click(reasons);
   fetchMock.mockImplementationOnce(async (path, init) => {
     expect(path).toBe(`/api/v1/reviews/${id}/picks/take`);
     expect(init?.method).toBe("POST");
@@ -5341,8 +5342,13 @@ test("Take writes one contributor's picks as answer drafts across cards and stay
     review = { ...review, unsentCount: 2 };
     return Response.json({ taken: 2 });
   });
-  fireEvent.click(askButton("Take Bee's picks"));
+  const take = askButton("Take Bee's picks");
+  take.focus();
+  using focus = vi.spyOn(reasons, "focus");
+  fireEvent.click(take);
   await screen.findByText("Saved 2 answer drafts.");
+  expect(document.activeElement).toBe(reasons);
+  expect(focus).not.toHaveBeenCalledWith(expect.objectContaining({ preventScroll: true }));
   expect(askButton("Yes").getAttribute("aria-pressed")).toBe("true");
   expect(screen.queryByRole("button", { name: /Take .*picks/ })).toBeNull();
   expect(askButton("Send 2 answers").disabled).toBe(false);
@@ -5608,7 +5614,9 @@ test("a followed pick in Comments keeps View question without Dismiss or the res
   const { writes } = openAsk(1280, "?tab=comments", ({ postPick }) => {
     postPick("water", "Bee").pick.stands = true;
   });
-  const link = await screen.findByRole("button", { name: "View question" });
+  const group = within(await screen.findByRole("region", { name: "Questions" }));
+  const link = group.getByRole("button", { name: "View question" });
+  expect(group.getByText("You followed this")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Dismiss|Resolve/ })).toBeNull();
   link.focus();
   expect(fireEvent.keyDown(link, { key: "r" })).toBe(true);
@@ -8692,6 +8700,7 @@ test.each([true, false])("Delete all confirms one contributor and preserves repl
   fireEvent.click(within(row).getByRole("button", { name: "Delete all…" }));
   const dialog = await screen.findByRole("alertdialog", { name: /Delete all comments/ });
   expect(dialog.textContent).toContain("Your own replies stay");
+  expect(dialog.textContent).toContain("Picks you followed stay.");
   expect(dialog.textContent).toContain("Workshop calls itself “Routes”");
   expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);

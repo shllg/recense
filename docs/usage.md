@@ -468,7 +468,7 @@ If picks disagree, answer the question yourself or leave it open. A changed ques
 Before approving a review, send the picks you chose to follow or choose **Leave open**.
 After Send you can change your decision by answering the question. Followed picks stay in Comments
 without **Dismiss**.
-The author agent acts only on the options you let stand. The reasons stay context.
+The author agent acts only on the options you followed or answered. The reasons stay context.
 
 ## Tag items for later
 
