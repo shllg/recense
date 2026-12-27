@@ -6,7 +6,7 @@ import { mutationMessage } from "../../api/mutations.ts";
 import { useCommentOffers } from "../../lib/comment-offer.tsx";
 import { plural } from "../../lib/count.ts";
 import { clearDraft, saveDraft } from "../../lib/drafts.ts";
-import { feedbackCount } from "../../lib/questions.ts";
+import { feedbackCount, picksOnQuestions, sendLabel } from "../../lib/questions.ts";
 import { useReviewSend } from "../../lib/use-review-send.ts";
 import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -87,6 +87,7 @@ export function SendBar({
     storageKey,
     instruction,
     unsavedCount,
+    pickCount,
     commentSaving,
     unavailable,
     olderReason,
@@ -134,7 +135,13 @@ export function SendBar({
   const {
     state: { offer },
   } = useCommentOffers();
-  const empty = unsentCount === 0 && instruction.length === 0 && unsavedCount === 0 && !commentSaving && !retryFeedback;
+  const empty =
+    unsentCount === 0 &&
+    !pickCount &&
+    instruction.length === 0 &&
+    unsavedCount === 0 &&
+    !commentSaving &&
+    !retryFeedback;
   const showBar = !slot || !empty || opened || !!mutation.error;
   const canClose = !!slot && empty && (opened || !!mutation.error);
   useEffect(() => {
@@ -215,7 +222,7 @@ export function SendBar({
   const [approvedHere, setApprovedHere] = useState(false);
   const showBarReason =
     !!retryFeedback || (phone ? !!(unsavedReason || retiredReason) : !!unsavedReason && !retiredReason && !offer);
-  const commentCount = feedbackCount(unsentCount, unsentAnswers);
+  const label = sendLabel(unsentCount, unsentAnswers, pickCount, "Send instructions");
   const changeInstruction = (value: string) => {
     if (readOnly) return;
     if (slot) setOpened(true);
@@ -336,7 +343,7 @@ export function SendBar({
       <span
         className={cn(
           "flex items-center gap-1.5 text-13 font-semibold leading-[1.2] text-fg-1",
-          !(phone && unsentAnswers) && "whitespace-nowrap",
+          !(phone && (unsentAnswers || pickCount)) && "whitespace-nowrap",
         )}
       >
         {unsentCount > 0 && !(phone && unsentAnswers) && (
@@ -348,15 +355,17 @@ export function SendBar({
           </span>
         )}
         {unsentCount > 0 && !(phone && unsentAnswers) && " "}
-        {unsentAnswers > 0
-          ? feedbackCount(unsentCount, unsentAnswers, true)
-          : phone
-            ? unsentCount > 0
-              ? "to send"
-              : "Nothing to send"
-            : unsentCount > 0
-              ? `${unsentCount} unsent ${plural(unsentCount, "comment")}`
-              : "No unsent comments"}
+        {pickCount && !unsentCount
+          ? `Follow ${picksOnQuestions(pickCount)}`
+          : unsentAnswers > 0
+            ? feedbackCount(unsentCount, unsentAnswers, true)
+            : phone
+              ? unsentCount > 0
+                ? "to send"
+                : "Nothing to send"
+              : unsentCount > 0
+                ? `${unsentCount} unsent ${plural(unsentCount, "comment")}`
+                : "No unsent comments"}
       </span>
       {phone ? (
         <span className="text-fg-3 [font:var(--type-meta)]">{revision !== undefined && `Revision ${revision}`}</span>
@@ -416,7 +425,7 @@ export function SendBar({
             aria-keyshortcuts={sendHint["aria-keyshortcuts"]}
             title={showInstructionsTooltip ? undefined : sendDescription}
           >
-            {unsentAnswers ? `Send ${commentCount}` : "Send"}
+            {unsentAnswers || pickCount ? label : "Send"}
           </Button>
         </Tooltip>
       </div>
@@ -493,14 +502,13 @@ export function SendBar({
                     variant="send"
                     size="lg"
                     fullWidth
+                    className="h-auto min-h-(--touch-min) whitespace-normal"
                     icon={Send}
                     disabled={disabled || !!sendReason}
                     loading={sending}
                     aria-describedby={describedBy}
                   >
-                    {unsentCount > 0
-                      ? `Send ${commentCount} on revision ${revision ?? "…"}`
-                      : `Send instructions on revision ${revision ?? "…"}`}
+                    {label} on revision {revision ?? "…"}
                   </Button>
                 </div>
               }

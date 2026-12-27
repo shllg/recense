@@ -40,10 +40,11 @@ export function useRevokeGrantsItem(
 
 export function useSecondOpinionMenu(
   review: ReviewView,
+  hasQuestions: boolean,
   onRevoke: (origin?: MenuOrigin) => void,
 ): SecondOpinionMenu | undefined {
   const [open, setOpen] = useState(false);
-  const issue = useIssueGrant(review.id);
+  const issue = useIssueGrant(review.id, hasQuestions ? ["comment", "pick"] : ["comment"]);
   const revoke = useRevokeGrantsItem(review.id, onRevoke, { load: open && !review.movedTo, pending: issue.isPending });
   const getOrigin = use(PublicOrigin);
   const router = useRouter();

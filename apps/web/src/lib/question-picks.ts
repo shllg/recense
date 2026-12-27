@@ -1,0 +1,79 @@
+import { type Contributor, newestPicks, type RevisionView, type ThreadView, tallyPicks } from "@recense/contract";
+import { contributorKey } from "./contributors.ts";
+import { questionDeck } from "./question-deck.ts";
+import { pickLabels } from "./questions.ts";
+
+type Comment = ThreadView["comments"][number];
+type PickRow = NonNullable<Comment["pick"]> & {
+  questionId: string;
+  state: ThreadView["state"];
+  id: string;
+  contributor: Contributor;
+  body: string;
+  html?: string | null;
+};
+
+function recommendations(threads: ThreadView[]) {
+  const rows: PickRow[] = [];
+  for (const { target, state, comments } of threads) {
+    if (target.kind !== "question") continue;
+    for (const { id, contributor, pick, body, html } of comments) {
+      if (pick && contributor)
+        rows.push({ questionId: target.questionId, state, id, contributor, body, html, ...pick });
+    }
+  }
+  const groups = new Map<string, PickRow[]>();
+  // Include dismissed replacements in newestPicks, so they cannot revive an earlier pick.
+  for (const row of newestPicks(rows)) {
+    const group = groups.get(row.questionId);
+    if (group) group.push(row);
+    else groups.set(row.questionId, [row]);
+  }
+  return groups;
+}
+
+export function pickTally(rows: PickRow[]) {
+  const sets = new Map<string, { count: number; labels: string }>();
+  let total = 0;
+  for (const row of rows) {
+    if (row.questionChanged) continue;
+    total++;
+    const key = JSON.stringify(row.choices.map(({ id }) => id).sort());
+    const group = sets.get(key);
+    if (group) group.count++;
+    else sets.set(key, { count: 1, labels: pickLabels(row) });
+  }
+  const groups = [...sets.values()];
+  return { total, groups, majority: groups.find(({ count }) => count > total / 2) };
+}
+
+export function questionPicks(
+  view: Pick<RevisionView, "seq" | "questionSet" | "threads"> | undefined,
+  writable: boolean,
+) {
+  const groups = recommendations(view?.questionSet ? view.threads : []);
+  const take = new Set<string>();
+  const summaries = new Map<string, { labels?: string; standing: boolean; key?: string }>();
+  const offers = new Map<string, string[]>();
+  if (view && groups.size) {
+    // The regular deck excludes answers sent on this revision, even if Comments
+    // temporarily opens their card. A question asked again belongs in the deck.
+    for (const { question, draft } of questionDeck(view.questionSet, view.threads).deck) {
+      if (draft) continue;
+      const current = groups.get(question.id)?.filter((row) => !row.questionChanged);
+      const first = current?.[0];
+      if (!current || !first) continue;
+      if (writable) for (const row of current) take.add(contributorKey(row.contributor));
+      const standing = current.some((row) => row.stands);
+      const labels = tallyPicks(current).agreed ? pickLabels(first) : undefined;
+      let key: string | undefined;
+      if (writable && labels && !standing) {
+        const ids = current.map(({ id }) => id);
+        key = JSON.stringify([view.seq, question.id, ...ids.toSorted()]);
+        offers.set(key, ids);
+      }
+      summaries.set(question.id, { labels, standing, key });
+    }
+  }
+  return { groups, summaries, take, offers };
+}

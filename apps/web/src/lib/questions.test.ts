@@ -1,7 +1,10 @@
 import type { QuestionSetView, ThreadView } from "@recense/contract";
 import { expect, test } from "vitest";
+import { askFixture } from "../test/ask.ts";
+import { threadCounts } from "./contributors.ts";
 import { firstUnsavedNote, questionDeck } from "./question-deck.ts";
-import { feedbackCount, unsentFeedback } from "./questions.ts";
+import { pickTally, questionPicks } from "./question-picks.ts";
+import { feedbackCount, sendLabel, unsentFeedback } from "./questions.ts";
 
 const set: QuestionSetView = {
   path: "ask.json",
@@ -69,6 +72,61 @@ test("feedback counts name comments and answers, including a stale total", () =>
   expect(feedbackCount(11, 9, true)).toBe("2 unsent comments and 9 answers");
   expect(feedbackCount(0, 9)).toBe("9 answers");
   expect(feedbackCount(1, 1, true)).toBe("1 unsent answer");
+  expect(sendLabel(3, 3, 2, "Send answers")).toBe("Send 3 answers, follow picks on 2 questions");
+});
+
+test("picks leave open questions, draft and sent answers, and feedback counts alone", () => {
+  const { set, threads, postPick, view } = askFixture();
+  threads.push(thread("start"), { ...thread("water"), comments: [answer("draft", false)] });
+  const before = questionDeck(set, threads);
+  const counts = unsentFeedback(threads);
+  const current = postPick("start", "Bee");
+  postPick("water", "Pine");
+  expect(questionDeck(set, threads)).toEqual(before);
+  expect(unsentFeedback(threads)).toEqual(counts);
+  expect(threadCounts(threads)).toMatchObject({ all: 2, open: 2, opinions: { count: 2, contributors: 2 } });
+  // The earlier Send leaves start open when asked again. Water still has a draft.
+  const picks = questionPicks({ ...view(2), seq: 2 }, true);
+  expect([...picks.offers.values()]).toEqual([[current.id]]);
+  expect(picks.take.size).toBe(1);
+  expect(picks.summaries.has("water")).toBe(false);
+  const readOnly = questionPicks({ ...view(2), seq: 2 }, false);
+  expect(readOnly.groups).toEqual(picks.groups);
+  expect(readOnly.summaries.get("start")).toMatchObject({ labels: "Yes", key: undefined });
+  expect(readOnly.take.size).toBe(0);
+  expect(readOnly.offers.size).toBe(0);
+});
+
+test("dismissal and a changed question never bring an earlier pick back into a tally", () => {
+  const { threads, postPick, view } = askFixture();
+  postPick("start", "Bee");
+  postPick("start", "Bee", ["no"]);
+  const latest = threads.at(-1);
+  if (!latest) throw new Error("Missing replacement");
+  latest.state = "resolved";
+  postPick("start", "Pine");
+  postPick("start", "Pine", ["no"]).pick.questionChanged = true;
+  const picks = questionPicks({ ...view(2), seq: 2 }, true);
+  expect(picks.groups.get("start")).toMatchObject([{ contributor: { label: "Pine" }, questionChanged: true }]);
+  expect(pickTally(picks.groups.get("start") ?? []).total).toBe(0);
+  expect(picks.summaries.size).toBe(0);
+  expect(picks.take.size).toBe(0);
+});
+
+test("overlapping many-choice sets do not make a majority for an individual option", () => {
+  const { postPick, view } = askFixture();
+  postPick("both", "Bee", ["seed"]);
+  postPick("both", "Pine", ["seed", "soil"]);
+  const picks = questionPicks({ ...view(1), seq: 1 }, true);
+  expect(pickTally(picks.groups.get("both") ?? [])).toEqual({
+    total: 2,
+    majority: undefined,
+    groups: [
+      { count: 1, labels: "Seed" },
+      { count: 1, labels: "Seed, Soil" },
+    ],
+  });
+  expect(picks.offers.size).toBe(0);
 });
 
 test("a renamed set keeps draft and history by question ID and prefers the newest thread", () => {

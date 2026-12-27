@@ -6,6 +6,18 @@ export const carriedAnswerReason = "An answer with set-aside choices needs a cho
 
 type Comment = ThreadView["comments"][number];
 
+export function isPickThread(thread: ThreadView) {
+  return thread.target.kind === "question" && thread.comments.some((comment) => comment.pick);
+}
+
+export function answerTarget(thread: ThreadView) {
+  return thread.target.kind === "question" && !isPickThread(thread) ? thread.target : undefined;
+}
+
+export function pickLabels({ choices }: NonNullable<Comment["pick"]>) {
+  return choices.map(({ label }) => label).join(", ");
+}
+
 // A revision can show a set-aside choice as a pick, in its own option order.
 // The write time distinguishes an actual change to that split from another view.
 export function answerBaseline(comment: Comment) {
@@ -53,4 +65,14 @@ export function feedbackCount(unsent: number, answers: number, status = false) {
   if (comments || !answers) parts.push(`${comments} ${adjective}${plural(comments, "comment")}`);
   if (answers) parts.push(`${answers} ${comments ? "" : adjective}${plural(answers, "answer")}`);
   return parts.join(" and ");
+}
+
+export function picksOnQuestions(count: number) {
+  return `picks on ${count} ${plural(count, "question")}`;
+}
+
+export function sendLabel(unsent: number, answers: number, followedQuestions: number, empty: string) {
+  if (!followedQuestions) return unsent ? `Send ${feedbackCount(unsent, answers)}` : empty;
+  const first = unsent ? `Send ${feedbackCount(unsent, answers)},` : "Send and";
+  return `${first} follow ${picksOnQuestions(followedQuestions)}`;
 }

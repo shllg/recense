@@ -136,12 +136,23 @@ known exceptions, not to copy.
      Send sheet. With no feedback the button reads **Send answers** and stays disabled.
      Even when no questions remain, unsent comments keep **Send** available and **Show**
      opens Comments.
-   - Every pick saves immediately, including each toggle on a multiple-choice question.
+   - Every choice the reviewer picks saves immediately, including each toggle on a multiple-choice question.
      Yes-no and single choices move on unless the note is open. A pick keeps the saved
      note and leaves unfinished text in the editor. **Next** only moves on.
      **Save note** and **Save changes** in Comments require a change to the answer text.
      An unsaved note or an open edit in Comments blocks **Send** and **Approve**. An empty card
      note counts as an edit only when it clears saved text. **Cancel** discards the card's note draft.
+   - Below the options, a tally counts each contributor's latest pick, even when their comments
+     are hidden. Multiple choices count as one set. **Reasons** shows who picked what and why.
+     Dismissed picks and picks marked **Question changed** stay out of the tally. In Comments,
+     a pick offers **View question** and **Dismiss** or **Restore**.
+   - **Take** saves one contributor's picks as answer drafts for unanswered questions.
+     Picks alone leave questions open. Where all current picks agree, the summary offers
+     **Follow agent picks** for all or **Follow** on one row. **Leave open** is the default
+     and returns when the picks change. Each Send button counts questions with followed picks
+     separately from answers and comments. Each question counts once, even when several contributors agree.
+     A pick the reviewer let stand cannot be followed again. Older revisions and read-only
+     reviews show picks without **Take** or **Follow**.
    - Clearing the last choice keeps a saved note. If clearing it would delete an answer
      with an unfinished note or an unsaved edit in Comments, the card asks the reader
      to save or discard the edit first. A note stays with the answer being edited.

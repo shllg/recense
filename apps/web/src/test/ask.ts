@@ -6,6 +6,9 @@ import {
   type ThreadView,
 } from "@recense/contract";
 import { isUnsentComment } from "../lib/comments.ts";
+import { answerTarget, isPickThread } from "../lib/questions.ts";
+
+type Comment = ThreadView["comments"][number];
 
 function fingerprint(question: QuestionSetView["questions"][number]) {
   const options = effectiveQuestionOptions(question).map(({ id, label }) => [id, label]);
@@ -32,11 +35,40 @@ export function askFixture() {
   const threads: ThreadView[] = [];
   const older = new Map<number, QuestionSetView>();
   const fingerprints = new Map<string, string>();
+  function postPick(questionId: string, label: string, ids = ["yes"], body = "Good for planting.") {
+    const question = set.questions.find((q) => q.id === questionId);
+    if (!question) throw new Error("Missing test question");
+    const choices = ids.map((id) => {
+      const option = effectiveQuestionOptions(question).find((o) => o.id === id);
+      if (!option) throw new Error("Missing test option");
+      return { id, label: option.label };
+    });
+    const target = { kind: "question", path: set.path, questionId } as const;
+    const comment: Comment & { pick: NonNullable<Comment["pick"]> } = {
+      id: crypto.randomUUID(),
+      author: "contributor",
+      contributor: { name: "Workshop", label },
+      pick: { choices },
+      body,
+      html: null,
+      sent: false,
+      sentOn: null,
+    };
+    threads.push({
+      id: crypto.randomUUID(),
+      target,
+      placement: { status: "placed", location: target },
+      createdOn: 1,
+      state: "open",
+      comments: [comment],
+    });
+    return comment;
+  }
   function view(seq: number) {
     const questionSet = older.get(seq) ?? set;
     const visible = threads.map((thread) => {
-      const { target } = thread;
-      const question = questionSet.questions.find((q) => target.kind === "question" && q.id === target.questionId);
+      const target = answerTarget(thread);
+      const question = questionSet.questions.find((q) => q.id === target?.questionId);
       if (!question) return thread;
       const comments = thread.comments.map((comment) =>
         isUnsentComment(comment) && comment.answer && fingerprints.get(comment.id) === fingerprint(question)
@@ -58,16 +90,20 @@ export function askFixture() {
     if (path.endsWith("/sends")) {
       for (const t of threads) {
         for (const c of t.comments) {
+          if (c.pick && payload.followPicks?.includes(c.id)) c.pick.stands = true;
           if (!isUnsentComment(c)) continue;
           c.sent = true;
-          c.sentOn = 1;
+          c.sentOn = payload.revision;
         }
-        const question = set.questions.find((q) => t.target.kind === "question" && q.id === t.target.questionId);
-        if (question) question.open = false;
+        const target = answerTarget(t);
+        const question = set.questions.find((q) => q.id === target?.questionId);
+        if (question && t.comments.some((c) => c.author === "user" && c.sentOn === payload.revision))
+          question.open = false;
       }
       return Response.json({});
     }
     let thread = threads.find((t) => path.includes(t.id) || t.comments.some((c) => path.endsWith(c.id)));
+    if (thread && isPickThread(thread)) throw new Error("Cannot write an answer on a pick");
     if (method === "DELETE") {
       if (!thread) throw new Error("Missing test answer");
       const { target } = thread;
@@ -129,5 +165,5 @@ export function askFixture() {
     } else thread.comments.push(comment);
     return Response.json({ threadId: thread.id, commentId: comment.id });
   }
-  return { set, threads, older, view, writes, write };
+  return { set, threads, older, view, writes, write, postPick };
 }

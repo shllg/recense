@@ -16,6 +16,7 @@ import {
 } from "./drafts.ts";
 import { openHandoffNotice, type SendBaseline } from "./handoff-notices.ts";
 import { useReadOnlyReview } from "./read-only-review.ts";
+import { QuestionPicks } from "./use-question-picks.ts";
 
 export function olderRevisionReason(revision: number | undefined, newest: number) {
   return revision !== undefined && revision < newest
@@ -45,6 +46,8 @@ export function useReviewSend({
   surface?: "bar" | "summary";
 }) {
   const { waiting, retry: retryFeedback } = use(AnswerControls);
+  const picks = use(QuestionPicks);
+  const followPicks = picks?.followPicks ?? [];
   const readOnly = useReadOnlyReview();
   const [mode, setMode] = useState<GoMode>(DEFAULT_MODE);
   const storageKey = instructionKey(reviewId);
@@ -82,10 +85,12 @@ export function useReviewSend({
     unsavedReason ??
     (instruction.length > LIMITS.instructionChars
       ? `Shorten the instructions to ${LIMITS.instructionChars} characters.`
-      : unsentCount === 0 && !instruction.trim()
-        ? summary
-          ? "Answer a question first."
-          : "Write a comment or an instruction first."
+      : unsentCount === 0 && !followPicks.length && !instruction.trim()
+        ? picks?.offers.size
+          ? "Answer a question or follow agent picks first."
+          : summary
+            ? "Answer a question first."
+            : "Write a comment or an instruction first."
         : undefined);
   const submit = async (kind: "go" | "approve", onSettled?: (accepted: boolean) => void) => {
     if (
@@ -110,10 +115,18 @@ export function useReviewSend({
     try {
       await mutation.mutateAsync({
         path: `/api/v1/reviews/${encodeURIComponent(reviewId)}/sends`,
-        body: kind === "approve" || summary ? { revision, kind } : { revision, kind, mode, instruction },
+        body:
+          kind === "approve"
+            ? { revision, kind }
+            : {
+                revision,
+                kind,
+                ...(!summary && { mode, instruction }),
+                ...(followPicks.length && { followPicks }),
+              },
         // The server's answer finishes a Send; the refetch lands after and may be slow.
         refresh: "background",
-        accepted: { kind: kind === "approve" ? "approve" : "send", revision },
+        accepted: { kind: kind === "approve" ? "approve" : "send", revision, followPicks },
       });
       if (kind === "go") {
         if (!summary) clearDraftIfUnchanged(storageKey, instruction);
@@ -142,6 +155,7 @@ export function useReviewSend({
     storageKey,
     instruction,
     unsavedCount,
+    pickCount: picks?.following.size ?? 0,
     commentSaving,
     unavailable,
     olderReason,
