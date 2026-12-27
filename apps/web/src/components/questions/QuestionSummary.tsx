@@ -179,7 +179,7 @@ export function QuestionSummary(props: SummaryProps) {
                   onClick={() => move(i)}
                 >
                   <span className="font-medium text-fg-1">{question.prompt}</span>
-                  <QuestionChanged question={question} thread={thread} revision={revision.seq} />
+                  <QuestionChanged question={question} thread={thread} draft={draft} revision={revision.seq} />
                   <span className="text-fg-2">{draft ? answerText(draft) : <PickSummary question={question} />}</span>
                 </Button>
                 <FollowPicks question={question} />

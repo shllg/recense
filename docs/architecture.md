@@ -141,7 +141,8 @@ An older hub without `contributor-picks` leaves items with picks on the original
 
 CLI and MCP takes opt into picks when the server advertises `contributor-picks`.
 Only the selected options of picks with `stands: true` carry the reviewer's decision.
-A changed question or an answer sent after the pick removes that authority.
+A changed or removed question cancels that decision. So does a later Send that answers
+the same question or follows another pick on it. Send order follows insertion order.
 
 Each instance has a stable id and a name, defaulting to the hostname.
 Both live in the state folder's `instance.json`, which recense creates once and never rewrites. If

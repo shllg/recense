@@ -11,16 +11,17 @@ export const MODE_LABELS: Record<GoMode, string> = {
 };
 export const DEFAULT_MODE = "fix-clear" satisfies GoMode;
 
+export const PickIds = z
+  .array(z.uuid())
+  .max(LIMITS.itemContributorComments)
+  .refine((ids) => new Set(ids).size === ids.length, "duplicate pick");
+
 export const SendRequest = z.discriminatedUnion("kind", [
   z.object({
     revision: z.int().positive(),
     kind: z.literal("go"),
     mode: GoMode.optional(),
-    followPicks: z
-      .array(z.uuid())
-      .max(LIMITS.itemContributorComments)
-      .refine((ids) => new Set(ids).size === ids.length, "duplicate pick")
-      .optional(),
+    followPicks: PickIds.optional(),
     instruction: z
       .string()
       .max(LIMITS.instructionChars)

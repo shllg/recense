@@ -641,7 +641,12 @@ test("import links picks to contributor question comments and counts a standing 
   expect(parsed.picks).toEqual([pick]);
   expect(importRowCount(parsed)).toBe(importRowCount({ ...parsed, picks: [] }) + 1);
   expect(ImportBundle.safeParse({ ...input, sends: [], picks: [{ ...pick, sendId: null }] }).success).toBe(true);
+  const dismissed = [{ ...thread, target, state: "resolved" }];
+  expect(
+    ImportBundle.safeParse({ ...input, threads: dismissed, sends: [], picks: [{ ...pick, sendId: null }] }).success,
+  ).toBe(true);
   for (const patch of [
+    { threads: dismissed },
     { picks: undefined, sends: [] },
     { picks: [pick, pick] },
     { picks: [{ ...pick, questionId: "tree" }] },

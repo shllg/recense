@@ -219,7 +219,7 @@ export function ThreadCard({
   ) : null;
   useThreadComposer(replyOpen && !collapsed);
   const canReply = canReplyToThread(fullThread);
-  const canResolve = canReply || resolved || pick;
+  const canResolve = canReply || resolved || (pick && !fullThread.comments.some((comment) => comment.pick?.stands));
   const resolution = useThreadResolution(reviewId, fullThread, !readOnly && !locked && canResolve);
   const answerLink = !!question && !!openQuestion && thread.placement.status === "placed";
   return (

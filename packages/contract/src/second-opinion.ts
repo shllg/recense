@@ -2,6 +2,7 @@ import { z } from "zod";
 import { MachineName } from "./api.ts";
 import { LIMITS } from "./limits.ts";
 import { AnswerInput } from "./questions.ts";
+import { PickIds } from "./send.ts";
 import {
   DocSpanTarget,
   FileTarget,
@@ -48,7 +49,7 @@ export const Contributor = z.object({
 });
 export type Contributor = z.infer<typeof Contributor>;
 
-export const TakePicksRequest = Contributor.extend({ revision: z.int().positive() }).strict();
+export const TakePicksRequest = Contributor.extend({ revision: z.int().positive(), picks: PickIds.min(1) }).strict();
 export type TakePicksRequest = z.infer<typeof TakePicksRequest>;
 export const TakePicksResult = z.strictObject({ taken: z.int().nonnegative() });
 export type TakePicksResult = z.infer<typeof TakePicksResult>;

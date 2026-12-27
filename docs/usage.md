@@ -462,8 +462,12 @@ Skip questions the warehouse can't help with.
 
 Each pick shows the contributor's recommendation and reasons. The question stays open.
 You can take one contributor's picks as answer drafts, edit them and send your answers.
+If their picks changed since you saw them, **Take** saves nothing. Check the new picks and try again.
 For an unanswered question, you can follow agreed picks on Send or leave it open.
 If picks disagree, answer the question yourself or leave it open. A changed question needs a fresh pick.
+Before approving a review, send the picks you chose to follow or choose **Leave open**.
+After Send you can change your decision by answering the question. Followed picks stay in Comments
+without **Dismiss**.
 The author agent acts only on the options you let stand. The reasons stay context.
 
 ## Tag items for later

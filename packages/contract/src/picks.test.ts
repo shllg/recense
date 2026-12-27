@@ -76,13 +76,16 @@ test("only a Go can follow distinct pick ids and only unchanged decisions can st
   const go = { kind: "go", revision: 1, followPicks: [id] };
   expect(SendRequest.parse(go)).toEqual(go);
   expect(SendRequest.safeParse({ ...go, kind: "approve" }).success).toBe(false);
+  const request = { ...contributor, revision: 1, picks: [id] };
   for (const followPicks of [
     [id, id],
     ["fruit"],
     Array.from({ length: LIMITS.itemContributorComments + 1 }, () => randomUUID()),
-  ])
+  ]) {
     expect(SendRequest.safeParse({ ...go, followPicks }).success).toBe(false);
-  const request = { ...contributor, revision: 1 };
+    expect(TakePicksRequest.safeParse({ ...request, picks: followPicks }).success).toBe(false);
+  }
+  for (const picks of [undefined, []]) expect(TakePicksRequest.safeParse({ ...request, picks }).success).toBe(false);
   expect(TakePicksRequest.parse(request)).toEqual(request);
   expect(TakePicksRequest.safeParse({ ...request, choices }).success).toBe(false);
   expect(TakePicksResult.parse({ taken: 0 })).toEqual({ taken: 0 });

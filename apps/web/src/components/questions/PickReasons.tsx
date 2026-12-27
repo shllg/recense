@@ -15,10 +15,12 @@ import { Button } from "../ui/Button.tsx";
 export function QuestionChanged({
   question,
   thread,
+  draft,
   revision,
-}: Pick<QuestionCardData, "question" | "thread"> & { revision: number }) {
+}: Pick<QuestionCardData, "question" | "thread" | "draft"> & { revision: number }) {
   const rows = use(QuestionPicks)?.groups.get(question.id);
-  if (!thread?.questionChanged && !rows?.some((row) => row.questionChanged)) return null;
+  const changedPick = !draft && question.open && rows?.some((row) => row.questionChanged);
+  if (!thread?.questionChanged && !changedPick) return null;
   return <ChangedMarker revision={revision} label="Question changed" />;
 }
 
@@ -87,7 +89,7 @@ export function PickReasons({
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <ContributorByline contributor={row.contributor} />
                 {row.questionChanged && <ChangedMarker revision={revision} label="Question changed" />}
-                {row.stands && <span>You let this stand</span>}
+                {row.stands && <span>You followed this</span>}
               </div>
               <bdi className="block font-medium text-fg-1">{pickLabels(row)}</bdi>
               {typeof row.html === "string" ? (
@@ -103,7 +105,8 @@ export function PickReasons({
                   aria-label={`Take ${row.contributor.label}'s picks`}
                   onClick={() => {
                     disclosure.current?.focus({ preventScroll: true });
-                    void take(row.contributor);
+                    const ids = picks.take.get(contributorKey(row.contributor));
+                    if (ids) void take(row.contributor, ids);
                   }}
                 >
                   <span>

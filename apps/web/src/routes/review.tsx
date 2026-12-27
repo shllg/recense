@@ -248,9 +248,7 @@ function LoadedReview({
   const ready = Math.max(published, review.newestRevision);
   const downloadHref = reviewDownloadPath(review.id, seq, [], { theme });
   const picks = useQuestionPicks(revision, ready);
-  const opinions = useSecondOpinionMenu(review, !!revision?.questionSet, (origin) =>
-    setDialog({ panel: "revoke", origin }),
-  );
+  const opinions = useSecondOpinionMenu(review, (origin) => setDialog({ panel: "revoke", origin }));
   const downloadReturnFocus = useReviewFrameActions({
     opinions,
     onCommentReview: revision ? commentOnReview : undefined,

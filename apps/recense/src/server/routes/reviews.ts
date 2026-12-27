@@ -499,12 +499,12 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     const byId = new Map(states.map((row) => [row.id, row]));
     for (const question of questionSet.questions) question.open = !!byId.get(question.id)?.open;
     for (const { thread } of threadRows) {
-      const viewed = thread.questionId && byId.get(thread.questionId);
+      const viewed = thread.target.kind === "question" && byId.get(thread.target.questionId);
       if (viewed) viewedByThread.set(thread.id, viewed);
     }
   }
   const fingerprints = new Map<string, string>();
-  if (commentRows.some(({ comment, pick }) => comment.answer || pick)) {
+  if (commentRows.some(({ comment }) => comment.answer)) {
     const newest = await newestRevision(ownerId, q, reviewId);
     for (const row of await q
       .select({ id: revisionQuestions.questionId, fingerprint: revisionQuestions.fingerprint })
@@ -536,7 +536,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
         pick: {
           choices: pick.choices,
           ...(pick.sendId && { stands: true }),
-          ...(fingerprints.get(pick.questionId) !== pick.fingerprint && { questionChanged: true }),
+          ...(viewedByThread.get(comment.threadId)?.fingerprint !== pick.fingerprint && { questionChanged: true }),
         },
       }),
       body: comment.body,

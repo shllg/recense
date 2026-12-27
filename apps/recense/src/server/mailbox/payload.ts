@@ -211,7 +211,7 @@ export async function loadPicks(ownerId: string, q: Queries, result: Go, revisio
   const required = rows.filter((row) => row.sendId !== null && claimed.has(row.sendId));
   if (required.length) {
     const { reviewId, deliveryId } = result;
-    // A later answer can override one pick but precede another in the same delivery.
+    // Only a later Send overrides a decision. Picks followed together stand together.
     const overrides = await q.values<[string]>(sql`
       select k.comment_id from picks k
       join sends ps on ps.owner_id = ${ownerId} and ps.review_id = ${reviewId} and ps.id = k.send_id
@@ -222,6 +222,11 @@ export async function loadPicks(ownerId: string, q: Queries, result: Go, revisio
           join sends s on s.owner_id = ${ownerId} and s.review_id = ${reviewId} and s.id = c.send_id
           where t.owner_id = ${ownerId} and t.review_id = ${reviewId}
             and t.question_id = k.question_id and c.author = 'user' and s.rowid > ps.rowid
+          union all
+          select 1 from picks p
+          join sends s on s.owner_id = ${ownerId} and s.review_id = ${reviewId} and s.id = p.send_id
+          where p.owner_id = ${ownerId} and p.review_id = ${reviewId}
+            and p.question_id = k.question_id and s.rowid > ps.rowid
         )`);
     const overridden = new Set(overrides.map(([id]) => id));
     result.picks = required.map((row) => handoffPick(row, !overridden.has(row.id)));

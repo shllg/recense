@@ -94,6 +94,7 @@ export function SendBar({
     disabled,
     unsavedReason,
     retiredReason,
+    pendingApprovalReason,
     sendReason,
     retryFeedback,
   } = send;
@@ -167,7 +168,7 @@ export function SendBar({
   const sendCountId = useId();
   const revisionStatus = useId();
   const olderReasonId = useId();
-  const approveDisabled = disabled || unsentCount > 0 || approved;
+  const approveDisabled = disabled || !!pendingApprovalReason || approved;
   const instructionsDisabled = readOnly || sending;
   const focusOnOpen = useRef(false);
   const focusInstructions = () => {
@@ -201,7 +202,7 @@ export function SendBar({
     },
     { enabled: !approveDisabled },
   );
-  const approveBlocked = unsentCount > 0 && !approved && !retired;
+  const approveBlocked = !!pendingApprovalReason && !approved && !retired;
   // When approving stops being possible (a newer revision, comments, another tab, a retirement) the
   // dialog's Approve would do nothing: close it and let the bar show its usual reason.
   const cannotApprove =
@@ -210,7 +211,7 @@ export function SendBar({
     revision === undefined ||
     !!olderReason ||
     retired ||
-    unsentCount > 0 ||
+    !!pendingApprovalReason ||
     approved;
   useEffect(() => {
     if (!confirmApprove || !cannotApprove || sending) return;
@@ -271,11 +272,11 @@ export function SendBar({
     [unavailable && revisionStatus, sendReason && sendReasonId, olderReason && olderReasonId]
       .filter(Boolean)
       .join(" ") || undefined;
-  const approvalReason = <span id={blocked}>Send or delete before approving</span>;
+  const approvalReason = <span id={blocked}>{pendingApprovalReason}</span>;
   const hint = useShortcutHints();
   const approveHint = phone || approveDisabled ? {} : hint("review.approve");
   const approveTooltip = approveDisabled
-    ? [approveBlocked && "Send or delete before approving", retiredReason ?? unsavedReason, unavailable, olderReason]
+    ? [approveBlocked && pendingApprovalReason, retiredReason ?? unsavedReason, unavailable, olderReason]
         .filter(Boolean)
         .join(" ")
     : "Approve this revision";

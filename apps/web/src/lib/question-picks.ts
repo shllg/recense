@@ -52,8 +52,8 @@ export function questionPicks(
   writable: boolean,
 ) {
   const groups = recommendations(view?.questionSet ? view.threads : []);
-  const take = new Set<string>();
-  const summaries = new Map<string, { labels?: string; standing: boolean; key?: string }>();
+  const take = new Map<string, string[]>();
+  const summaries = new Map<string, { labels?: string; standing: boolean; differ: boolean; key?: string }>();
   const offers = new Map<string, string[]>();
   if (view && groups.size) {
     // The regular deck excludes answers sent on this revision, even if Comments
@@ -63,17 +63,21 @@ export function questionPicks(
       const current = groups.get(question.id)?.filter((row) => !row.questionChanged);
       const first = current?.[0];
       if (!current || !first) continue;
-      if (writable) for (const row of current) take.add(contributorKey(row.contributor));
-      const standing = current.some((row) => row.stands);
-      const labels = tallyPicks(current).agreed ? pickLabels(first) : undefined;
+      if (writable) for (const row of current) take.set(contributorKey(row.contributor), []);
+      const standing = current.find((row) => row.stands);
+      const agreed = tallyPicks(current).agreed;
+      const labels = standing ? pickLabels(standing) : agreed ? pickLabels(first) : undefined;
       let key: string | undefined;
       if (writable && labels && !standing) {
         const ids = current.map(({ id }) => id);
         key = JSON.stringify([view.seq, question.id, ...ids.toSorted()]);
         offers.set(key, ids);
       }
-      summaries.set(question.id, { labels, standing, key });
+      summaries.set(question.id, { labels, standing: !!standing, differ: !agreed, key });
     }
+    // Take checks the full set on screen, even for questions the reviewer already answered.
+    for (const rows of groups.values())
+      for (const row of rows) if (!row.questionChanged) take.get(contributorKey(row.contributor))?.push(row.id);
   }
   return { groups, summaries, take, offers };
 }

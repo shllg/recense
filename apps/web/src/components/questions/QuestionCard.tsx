@@ -179,7 +179,12 @@ export function QuestionCard({
           ignoreShortcutEvent(event.nativeEvent, { allowRepeat: true })
         )
           return;
-        if (!locked && event.key === "Enter" && event.target !== event.currentTarget) return;
+        if (
+          event.key === "Enter" &&
+          event.target !== event.currentTarget &&
+          (!locked || document.activeElement?.getAttribute("data-question-key") === "")
+        )
+          return;
         const key = event.key.toLowerCase() === "n" ? "N" : event.key;
         if (!/^(?:[1-6N]|ArrowLeft|ArrowRight|ArrowUp|Enter|Backspace)$/.test(key)) return;
         event.preventDefault();
@@ -201,7 +206,7 @@ export function QuestionCard({
             </div>
           )}
           <h2 className="m-0 [font:var(--type-h1)]">{question.prompt}</h2>
-          <QuestionChanged question={question} thread={thread} revision={revision} />
+          <QuestionChanged question={question} thread={thread} draft={draft} revision={revision} />
           {question.context?.map((block) => (
             <BlockView key={block.id} block={block} />
           ))}

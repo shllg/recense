@@ -21,7 +21,13 @@ export function PickSummary({ question }: { question: QuestionView }) {
   const summary = use(QuestionPicks)?.summaries.get(question.id);
   if (!summary) return "Later";
   if (!summary.labels) return "Picks differ";
-  if (summary.standing) return "You let the picks stand";
+  if (summary.standing)
+    return (
+      <>
+        You followed <bdi>{summary.labels}</bdi>
+        {summary.differ && ". Newer picks differ"}
+      </>
+    );
   return (
     <>
       Agents pick <bdi>{summary.labels}</bdi>

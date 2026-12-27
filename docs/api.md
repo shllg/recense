@@ -67,7 +67,9 @@ for other targets. Any blockquoted target text or target lines in a code block f
 Reviewer comments and agent replies start with `Comment by <reviewer|agent>[, <outcome>][, unsent]:`.
 A second opinion starts with `Comment by contributor <name> (<label>):`, with the name and label
 each in inline code. A recommendation starts with `Pick by contributor <name> (<label>):`
-and shows `Recommends: <option labels>` before its blockquoted reasons.
+and shows `Recommends: <option labels>` before its blockquoted reasons. Both item and spot
+reads use `Recommends (question changed): <option labels>` when the question's fingerprint
+differs on the newest revision or that revision no longer asks it.
 When a question answer has a choice summary,
 the next paragraph is `Answer: <summary>`, with the summary escaped as Markdown text. The blockquoted
 comment body follows, preserving the reviewer's full note.
@@ -2828,6 +2830,7 @@ budget. Pick threads are separate from the single answer thread per question.
 Attach skips items with picks before uploading blobs to a hub without `contributor-picks`.
 The hub checks the fingerprint, option ids and labels against the thread's creation revision.
 Followed picks must still match the Send revision, agree per question and fit the Go byte budget.
+Import rejects a followed pick in a resolved thread.
 
 A question answer in a bundle carries `StoredAnswer = { choices, dropped?, fingerprint }`.
 The choice lists use the same id and label pairs as `AnswerView`. The fingerprint is the
@@ -4159,7 +4162,8 @@ In the bin, the reviewer can still list and revoke codes. Issuing a code returns
 - `POST /reviews/:id/grants` takes `IssueGrantRequest = { scopes: GrantScope[] }` and returns
   201 `GrantIssued = { grant: GrantView, code: GrantCode }`. Scopes are a nonempty array
   of distinct `GrantScope` values. Comments and the summary require `"comment"`. Question picks
-  require `"pick"`. A mixed batch requires both scopes.
+  require `"pick"`. A mixed batch requires both scopes. The web app requests both scopes
+  for every copied code, even when the displayed revision has no questions.
 - `GET /reviews/:id/grants` returns 200 `GrantList = { grants: GrantView[] }`. It lists only
   unexpired, unrevoked grants. Each `GrantView = { id, scopes, createdAt, expiresAt, contributors }`
   gives the issue and expiry times in UTC and the number of contributors.
@@ -4282,7 +4286,7 @@ Each comment has `author: "contributor"`, `contributor: { name, label }`, `sent:
 `sentOn: null`. It carries no answer, outcome or Send id. It never counts as the owner's
 feedback for Send or the unsent count and never blocks or satisfies Approve.
 A contributor can only start threads. The author agent cannot reply to a contributor comment.
-The reviewer can resolve or reopen any thread and can reply to ordinary contributor comments.
+The reviewer can resolve threads except followed picks, reopen any thread and reply to ordinary contributor comments.
 For clients accepting `"contributor"`, ordinary comments appear in the history of the reviewer's
 reply. Without a reply they go in `contributorContext` unless the thread is resolved.
 Question picks have their own delivery rules below.
@@ -4303,18 +4307,25 @@ deleted. If no comments match, the server returns `404 not_found`. A missing or 
 
 In `ThreadView` only a contributor comment on a question carries the required
 `pick: { choices: { id, label }[], questionChanged?: true, stands?: true }`. Labels come from the
-revision the contributor read. A changed fingerprint or a question missing on the newest
-revision sets `questionChanged`. Here `stands` records that the reviewer followed the pick in
+revision the contributor read. A changed fingerprint or a question missing on the **viewed**
+revision sets the pick's `questionChanged`. Answer threads still compare with the newest
+revision. Here `stands` records that the reviewer followed the pick in
 a Send. A pick never answers a question or changes open question, unsent or sent comment counts.
-The reviewer can resolve (dismiss) and reopen a pick thread. Adding a comment returns `409 invalid_state`.
+The reviewer can dismiss a pick until they follow it in a Send. Resolving it after that
+returns `409 comment_frozen`. To change the decision, answer the question. Reopening stays
+available. Adding a comment returns `409 invalid_state`.
 
 Only the newest pick in insertion order for a question and contributor (machine name and label,
-across grants) can be current. It must also be undismissed and unchanged.
+across grants) can be current. It must also be undismissed and unchanged. Take and Send
+check against the newest revision.
 
 `POST /reviews/:id/picks/take` requires a reviewer session with scope `comment` and a strict
-`TakePicksRequest = { revision, name, label }`. An older revision gives `409 stale_revision`.
-An unknown contributor gives `404 not_found`. In one transaction the server turns the contributor's
-current picks into answer drafts, skipping questions with a reviewer draft or an answer sent
+`TakePicksRequest = { revision, name, label, picks: uuid[] }`. The page names 1 to 600 distinct
+pick comment ids. The server checks the review first, then the revision (`409 stale_revision`),
+then the contributor (`404 not_found`). The ids must match the contributor's entire set of
+current picks on screen, including those on answered questions. A mismatch gives
+`409 invalid_state` (`picks_changed`) and writes nothing. In the same transaction the server
+turns the picks into answer drafts, skipping questions with a reviewer draft or an answer sent
 on the newest revision. An answer sent on an earlier revision stays in the thread and does
 not block a new draft. The server reopens the existing answer thread if present and appends
 the draft with the newest labels and an empty note.
@@ -4463,7 +4474,7 @@ none may already stand, even from an earlier revision. The newest revision must 
 A reviewer draft or an answer sent on that revision blocks following the picks. An answer sent
 on an earlier revision does not. The server checks these conditions and binds the picks in the Send
 transaction. A mismatch gives `409 invalid_state` (`picks_changed`, “The picks changed. Check them
-and send again.”). Only user comments are marked sent.
+and try again.”). Only user comments are marked sent.
 On an Ask, Go records `fix-clear` for every requested mode and preserves the instruction.
 Open questions do not block Send. Approve on an Ask returns `409 invalid_state`. Only the
 reviewer can Retire and Reopen an Ask. Retire ends a waiting agent's wait with `closed` and
@@ -4550,7 +4561,9 @@ are the reviewer's decision. The prompt, labels and reasons are always other age
 With `"picks"` in `accepts`, the Go lists all picks followed in the claimed Sends first, in
 insertion order. These are required payload and count against the whole-Send claim window
 even on redelivery. They stand unless the question changed or disappeared (`questionChanged: true`)
-or the reviewer answered in a Send inserted after the pick's own Send. Then `stands` is false.
+or a later Send in insertion order answers the same question or follows another pick on it.
+Then `stands` is false. Picks followed together in one Send stand together.
+A pick with `stands: true` is newer than any answer to the same question in the same hand-off, so it wins.
 Next come the newest undismissed picks per contributor and question with no Send,
 also in insertion order, with `stands: false`.
 These context picks share `contributorContextBytes` with ordinary contributor context and use
@@ -4815,7 +4828,7 @@ prints the note message as one escaped line on stderr.
 | `blob_missing` | 400 | A referenced blob is absent from the owner's blob store. |
 | `wrong_origin` | 400 | Origin metadata conflicts with the authenticated instance, or an import review id belongs to another owner/origin; ordinary review-id lookups use `unknown_review`. |
 | `stale_revision` | 409 | A Send, Approve or request to take picks names a revision other than the newest. |
-| `comment_frozen` | 409 | An edit or deletion targets a sent user comment, or a clear matches only followed picks. |
+| `comment_frozen` | 409 | An edit or deletion targets a sent user comment, a dismissal targets a followed pick, or a clear matches only followed picks. |
 | `unsent_comments` | 409 | An Approve is attempted while unsent comments remain. |
 | `instance_attached` | 409 | The instance already has a live machine device; the pairing remains usable. |
 | `review_moved` | 409 | A mutation targets a local review moved to a hub. |

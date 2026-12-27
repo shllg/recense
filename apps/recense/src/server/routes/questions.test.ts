@@ -485,6 +485,11 @@ test("import checks the original pick, the Send revision and agreement before st
   const other = required(data.picks?.[1]);
   const next = required(data.revisions[1]).id;
   for (const patch of [
+    {
+      threads: data.threads.map((thread) =>
+        thread.id === second.threadId ? { ...thread, state: "resolved" } : thread,
+      ),
+    },
     { picks: [] },
     { picks: [{ ...pick, fingerprint: "0".repeat(64) }, other] },
     { picks: [{ ...pick, choices: [{ id: "a", label: "Beta" }] }, other] },
@@ -855,6 +860,21 @@ test("item and spot reads and downloads show recommendations separately and leav
   const html = await (await f.request(`/reviews/${id}/revisions/1/download?comments=1`, "GET")).text();
   expect(html).toMatch(/<strong>Second opinion<\/strong>.*Recommends: &.*seed.*Warm <strong>soil<\/strong>/s);
   expect(html).not.toMatch(/<seed>|<script>|javascript:bad|Answer:/);
+});
+
+test("item and spot reads mark a pick when the newest question changed or disappeared, even on a pinned page", async () => {
+  const id = await publish();
+  const { threadId } = await recommend(id, "We stock Alpha.");
+  const link = { search: { tab: "comments", from: 1 }, hash: `#thread-${threadId}` };
+  for (const set of [[{ ...required(questions[1]), prompt: "Choose again." }], [required(questions[0])]]) {
+    await publish(set);
+    const spot = LinkRead.parse(await (await f.request(`/reviews/${id}/read`, "POST", link, "agent")).json());
+    expect(spot.markdown).toContain("\nRecommends (question changed): Alpha");
+    for (const body of [{}, { next: "1.2.1.0" }]) {
+      const item = ItemRead.parse(await (await f.request(`/reviews/${id}/read-item`, "POST", body, "agent")).json());
+      expect(item.markdown).toContain("> Recommends (question changed): Alpha");
+    }
+  }
 });
 
 test("download and link reads preserve the full formatted note and escape the choice separately", async () => {

@@ -32,7 +32,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   rate_limited: "Code entry is temporarily locked.",
 };
 const DETAILS = {
-  picks_changed: { code: "invalid_state", message: "The picks changed. Check them and send again." },
+  picks_changed: { code: "invalid_state", message: "The picks changed. Check them and try again." },
   invalid_code: { code: "not_found", message: "The code is unknown, expired, revoked or for another item." },
   contributor_limit: {
     code: "invalid_state",

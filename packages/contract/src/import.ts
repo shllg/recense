@@ -230,10 +230,12 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
   const pickThreads = new Set<string>();
   let pickCount = 0;
   for (const comment of bundle.comments) {
-    const target = threads.get(comment.threadId)?.target;
+    const thread = threads.get(comment.threadId);
+    const target = thread?.target;
     const pick = picksByComment.get(comment.id);
     if (comment.author === "contributor" && target?.kind === "question") {
       if (pick?.questionId !== target.questionId) issue("missing or mismatched question pick");
+      if (pick?.sendId && thread?.state === "resolved") issue("followed pick cannot be dismissed");
       pickThreads.add(comment.threadId);
       pickCount++;
     } else if (pick) issue("pick requires a contributor comment on a question");

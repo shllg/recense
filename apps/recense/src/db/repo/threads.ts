@@ -7,12 +7,12 @@ import {
   type TakePicksRequest,
   type Target,
 } from "@recense/contract";
-import { and, eq, gte, inArray } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import { computePlacements, type PlacementDeps } from "../../server/mailbox/placement.ts";
 import { publishSlots } from "../../server/publish/lifecycle.ts";
 import type { Db, Queries } from "../client.ts";
-import { comments, contributors, files, placements, revisions, threads, topics, writeups } from "../schema.ts";
+import { comments, contributors, files, picks, placements, revisions, threads, topics, writeups } from "../schema.ts";
 
 import { answerThreads, reviewPicks } from "./picks.ts";
 import { answerForWrite, choicesForWrite, pickQuestions, placementQuestions } from "./questions.ts";
@@ -168,6 +168,10 @@ export function takePicks(ownerId: string, db: Db, reviewId: string, request: Ta
     const groups = currentPicks(
       rows.filter(({ contributor }) => contributor.name === request.name && contributor.label === request.label),
     );
+    // One current pick per question for this contributor, including answered questions.
+    const selected = new Set(request.picks);
+    if (groups.size !== selected.size || [...groups.values()].some(([pick]) => !pick || !selected.has(pick.id)))
+      throw new ApiError("invalid_state", "picks_changed");
     const answers = await answerThreads(ownerId, q, reviewId, newest.id, [...groups.keys()]);
     const questions = await pickQuestions(ownerId, q, reviewId, newest.id);
     let taken = 0;
@@ -292,6 +296,26 @@ export function deleteComment(ownerId: string, db: Db, commentId: string) {
 export function setThreadState(ownerId: string, db: Db, threadId: string, state: "open" | "resolved", now: number) {
   return db.transaction(async (q) => {
     const thread = await requireThread(ownerId, q, threadId);
+    if (state === "resolved" && thread.target.kind === "question" && thread.questionId === null) {
+      const { reviewId } = thread;
+      const followed = await q
+        .select({ id: picks.commentId })
+        .from(comments)
+        .innerJoin(
+          picks,
+          and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId), eq(picks.commentId, comments.id)),
+        )
+        .where(
+          and(
+            eq(comments.ownerId, ownerId),
+            eq(comments.reviewId, reviewId),
+            eq(comments.threadId, threadId),
+            isNotNull(picks.sendId),
+          ),
+        )
+        .get();
+      if (followed) throw new ApiError("comment_frozen");
+    }
     await q
       .update(threads)
       .set({ state, updatedAt: now })

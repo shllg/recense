@@ -55,6 +55,7 @@ type ThreadComment = {
   author: CommentAuthor;
   contributor?: Contributor | null;
   pickChoices?: AnswerView["choices"] | null;
+  questionChanged?: boolean;
   outcome: Outcome | null;
   sendId: string | null;
   body: string;
@@ -70,8 +71,9 @@ export function threadCommentParts(comment: ThreadComment, choiceLine?: string, 
         : comment.author;
   const labels = [author, comment.outcome, comment.author === "user" && comment.sendId === null ? "unsent" : null];
   const choices = pickChoices?.map(({ label }) => label).join(", ") ?? choiceLine;
+  const recommendation = comment.questionChanged ? "Recommends (question changed)" : "Recommends";
   const selection = choices
-    ? `${pickChoices ? "Recommends" : "Answer"}: ${singleLine(choices).replace(/[\\`*_{}[\]()<>#!|&~]/gu, "\\$&")}\n\n`
+    ? `${pickChoices ? recommendation : "Answer"}: ${singleLine(choices).replace(/[\\`*_{}[\]()<>#!|&~]/gu, "\\$&")}\n\n`
     : "";
   const body = mode === "item" ? blockquote(selection + comment.body) : selection + blockquote(comment.body);
   return { lead: `${pickChoices ? "Pick" : "Comment"} by ${labels.filter(Boolean).join(", ")}:`, body };

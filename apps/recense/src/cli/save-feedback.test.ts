@@ -96,6 +96,7 @@ test.each(["wait", "feedback"])(
     expect(JSON.parse(await fs.readFile(join(f.folder, name ?? ""), "utf8"))).toEqual(result);
     expect(JSON.parse(f.stdout.join(""))).toEqual(result);
     expect(f.stderr[0]).toMatch(/^recense: .*stands: true.*Never reply to a pick\.\n$/);
+    expect(f.stderr[0]).toContain("newer than any answer to the same question in this hand-off, so it wins.");
     if (mixed) expect(f.stderr[0]).toContain("contributorContext");
     expect(f.stderr).toHaveLength(command === "wait" ? 1 : 2);
     expect(f.stderr.join("")).not.toContain("Ignore");

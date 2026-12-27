@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { CommentOfferProvider, useCommentOffers } from "../../lib/comment-offer.tsx";
 import { clearDraft, draftKey, instructionKey, saveDraft } from "../../lib/drafts.ts";
 import { getHandoffNotice } from "../../lib/handoff-notices.ts";
+import { QuestionPicks, useQuestionPicks } from "../../lib/use-question-picks.ts";
+import { useReviewSend } from "../../lib/use-review-send.ts";
 import { ShortcutHintKeys, useShortcutKeys } from "../../lib/use-shortcut.tsx";
 import { CommentSurface } from "../../test/comment-surface.tsx";
 import { tabTo } from "../../test/tab-to.ts";
@@ -190,6 +192,44 @@ test.each([0, 1, 2, 3])("desktop count %s keeps disabled reasons available on ho
     expect(fetchMock).not.toHaveBeenCalled();
   }
 });
+
+test.each([false, true])(
+  "choosing picks closes an open approval and blocks direct submit (phone %s)",
+  async (phone) => {
+    const props = { reviewId, revision: 3, newestRevision: 3, unsentCount: 0, phone };
+    const { result } = renderHook(() => useQuestionPicks(undefined, 3));
+    const selected = { ...result.current, following: new Set(["start"]), followPicks: [crypto.randomUUID()] };
+    const bar = (value: typeof result.current) => (
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <QuestionPicks value={value}>
+            <Bar {...props} />
+          </QuestionPicks>
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(bar(result.current));
+    fireEvent.click(button(/^Approve/));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    rerender(bar(selected));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    const approve = button(/^Approve/);
+    expect(approve.disabled).toBe(true);
+    const reason = "Send the picks you follow first, or leave them open.";
+    expect(description(approve)).toBe(reason);
+    if (phone) expect(screen.getByText(reason).closest("[hidden]")).toBeNull();
+    else expect((await hoverDisabled(approve)).textContent).toBe(reason);
+    const send = renderHook(() => useReviewSend(props), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>
+          <QuestionPicks value={selected}>{children}</QuestionPicks>
+        </QueryClientProvider>
+      ),
+    });
+    await act(async () => send.result.current.submit("approve"));
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);
 
 test("blank instructions do not enable Send and Ctrl+Enter posts the selected mode and untrimmed instruction", async () => {
   mount();

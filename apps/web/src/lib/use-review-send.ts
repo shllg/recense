@@ -78,6 +78,11 @@ export function useReviewSend({
       : `${unsavedCount} unsaved comments: save or discard them first.`
     : undefined;
   const retiredReason = retired ? "This review is retired. Reopen it to send or approve." : undefined;
+  const pendingApprovalReason = followPicks.length
+    ? "Send the picks you follow first, or leave them open."
+    : unsentCount > 0
+      ? "Send or delete before approving"
+      : undefined;
   const sendReason =
     (retryFeedback ? "Could not load the latest feedback." : undefined) ??
     (readOnly ? "This is a sample. Nothing is sent." : undefined) ??
@@ -99,7 +104,7 @@ export function useReviewSend({
       listDrafts(reviewId).length > 0 ||
       isReviewDraftSaving(reviewId) ||
       isReviewSending(reviewId) ||
-      (kind === "go" ? !!sendReason : unsentCount > 0 || approved)
+      (kind === "go" ? !!sendReason : !!pendingApprovalReason || approved)
     )
       return;
     if (!beginReviewSend(reviewId)) return;
@@ -162,6 +167,7 @@ export function useReviewSend({
     disabled,
     unsavedReason,
     retiredReason,
+    pendingApprovalReason,
     sendReason,
     retryFeedback,
   };

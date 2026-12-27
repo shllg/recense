@@ -60,7 +60,7 @@ export function useTakePicks(reviewId: string, revision: number) {
   const mutation = useReviewMutation(reviewId, undefined, TakePicksResult);
   const locked = useAnswerLocked();
   const [error, setError] = useState<string>();
-  const take = async (contributor: Contributor) => {
+  const take = async (contributor: Contributor, picks: string[]) => {
     if (locked || busy(reviewId) || !latestFeedback(client, reviewId, revision)) {
       setError(waitForFeedback);
       return;
@@ -70,11 +70,11 @@ export function useTakePicks(reviewId: string, revision: number) {
     try {
       await mutation.mutateAsync({
         path: `/api/v1/reviews/${encodeURIComponent(reviewId)}/picks/take`,
-        body: { revision, ...contributor } satisfies TakePicksRequest,
+        body: { revision, ...contributor, picks } satisfies TakePicksRequest,
         refresh: "answer",
       });
     } catch (error) {
-      setError(error instanceof ApiError && error.status === 409 ? answerConflict : mutationMessage(error as Error));
+      setError(mutationMessage(error as Error));
     } finally {
       finish();
     }

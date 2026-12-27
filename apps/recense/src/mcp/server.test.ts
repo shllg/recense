@@ -63,6 +63,9 @@ test("MCP lists seven schema-bearing tools without resolving a target, then disc
   expect(f.fetcher).not.toHaveBeenCalled();
   const { tools } = await f.client.listTools();
   expect(f.client.getInstructions()).toMatch(/stands: true.*Never reply to a pick/);
+  expect(f.client.getInstructions()).toContain(
+    "newer than any answer to the same question in this hand-off, so it wins.",
+  );
   expect(tools.map((tool) => tool.name)).toEqual([
     "wait_for_review",
     "get_feedback",

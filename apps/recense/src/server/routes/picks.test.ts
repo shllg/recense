@@ -95,7 +95,7 @@ async function changed(ids: string[], revision = 1) {
   const response = await follow(ids, revision);
   expect(response.status).toBe(409);
   expect(await response.json()).toEqual({
-    error: { code: "invalid_state", message: "The picks changed. Check them and send again." },
+    error: { code: "invalid_state", message: "The picks changed. Check them and try again." },
   });
 }
 async function answer(questionId = "plant", choices = ["no"]) {
@@ -149,6 +149,18 @@ test("a batch requires every scope, including the summary, through the write tra
   expect((await view()).threads).toEqual([]);
 });
 
+test("a code with both scopes cannot place a pick on an item without questions", async () => {
+  const path = `/reviews/${f.reviewId}`;
+  const scopes = ["comment", "pick"];
+  const { code } = GrantIssued.parse(await (await f.request(`${path}/grants`, "POST", { scopes })).json());
+  const batch = { code, revision: 1, label: "Clay", comments: [pick()] };
+  const response = await f.request(`${path}/contributions`, "POST", batch, "agent");
+  expect(ContributionResult.parse(await response.json())).toMatchObject({
+    posted: [],
+    refused: [{ at: 0, reason: "target-missing" }],
+  });
+});
+
 test("validates options on the named revision and refuses only the invalid entries", async () => {
   await publish([{ id: "plant", type: "text", prompt: "Why?" }]);
   const result = await contribute("Clay", [
@@ -164,7 +176,7 @@ test("validates options on the named revision and refuses only the invalid entri
     "pick-invalid",
     "target-missing",
   ]);
-  expect((await view()).threads[0]?.comments[0]?.pick).toMatchObject({ questionChanged: true });
+  expect((await view(2)).threads[0]?.comments[0]?.pick).toMatchObject({ questionChanged: true });
   const { code } = await grant();
   const batch = { code, label: "Clay", revision: 1, comments: [pick("plant", ["yes", "no"])] };
   expect(ContributionResult.parse(await (await post(batch)).json()).refused[0]?.reason).toBe("pick-invalid");
@@ -203,7 +215,7 @@ test("two recommendations remain separate from answers and only the reviewer can
   expect(shown.questionSet?.questions.every((q) => q.open)).toBe(true);
   expect(await inbox()).toMatchObject({ openQuestions: 4, unsentCount: 0 });
   await error(await follow([]), 400, "empty_send");
-  const request = { ...a.contributor, revision: 1 };
+  const request = { ...a.contributor, revision: 1, picks: [a.first.commentId] };
   for (const [route, body] of [
     ["picks/take", request],
     ["sends", go(ids)],
@@ -248,6 +260,35 @@ test("two recommendations remain separate from answers and only the reviewer can
   );
 });
 
+test("following freezes dismissal in the resolve transaction but still allows reopening", async () => {
+  const { first } = await contribute("Clay");
+  const thread = `/threads/${first.threadId}`;
+  expect((await follow([first.commentId])).status).toBe(201);
+  await error(await f.request(`${thread}/resolve`, "POST", undefined, "foreign"), 404, "not_found");
+  await error(await f.request(`${thread}/resolve`), 409, "comment_frozen");
+  expect((await view()).threads[0]?.state).toBe("open");
+  expect((await f.request(`${thread}/reopen`)).status).toBe(204);
+  expect((await delivery()).picks).toMatchObject([{ id: first.commentId, stands: true }]);
+});
+
+test("take refuses an unseen batch or a swapped id without writing any drafts", async () => {
+  const shown = await contribute("Clay");
+  const takeShown = (picks: string[]) =>
+    f.request(path("picks/take"), "POST", { revision: 1, ...shown.contributor, picks });
+  const later = await contribute("Clay", [pick("plant", ["no"]), pick("first", ["pear"])]);
+  const second = required(later.posted[1]).commentId;
+  for (const ids of [[shown.first.commentId], [shown.first.commentId, second]]) {
+    const response = await takeShown(ids);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: { code: "invalid_state", message: "The picks changed. Check them and try again." },
+    });
+  }
+  expect((await view()).threads).toHaveLength(3);
+  expect(await inbox()).toMatchObject({ unsentCount: 0, openQuestions: 4 });
+  expect(await (await takeShown([second, later.first.commentId])).json()).toEqual({ taken: 2 });
+});
+
 test("take writes one batch of newest answer drafts, reuses an empty thread and skips existing answers", async () => {
   const { contributor, posted } = await contribute("Clay", [
     pick(),
@@ -260,8 +301,11 @@ test("take writes one batch of newest answer drafts, reuses an empty thread and 
     q.delete(comments).where(and(eq(comments.ownerId, f.ownerId), eq(comments.id, empty.commentId))),
   );
   await publish(questions, "new.json");
-  const request = (revision: number) => f.request(path("picks/take"), "POST", { revision, ...contributor });
+  const ids = posted.map((p) => p.commentId);
+  const request = (revision: number, picks = ids) =>
+    f.request(path("picks/take"), "POST", { revision, ...contributor, picks });
   await error(await request(1), 409, "stale_revision");
+  await error(await request(2, ids.slice(1)), 409, "invalid_state");
   const events: ReviewEvent[] = [];
   f.deps.events?.subscribe(f.ownerId, id, (event) => events.push(event));
   for (const taken of [2, 0]) {
@@ -291,6 +335,28 @@ test("take writes one batch of newest answer drafts, reuses an empty thread and 
   expect(await (await request(2)).json()).toEqual({ taken: 0 });
 });
 
+test("one take delivers both followed picks but only the later Send stands", async () => {
+  const yes = await contribute("Clay");
+  expect((await follow([yes.first.commentId])).status).toBe(201);
+  const no = await contribute("Clay", [pick("plant", ["no"])]);
+  expect((await follow([no.first.commentId])).status).toBe(201);
+  expect((await delivery()).picks).toMatchObject([
+    { id: yes.first.commentId, choices: [{ id: "yes" }], stands: false },
+    { id: no.first.commentId, choices: [{ id: "no" }], stands: true },
+  ]);
+});
+
+test("one take delivers an earlier revision's answer and the newer standing pick", async () => {
+  const no = await answer();
+  expect((await follow([])).status).toBe(201);
+  await publish();
+  const yes = await contribute("Clay", [pick()], 2);
+  expect((await follow([yes.first.commentId], 2)).status).toBe(201);
+  const result = await delivery();
+  expect(result.comments).toMatchObject([{ id: no.commentId, answer: { choices: [{ id: "no" }] } }]);
+  expect(result.picks).toMatchObject([{ id: yes.first.commentId, choices: [{ id: "yes" }], stands: true }]);
+});
+
 test("a reviewer answer overrides only picks followed before its Send, even with identical timestamps", async () => {
   const earlier = await contribute("Clay");
   expect((await follow([earlier.first.commentId])).status).toBe(201);
@@ -314,7 +380,11 @@ test("taking a pick on a re-asked question reopens its thread and keeps the prev
   await publish();
   const { contributor, first } = await contribute("Clay", [pick()], 2);
   const takeDrafts = async () => {
-    const response = await f.request(path("picks/take"), "POST", { ...contributor, revision: 2 });
+    const response = await f.request(path("picks/take"), "POST", {
+      ...contributor,
+      revision: 2,
+      picks: [first.commentId],
+    });
     expect(response.status).toBe(200);
     return TakePicksResult.parse(await response.json()).taken;
   };
@@ -337,12 +407,18 @@ test("taking a pick on a re-asked question reopens its thread and keeps the prev
 test("changed or missing questions supersede old picks until a new pick on the new version", async () => {
   const old = await contribute("Clay", [pick(), pick("fruit", ["pear"])]);
   await publish([{ id: "plant", type: "yes-no", prompt: "Plant tomorrow?" }]);
-  for (const revision of [1, 2])
-    expect((await view(revision)).threads.every((t) => t.comments[0]?.pick?.questionChanged)).toBe(true);
+  expect((await view(2)).threads.every((t) => t.comments[0]?.pick?.questionChanged)).toBe(true);
   await changed([old.first.commentId], 2);
-  const takeDrafts = () => f.request(path("picks/take"), "POST", { ...old.contributor, revision: 2 });
-  expect(await (await takeDrafts()).json()).toEqual({ taken: 0 });
+  await error(
+    await f.request(path("picks/take"), "POST", { ...old.contributor, revision: 2, picks: [old.first.commentId] }),
+    409,
+    "invalid_state",
+  );
   const replacement = await contribute("Clay", [pick("plant", ["no"])], 2);
+  const flags = async (revision: number) =>
+    (await view(revision)).threads.map((t) => t.comments[0]?.pick?.questionChanged);
+  expect(await flags(1)).toEqual([undefined, undefined, true]);
+  expect(await flags(2)).toEqual([true, true, undefined]);
   expect((await follow([replacement.first.commentId], 2)).status).toBe(201);
   const result = await delivery();
   expect(result.picks).toMatchObject([
