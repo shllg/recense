@@ -48,6 +48,7 @@ import {
 import { isQuestionOpen, revisionKind } from "./agent-reviews.ts";
 import { listItemTags } from "./item-tags.ts";
 import { snoozeInEffect } from "./snooze.ts";
+import { threadHasComments } from "./thread-access.ts";
 
 export { isQuestionOpen, revisionKind } from "./agent-reviews.ts";
 export { listItemTags } from "./item-tags.ts";
@@ -208,7 +209,14 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
   const open = await q
     .select({ id: threads.reviewId, count: count() })
     .from(threads)
-    .where(and(eq(threads.ownerId, ownerId), inArray(threads.reviewId, ids), ne(threads.state, "resolved")))
+    .where(
+      and(
+        eq(threads.ownerId, ownerId),
+        inArray(threads.reviewId, ids),
+        ne(threads.state, "resolved"),
+        or(threadHasComments(ownerId, q, ne(comments.author, "contributor")), not(threadHasComments(ownerId, q))),
+      ),
+    )
     .groupBy(threads.reviewId)
     .all();
   const pending = await q

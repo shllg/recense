@@ -4,6 +4,7 @@ import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
+import { useThreadForActions } from "../../lib/use-contributor-filter.ts";
 import { useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Composer } from "../threads/Composer.tsx";
 import { canReplyToThread, ThreadCard } from "../threads/ThreadCard.tsx";
@@ -39,6 +40,7 @@ export function ThreadPopover({
   layout: unknown;
 }) {
   const readOnly = useReadOnlyReview();
+  const fullThread = useThreadForActions(thread);
   const hint = useShortcutHints();
   const phone = useLayout() === "phone";
   const [position, setPosition] = useState({ top: 0, maxHeight: 400 });
@@ -159,7 +161,7 @@ export function ThreadPopover({
       }}
       footer={
         !readOnly &&
-        canReplyToThread(thread) && (
+        canReplyToThread(fullThread) && (
           <div className="w-full" onClickCapture={ignoreContinuationClick}>
             <Composer
               inline

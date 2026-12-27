@@ -20,6 +20,7 @@ import { App } from "./App.tsx";
 import { type InboxData, inboxQuery, reviewQuery, revisionQuery, settingsQuery } from "./api/queries.ts";
 import type { PhoneTabs } from "./components/layout/PhoneTabs.tsx";
 import type { ReviewTabs, ReviewTabsProps } from "./components/layout/ReviewTabs.tsx";
+import { contributorKey } from "./lib/contributors.ts";
 import {
   beginReviewSend,
   clearDraft,
@@ -36,6 +37,7 @@ import * as questionsLoader from "./lib/load-questions.ts";
 import { rememberPairingSecret, takePairingSecret } from "./lib/pairing-secret.ts";
 import { answerBaseline } from "./lib/questions.ts";
 import { loadReadingPosition, readingPositionKey } from "./lib/reading-position.ts";
+import { hiddenContributorsKey } from "./lib/use-contributor-filter.ts";
 import { resumeDraft } from "./lib/use-resumed-draft.ts";
 import { validateReviewSearch } from "./router.tsx";
 import { askFixture } from "./test/ask.ts";
@@ -5488,7 +5490,10 @@ test.each([false, true])(
     });
     fireEvent.click(await screen.findByRole("button", { name: "Later" }));
     fireEvent.click(await screen.findByRole("button", { name: "Open comments" }));
-    if (hasOpinion) expect((await screen.findByTitle("Workshop · Routing")).textContent).toBe("Workshop · Routing");
+    if (hasOpinion) {
+      const byline = await screen.findByText("Workshop", { selector: "article bdi" });
+      expect(byline.parentElement?.textContent).toBe("Workshop calls itself “Routing”");
+    }
     const menu = await openItemMenu();
     expect(menu.getByRole("menuitem", { name: issueLabel })).toBeTruthy();
   },
@@ -7699,4 +7704,708 @@ test("a pending yes pick ignores an upward drag", async () => {
   await askCard(2);
   expect(writes.map((w) => w.payload.answer.choices)).toEqual([["yes"]]);
   expect(word).toBe("");
+});
+
+function opinionThread(label: string, body: string, base: ThreadView = diffThread): ThreadView {
+  return {
+    ...base,
+    id: crypto.randomUUID(),
+    comments: [
+      {
+        id: crypto.randomUUID(),
+        author: "contributor",
+        contributor: { name: "Workshop", label },
+        body,
+        sent: false,
+        sentOn: null,
+      },
+    ],
+  };
+}
+
+test.each([1280, 390])("contributor filters separate tab, group, file and diff counts at %i px", async (size) => {
+  width = size;
+  const first = opinionThread("Routes", "Check the path");
+  const second = opinionThread("Storage", "Check the file");
+  const mixed = opinionThread("Routes", "Already adopted");
+  mixed.comments.push(...diffThread.comments);
+  withDiff([first, second, mixed]);
+  const { container, unmount } = mount(`/r/${id}?tab=comments`);
+  const summary = await screen.findByText("3 from 2 contributors", { selector: "summary" });
+  const tab = (name: RegExp) => screen.getByRole(size < 768 ? "link" : "tab", { name });
+  expect(tab(/Comments/).textContent).toContain("1 / 1 / 1");
+  expect(tab(/^Comments .*2 from 2 contributors/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /new.txt/ }).textContent).toContain("2 from 2 contributors");
+  fireEvent.click(summary);
+  const row = screen.getByText("Routes", { selector: "details bdi" }).closest("li");
+  if (!row) throw new Error("Missing contributor row");
+  const routes = within(row);
+  expect(routes.getByText("2 comments")).toBeTruthy();
+  fireEvent.click(routes.getByRole("button", { name: "Hide" }));
+  expect(summary.textContent).toContain("2 hidden");
+  const group = within(screen.getByRole("region", { name: /new.txt/ }));
+  expect(group.queryByText("Check the path")).toBeNull();
+  expect(group.queryByText("Already adopted")).toBeNull();
+  expect(group.getByText("Diff thread")).toBeTruthy();
+  expect(group.getByText("Check the file")).toBeTruthy();
+  expect(tab(/Comments/).textContent).toContain("1 from a contributor");
+  fireEvent.click(routes.getByRole("button", { name: "Show" }));
+  expect(group.getByText("Already adopted")).toBeTruthy();
+  fireEvent.click(routes.getByRole("button", { name: "Hide" }));
+  fireEvent.click(tab(/Files/));
+  expect(
+    await screen.findByRole("button", { name: /Open diff for new.txt.*1 thread, 1 from a contributor/ }),
+  ).toBeTruthy();
+  fireEvent.click(tab(/Diff/));
+  const diff = within(await screen.findByTestId("diff-pane"));
+  expect(await diff.findByText("Check the file")).toBeTruthy();
+  expect(diff.queryByText("Check the path")).toBeNull();
+  expect(diff.queryByText("Already adopted")).toBeNull();
+  expect(diff.getByText("Diff thread")).toBeTruthy();
+  for (const selector of ["[data-file-header]", "[data-topic-header]"]) {
+    const header = container.querySelector(selector);
+    expect(header?.textContent).toContain("1 thread");
+    expect(header?.textContent).toContain("1 from a contributor");
+  }
+  unmount();
+  mount(`/r/${id}?tab=comments`);
+  const reloaded = within(await screen.findByRole("region", { name: /new.txt/ }));
+  expect(reloaded.getByText("Check the file")).toBeTruthy();
+  expect(reloaded.queryByText("Check the path")).toBeNull();
+});
+
+test("hiding a contributor keeps Reply, Resolve and r for an unsent adoption", async () => {
+  const thread = opinionThread("Routes", "Review routing", reviewComment());
+  thread.comments.push(...reviewComment().comments);
+  openingRevision({ threads: [thread] });
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByText("1 from a contributor", { selector: "summary" }));
+  fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+  expect(screen.queryByText("Review routing")).toBeNull();
+  const reply = screen.getByRole("button", { name: "Reply" });
+  const resolve = screen.getByRole<HTMLButtonElement>("button", { name: "Resolve" });
+  expect(resolve.disabled).toBe(false);
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  act(() => reply.focus());
+  expect(fireEvent.keyDown(reply, { key: "r" })).toBe(false);
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/v1/threads/${thread.id}/resolve`,
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+});
+
+test.each(["Close", "Escape"])(
+  "closing the phone sheet with %s after Adopt leaves no draft and Send enabled",
+  async (action) => {
+    width = 390;
+    review = { ...item, unsentCount: 0 };
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([
+      new DOMRect(0, 100, 200, 20),
+    ] as unknown as DOMRectList);
+    const thread = opinionThread("Routes", "Check the seeds", {
+      ...reviewComment(),
+      target: draftTarget,
+      placement: { status: "placed", location: { kind: "writeup-span", blockId: draftBlock.id, start: 8, end: 12 } },
+    });
+    openingRevision({
+      threads: [thread],
+      writeupEmpty: false,
+      writeup: { sections: [{ key: "overview", label: "Overview", topic: null, blocks: [draftBlock] }] },
+    });
+    mount(`/r/${id}?tab=writeup`);
+    const chip = await screen.findByRole("button", { name: "1 from a contributor" });
+    fireEvent.click(chip);
+    const sheet = within(await screen.findByRole("dialog", { name: "Comment thread" }));
+    const field = sheet.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+    fireEvent.click(sheet.getByRole("button", { name: "Adopt" }));
+    expect(field.value).toBe("I agree with this comment. Please address it.");
+    if (action === "Escape") fireEvent.keyDown(field, { key: "Escape" });
+    else fireEvent.click(sheet.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(listDrafts(id)).toEqual([]);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Approve" }).disabled).toBe(false);
+    fireEvent.click(chip);
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" }).value).toBe("");
+  },
+);
+
+test("Send leaves an open unedited Adopt reply for the reviewer to save afterwards", async () => {
+  const thread = opinionThread("Routes", "Please check", reviewComment());
+  const sentence = "I agree with this comment. Please address it.";
+  review = { ...item, unsentCount: 0 };
+  saveDraft(instructionKey(id), "Please continue");
+  openingRevision({ threads: [thread] });
+  const fallback = fetchMock.getMockImplementation();
+  const send = `/api/v1/reviews/${id}/sends`;
+  const reply = `/api/v1/threads/${thread.id}/comments`;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url === send || url === reply) return new Response(null, { status: 201 });
+    return fallback?.(url, init) ?? Response.error();
+  });
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByRole("button", { name: "Adopt" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(field.value).toBe(sentence);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await sentToast();
+  expect(fetchMock).toHaveBeenCalledWith(send, expect.objectContaining({ method: "POST" }));
+  expect(fetchMock.mock.calls.some(([url]) => url === reply)).toBe(false);
+  expect(field.isConnected).toBe(true);
+  expect(field.value).toBe(sentence);
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  await waitFor(() => expect(field.isConnected).toBe(false));
+  expect(fetchMock).toHaveBeenCalledWith(
+    reply,
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ body: sentence }) }),
+  );
+});
+
+test("Adopt saves an editable, unsent reviewer reply", async () => {
+  const thread = opinionThread("Routes", "Please check", reviewComment());
+  review = { ...item, unsentCount: 0 };
+  openingRevision({ threads: [thread] });
+  const fallback = fetchMock.getMockImplementation();
+  const path = `/api/v1/threads/${thread.id}/comments`;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url !== path) return fallback?.(url, init) ?? Response.error();
+    const commentId = crypto.randomUUID();
+    thread.comments.push({
+      id: commentId,
+      author: "user",
+      body: JSON.parse(String(init?.body)).body,
+      sent: false,
+      sentOn: null,
+    });
+    review = { ...review, unsentCount: 1 };
+    return Response.json({ commentId }, { status: 201 });
+  });
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByRole("button", { name: "Adopt" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(field.value).toBe("I agree with this comment. Please address it.");
+  expect(document.activeElement).toBe(field);
+  expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);
+  fireEvent.change(field, { target: { value: "Please check the route." } });
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  const reply = await screen.findByText("Please check the route.", { selector: ".em-comment__body" });
+  expect(document.activeElement).toBe(reply.closest("article"));
+  expect(fetchMock).toHaveBeenCalledWith(
+    path,
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ body: "Please check the route." }) }),
+  );
+  expect(screen.getByRole("tab", { name: "Comments 1 unsent, 1 not resolved, 1 thread in all" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Adopt" })).toBeNull();
+  expect(screen.getByText("You")).toBeTruthy();
+});
+
+test.each(["reply", "button", "elsewhere", "phone"])(
+  "a live reply arriving before Save preserves focus (%s)",
+  async (focus) => {
+    if (focus === "phone") width = 390;
+    const thread = opinionThread("Routes", "Please check", reviewComment());
+    openingRevision({ threads: [thread] });
+    const fallback = fetchMock.getMockImplementation();
+    const pending = Promise.withResolvers<Response>();
+    const path = `/api/v1/threads/${thread.id}/comments`;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== path) return fallback?.(url, init) ?? Response.error();
+      thread.comments.push(...reviewComment().comments);
+      return pending.promise;
+    });
+    mount(`/r/${id}?tab=comments`);
+    fireEvent.click(await screen.findByRole("button", { name: "Adopt" }));
+    const field = screen.getByRole("textbox", { name: "Reply" });
+    fireEvent.change(field, { target: { value: "Check again" } });
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save comment" });
+    if (focus === "button") act(() => save.focus());
+    act(() => {
+      save.click();
+      // Simulate the blur when the browser disables the focused submit button.
+      if (focus === "button") save.blur();
+    });
+    await waitFor(() => expect(thread.comments).toHaveLength(2));
+    act(() => Events.opened[0]?.emit("thread", { reviewId: id, revision: 1, threadId: thread.id }));
+    const reply = await screen.findByText("Check again", { selector: ".em-comment__body" });
+    expect(document.activeElement).toBe(field);
+    const destination =
+      focus === "elsewhere" ? screen.getByRole("tab", { name: /^Comments/ }) : reply.closest("article");
+    if (focus === "elsewhere") act(() => destination?.focus());
+    await act(async () => pending.resolve(new Response(null, { status: 201 })));
+    await waitFor(() => expect(field.isConnected).toBe(false));
+    await waitFor(() => expect(document.activeElement === destination).toBe(true));
+  },
+);
+
+test.each([false, true])("Resume and save a reply under Dismissed (focus moved=%s)", async (move) => {
+  const thread = opinionThread("Routes", "Review routing", reviewComment());
+  openingRevision({ threads: [thread] });
+  const fallback = fetchMock.getMockImplementation();
+  const path = `/api/v1/threads/${thread.id}`;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url === `${path}/resolve`) {
+      thread.state = "resolved";
+      return new Response(null, { status: 204 });
+    }
+    if (url === `${path}/comments`) {
+      thread.state = "open";
+      const commentId = crypto.randomUUID();
+      thread.comments.push({
+        id: commentId,
+        author: "user",
+        body: JSON.parse(String(init?.body)).body,
+        sent: false,
+        sentOn: null,
+      });
+      return Response.json({ commentId }, { status: 201 });
+    }
+    return fallback?.(url, init) ?? Response.error();
+  });
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByRole("button", { name: "Adopt" }));
+  const text = "I agree with this comment. Please address it. Check redirects too.";
+  fireEvent.change(screen.getByRole("textbox", { name: "Reply" }), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  await screen.findByText("Comment dismissed");
+  const fold = (await screen.findByText("Dismissed (1)")).closest("details");
+  expect(fold?.open).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+  await waitFor(() => expect(screen.getByText("Dismissed (1)").closest("details")?.open).toBe(true));
+  const reply = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(reply.closest("details")?.open).toBe(true);
+  expect(reply.value).toBe(text);
+  expect(document.activeElement).toBe(reply);
+  fireEvent.keyDown(reply, { key: "Escape" });
+  fireEvent.click(screen.getByText("Dismissed (1)"));
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+  const again = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Reply" });
+  expect(again.closest("details")?.open).toBe(true);
+  expect(again.value).toBe(text);
+  const elsewhere = screen.getByRole("tab", { name: /^Comments/ });
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  if (move) act(() => elsewhere.focus());
+  const saved = await screen.findByText(text, { selector: ".em-comment__body" });
+  expect(document.activeElement === (move ? elsewhere : saved.closest("article"))).toBe(true);
+  expect(screen.queryByText("Dismissed (1)")).toBeNull();
+  expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
+  expect(listDrafts(id)).toEqual([]);
+});
+
+test.each([1280, 390].flatMap((size) => [false, true].map((move) => ({ size, move }))))(
+  "Undo in a passage returns to the restored chip without reopening it at $size px (moved=$move)",
+  async ({ size, move }) => {
+    width = size;
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([
+      new DOMRect(0, 100, 200, 20),
+    ] as unknown as DOMRectList);
+    const thread = opinionThread("Routes", "Check the seeds", {
+      ...reviewComment(),
+      target: draftTarget,
+      placement: { status: "placed", location: { kind: "writeup-span", blockId: draftBlock.id, start: 8, end: 12 } },
+    });
+    openingRevision({
+      threads: [thread],
+      writeupEmpty: false,
+      writeup: { sections: [{ key: "overview", label: "Overview", topic: null, blocks: [draftBlock] }] },
+    });
+    const fallback = fetchMock.getMockImplementation();
+    const path = `/api/v1/threads/${thread.id}`;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== `${path}/resolve` && url !== `${path}/reopen`) return fallback?.(url, init) ?? Response.error();
+      thread.state = url.endsWith("/resolve") ? "resolved" : "open";
+      return new Response(null, { status: 204 });
+    });
+    mount(`/r/${id}?tab=writeup`);
+    const chip = await screen.findByRole("button", { name: "1 from a contributor" });
+    fireEvent.click(chip);
+    const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+    const dismiss = within(dialog).getByRole("button", { name: "Dismiss" });
+    act(() => dismiss.focus());
+    fireEvent.click(dismiss);
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await waitFor(() => {
+      expect(dialog.isConnected).toBe(false);
+      expect(document.activeElement?.matches(".em-reading-column")).toBe(true);
+    });
+    expect(chip.isConnected).toBe(false);
+    const elsewhere = screen.getByRole(size < 768 ? "link" : "tab", { name: "Writeup" });
+    act(() => undo.focus());
+    fireEvent.click(undo);
+    if (move) act(() => elsewhere.focus());
+    const restored = await screen.findByRole("button", { name: "1 from a contributor" });
+    await waitFor(() => expect(document.activeElement === (move ? elsewhere : restored)).toBe(true));
+    expect(screen.queryByRole("dialog", { name: "Comment thread" })).toBeNull();
+  },
+);
+
+test("Dismiss and r resolve one opinion, focus its neighbour and support Undo and Restore", async () => {
+  const thread = opinionThread("Routes", "Review routing", reviewComment());
+  const other = opinionThread("Storage", "Check storage", reviewComment());
+  openingRevision({ threads: [thread, other] });
+  const fallback = fetchMock.getMockImplementation();
+  const path = `/api/v1/threads/${thread.id}`;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url !== `${path}/resolve` && url !== `${path}/reopen`) return fallback?.(url, init) ?? Response.error();
+    thread.state = url.endsWith("/resolve") ? "resolved" : "open";
+    return new Response(null, { status: 204 });
+  });
+  mount(`/r/${id}?tab=comments`);
+  for (const action of ["Undo", "Restore"]) {
+    const card = (await screen.findByText("Review routing")).closest("article");
+    if (!card) throw new Error("Missing opinion card");
+    const button = within(card).getByRole("button", {
+      name: "Dismiss",
+    });
+    act(() => button.focus());
+    if (action === "Undo") fireEvent.click(button);
+    else expect(fireEvent.keyDown(button, { key: "r" })).toBe(false);
+    const summary = await screen.findByText("Dismissed (1)");
+    expect(summary.closest("details")?.open).toBe(false);
+    expect(screen.getByText("Review routing").closest("details")).toBe(summary.closest("details"));
+    expect(screen.getByText("Check storage").closest("details")).toBeNull();
+    await screen.findByText("Comment dismissed");
+    await waitFor(() => expect(document.activeElement?.id).toBe(`thread-${other.id}`));
+    if (action === "Restore") fireEvent.click(summary);
+    const reopen = screen.getByRole("button", { name: action });
+    act(() => reopen.focus());
+    fireEvent.click(reopen);
+    await waitFor(() => expect(screen.queryByText("Dismissed (1)")).toBeNull());
+    const group = within(screen.getByRole("region", { name: "Whole review" }));
+    const restored = group.getByText("Review routing");
+    expect(restored.closest("details")).toBeNull();
+    if (action === "Restore") expect(document.activeElement).toBe(restored.closest("article"));
+  }
+  for (const name of ["resolve", "reopen"])
+    expect(
+      fetchMock.mock.calls.filter(([url, init]) => url === `${path}/${name}` && init?.method === "POST"),
+    ).toHaveLength(2);
+});
+
+test.each(["Restore", "Undo"])(
+  "%s follows the only opinion into its group unless the reader moves focus",
+  async (action) => {
+    const thread = opinionThread("Routes", "Review routing", reviewComment());
+    openingRevision({ threads: [thread] });
+    const fallback = fetchMock.getMockImplementation();
+    const path = `/api/v1/threads/${thread.id}`;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== `${path}/resolve` && url !== `${path}/reopen`) return fallback?.(url, init) ?? Response.error();
+      thread.state = url.endsWith("/resolve") ? "resolved" : "open";
+      return new Response(null, { status: 204 });
+    });
+    mount(`/r/${id}?tab=comments`);
+    await screen.findByText("1 from a contributor", { selector: "summary" });
+    const elsewhere = screen.getByRole("tab", { name: /^Comments/ });
+    for (const move of [true, false]) {
+      const dismiss = within(screen.getByRole("region", { name: "Whole review" })).getByRole("button", {
+        name: "Dismiss",
+      });
+      act(() => dismiss.focus());
+      fireEvent.click(dismiss);
+      await screen.findByText("Comment dismissed");
+      const summary = await screen.findByText("Dismissed (1)");
+      summary.tabIndex = 0;
+      act(() => summary.focus());
+      if (action === "Restore") fireEvent.click(summary);
+      const button = screen.getByRole("button", { name: action });
+      act(() => button.focus());
+      // Let a frame run before the query observer's next task can commit the replacement.
+      const frame = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((callback) => {
+        queueMicrotask(() => callback(performance.now()));
+        return 1;
+      });
+      fireEvent.click(button);
+      if (move) act(() => elsewhere.focus());
+      await waitFor(() => expect(summary.isConnected).toBe(false));
+      const card = screen.getByText("Review routing").closest("article");
+      expect(card?.closest("section")?.getAttribute("aria-label")).toBe("Whole review");
+      if (move) expect(document.activeElement === elsewhere).toBe(true);
+      else expect(document.activeElement?.id).toBe(card?.id);
+      frame.mockRestore();
+    }
+  },
+);
+
+test.each(["Delete all", "remote clear"])(
+  "%s leaves deleted-thread replies available to copy and discard",
+  async (action) => {
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const thread = opinionThread("Routes", "Review routing");
+    const prefilled = opinionThread("Routes", "Second point", reviewComment());
+    const threads = [thread, prefilled];
+    const text = "Keep this reply.\nSecond line.\nInclude the last line too.";
+    saveDraft(draftKey(id, thread.target, thread.id), text);
+    withDiff(threads);
+    const fallback = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!url.endsWith("/contributors/clear")) return fallback?.(url, init) ?? Response.error();
+      threads.length = 0;
+      return Response.json({ deleted: 2 });
+    });
+    mount(`/r/${id}?tab=comments`);
+    const summary = await screen.findByText("2 from a contributor", { selector: "summary" });
+    fireEvent.click(screen.getByRole("button", { name: "Adopt" }));
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    if (action === "Delete all") {
+      fireEvent.click(summary);
+      fireEvent.click(screen.getByRole("button", { name: "Delete all…" }));
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete all" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    } else {
+      threads.length = 0;
+      fetchMock.mockClear();
+      act(() => Events.opened[0]?.emit("thread", { reviewId: id, revision: 1, threadId: thread.id }));
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/api/v1/reviews")).toBe(true));
+    }
+    await waitFor(() => expect(summary.isConnected).toBe(false));
+    const drafts = within(screen.getByRole("region", { name: "Unsaved comments" }));
+    expect(drafts.queryAllByRole("button", { name: "Resume" })).toHaveLength(0);
+    expect(listDrafts(id)).toMatchObject([{ threadId: thread.id }]);
+    expect(drafts.getByText(text, { collapseWhitespace: false }).closest("p")?.className).not.toContain("line-clamp");
+    fireEvent.click(drafts.getByRole("button", { name: "Copy text" }));
+    await drafts.findByText("Text copied");
+    expect(copy).toHaveBeenCalledWith(text);
+    fireEvent.click(drafts.getByRole("button", { name: "Discard" }));
+    expect(listDrafts(id)).toEqual([]);
+  },
+);
+
+test("a tab missing the thread keeps a stored reply equal to the Adopt sentence", async () => {
+  const key = draftKey(id, draftTarget, id);
+  const sentence = "I agree with this comment. Please address it.";
+  mount(`/r/${id}?tab=comments`);
+  await screen.findByText("No comments yet.");
+  localStorage.setItem(key, sentence);
+  act(() => window.dispatchEvent(new StorageEvent("storage", { key, newValue: sentence, storageArea: localStorage })));
+  expect(localStorage.getItem(key)).toBe(sentence);
+  expect(screen.getByText(sentence)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy text" })).toBeTruthy();
+});
+
+test.each([1, 2])(
+  "a deleted reply keeps Copy text, Discard and focus through a refetch on revision %i",
+  async (seq) => {
+    newest = 2;
+    const thread = opinionThread("Routes", "Hidden point", reviewComment());
+    const missing = opinionThread("Routes", "Deleted point", reviewComment());
+    const removed = draftKey(id, missing.target, missing.id);
+    const text = "Keep this reply";
+    saveDraft(draftKey(id, thread.target, thread.id), "Reply to a hidden contributor");
+    saveDraft(removed, text);
+    localStorage.setItem(
+      hiddenContributorsKey,
+      JSON.stringify([[id, contributorKey({ name: "Workshop", label: "Routes" })]]),
+    );
+    openingRevision({ threads: [thread] });
+    mount(`/r/${id}?rev=${seq}&tab=comments`);
+    await screen.findByText(/1 hidden/, { selector: "summary" });
+    const drafts = within(screen.getByRole("region", { name: "Unsaved comments" }));
+    const article = within(drafts.getByText(text).closest("article") as HTMLElement);
+    const copy = article.getByRole("button", { name: "Copy text" });
+    const discard = article.getByRole("button", { name: "Discard" });
+    expect(drafts.getByRole("button", { name: "Resume" }).closest("article")?.textContent).toContain(
+      "Reply to a hidden",
+    );
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    act(() => copy.focus());
+    fireEvent.click(copy);
+    await article.findByText("Text copied");
+    expect(write).toHaveBeenCalledWith(text);
+    const response = Promise.withResolvers<Response>();
+    const queryKey = ["revision", id, seq];
+    fetchMock.mockImplementationOnce(() => response.promise);
+    await act(async () => {
+      void client.invalidateQueries({ queryKey });
+      // Let the query observer deliver the fetching state before the response arrives.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(client.isFetching({ queryKey })).toBe(1);
+    expect(document.activeElement === copy).toBe(true);
+    expect(article.getByRole("button", { name: "Copied" })).toBe(copy);
+    expect(article.getByRole("button", { name: "Discard" })).toBe(discard);
+    await act(async () => {
+      response.resolve(Response.json({ ...revision, seq, threads: [thread] }));
+      await queriesIdle();
+    });
+    expect(document.activeElement === copy).toBe(true);
+    fireEvent.click(discard);
+    expect(localStorage.getItem(removed)).toBeNull();
+  },
+);
+
+test.each([true, false])("Delete all confirms one contributor and preserves replies (failure=%s)", async (fails) => {
+  const first = opinionThread("Routes", "First", reviewComment());
+  const mixed = opinionThread("Routes", "Second", reviewComment());
+  mixed.comments.push(...reviewComment().comments);
+  const other = opinionThread("Storage", "Other point", reviewComment());
+  const threads = [first, mixed, other];
+  openingRevision({ threads });
+  const fallback = fetchMock.getMockImplementation();
+  const path = `/api/v1/reviews/${id}/contributors/clear`;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url !== path) return fallback?.(url, init) ?? Response.error();
+    if (fails) return new Response(null, { status: 409 });
+    threads.shift();
+    mixed.comments.shift();
+    return Response.json({ deleted: 2 });
+  });
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByText("3 from 2 contributors", { selector: "summary" }));
+  const row = screen.getByText("Routes", { selector: "details bdi" }).closest("li");
+  if (!row) throw new Error("Missing contributor row");
+  fireEvent.click(within(row).getByRole("button", { name: "Delete all…" }));
+  const dialog = await screen.findByRole("alertdialog", { name: /Delete all comments/ });
+  expect(dialog.textContent).toContain("Your own replies stay");
+  expect(dialog.textContent).toContain("Workshop calls itself “Routes”");
+  expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete all" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(fetchMock).toHaveBeenCalledWith(
+    path,
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ name: "Workshop", label: "Routes" }) }),
+  );
+  if (fails) {
+    expect(await screen.findByText("The request failed. Try again.")).toBeTruthy();
+    expect(screen.getByText("First")).toBeTruthy();
+  } else {
+    expect(screen.queryByText("First")).toBeNull();
+    expect(screen.queryByText("Second")).toBeNull();
+  }
+  expect(screen.getByText("Other point")).toBeTruthy();
+  expect(screen.getByText("Check again")).toBeTruthy();
+});
+
+test.each(["copy", "diff", "reply"])("a dismissed contributor link opens its fold in Comments (%s)", async (kind) => {
+  const thread = opinionThread("Routes", "Dismissed route");
+  thread.state = "resolved";
+  withDiff([thread]);
+  localStorage.setItem(
+    hiddenContributorsKey,
+    JSON.stringify([[id, contributorKey({ name: "Workshop", label: "Routes" })]]),
+  );
+  const link =
+    kind === "copy"
+      ? `tab=comments&from=1#thread-${thread.id}`
+      : kind === "diff"
+        ? `tab=diff#diff-thread-${thread.id}`
+        : `tab=comments&thread=${thread.id}`;
+  const { history } = mount(`/r/${id}?${link}`);
+  const summary = await screen.findByText("Dismissed (1)");
+  await waitFor(() => expect(history.location.hash).toBe(`#thread-${thread.id}`));
+  expect(history.location.search).toContain("tab=comments");
+  expect(summary.closest("details")?.open).toBe(true);
+  expect(screen.getByText("Dismissed route").closest("details")).toBe(summary.closest("details"));
+  expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Reply" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "Comments" })).toBeTruthy();
+});
+
+test("a hidden contributor link reveals only the addressed thread through the diff redirect", async () => {
+  const thread = opinionThread("Routes", "Linked route");
+  withDiff([thread, opinionThread("Routes", "Another route")]);
+  localStorage.setItem(
+    hiddenContributorsKey,
+    JSON.stringify([[id, contributorKey({ name: "Workshop", label: "Routes" })]]),
+  );
+  const { history } = mount(`/r/${id}?tab=comments&from=1#thread-${thread.id}`);
+  await waitFor(() => expect(history.location.hash).toBe(`#diff-thread-${thread.id}`));
+  await waitFor(() => expect(history.location.search).toContain("tab=diff"));
+  await within(screen.getByTestId("diff-pane")).findByText("Linked route");
+  expect(screen.queryByText("Another route")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: /Comments/ }));
+  await screen.findByText("2 from a contributor · 2 hidden", { selector: "summary" });
+  expect(screen.queryByText("Linked route")).toBeNull();
+});
+
+test.each(["markdown", "source"] as const)("%s documents show only visible second opinions", async (kind) => {
+  vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([
+    new DOMRect(0, 100, 200, 20),
+  ] as unknown as DOMRectList);
+  const block = { ...draftBlock, id: "doc-12345678-12345678", section: "doc-12345678" };
+  const path = kind === "markdown" ? "plan.md" : "notes.log";
+  const source = { kind: "source-lines", path, start: 1, end: 1 } as const;
+  const base: ThreadView = {
+    ...diffThread,
+    target:
+      kind === "markdown"
+        ? { ...draftTarget, kind: "doc-span", path, blockId: block.id }
+        : { ...source, lines: [block.text], before: [], after: [] },
+    placement: {
+      status: "placed",
+      location: kind === "markdown" ? { kind: "doc-span", path, blockId: block.id, start: 8, end: 12 } : source,
+    },
+  };
+  openingRevision({
+    docs: [
+      kind === "markdown"
+        ? { kind, path, blocks: [block] }
+        : { kind, path, language: "text", lines: [[{ text: block.text }]] },
+      { kind: "markdown", path: "other.md", blocks: [] },
+    ],
+    threads: [
+      opinionThread("Routes", "Check the seeds", base),
+      opinionThread("Storage", "Hidden feedback", base),
+      { ...opinionThread("Routes", "Dismissed feedback", base), state: "resolved" },
+    ],
+  });
+  localStorage.setItem(
+    hiddenContributorsKey,
+    JSON.stringify([[id, contributorKey({ name: "Workshop", label: "Storage" })]]),
+  );
+  mount(`/r/${id}?tab=docs&doc=${path}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Docs" }));
+  const menu = within(await screen.findByRole("dialog", { name: "Docs" }));
+  expect(menu.getByRole("button", { name: /0 open comments 1 from a contributor/ })).toBeTruthy();
+  fireEvent.click(menu.getByRole("button", { name: "Close" }));
+  if (kind === "markdown") {
+    fireEvent.click(await screen.findByRole("button", { name: "1 from a contributor" }));
+    const stepper = screen.getByRole("navigation", { name: "Comment navigation" });
+    expect(within(stepper).getByRole("status").textContent).toBe("1 of 1");
+  }
+  expect((await screen.findByText("Check the seeds")).closest("[data-contributor-only]")).toBeTruthy();
+  expect(screen.queryByText("Hidden feedback")).toBeNull();
+  expect(screen.queryByText("Dismissed feedback")).toBeNull();
+});
+
+test("HTML opinion highlights and document counts omit hidden and dismissed threads", async () => {
+  const base: ThreadView = {
+    ...diffThread,
+    target: htmlTarget,
+    placement: { status: "placed", location: { kind: "html-span", path: "seed.html", start: 0, end: 4 } },
+  };
+  const shown = opinionThread("Routes", "Show route", base);
+  const hidden = opinionThread("Storage", "Hide storage", base);
+  const dismissed = opinionThread("Routes", "Dismissed route", base);
+  dismissed.state = "resolved";
+  openingRevision({
+    docs: [{ kind: "html", path: "seed.html", contentUrl: "/content/synthetic/seed.html" }],
+    threads: [shown, hidden, dismissed],
+  });
+  localStorage.setItem(
+    hiddenContributorsKey,
+    JSON.stringify([[id, contributorKey({ name: "Workshop", label: "Storage" })]]),
+  );
+  mount(`/r/${id}?tab=docs&doc=seed.html`);
+  const button = await screen.findByRole("button", { name: "Comments (0), 1 from a contributor" });
+  const frame = document.querySelector<HTMLIFrameElement>('iframe[title="seed.html"]');
+  if (!frame) throw new Error("Missing HTML frame");
+  const post = vi.fn();
+  Object.defineProperty(frame, "contentWindow", { value: { postMessage: post } });
+  fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data: { type: "recense:ready" } }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      { type: "recense:highlight", anchors: [{ threadId: shown.id, quote: "seed", prefix: "", suffix: "" }] },
+      "*",
+    ),
+  );
+  fireEvent.click(button);
+  const sheet = within(await screen.findByRole("dialog", { name: "Comments" }));
+  expect(sheet.getByText("Show route")).toBeTruthy();
+  expect(sheet.queryByText("Hide storage")).toBeNull();
+  expect(sheet.queryByText("Dismissed route")).toBeNull();
 });

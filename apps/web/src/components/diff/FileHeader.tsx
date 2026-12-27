@@ -1,6 +1,7 @@
 import type { FileView } from "@recense/contract";
 import { ChevronDown, ChevronRight, MessageSquarePlus } from "lucide-react";
 import type { Ref } from "react";
+import type { ThreadCounts } from "../../lib/contributors.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import type { ViewedShortcut } from "../../lib/viewed-shortcut.ts";
 import { ViewedMark } from "../files/ViewedMark.tsx";
@@ -25,7 +26,7 @@ export function FileHeader({
   file: FileView;
   collapsed: boolean;
   counts?: DiffCounts;
-  threads: number;
+  threads: ThreadCounts;
   onToggle: () => void;
   onComment: () => void;
   viewedShortcut?: ViewedShortcut;
@@ -65,7 +66,7 @@ export function FileHeader({
           <span className="text-diff-del-fg">−{counts.deletions}</span>
         </span>
       )}
-      <ThreadCount count={threads} />
+      <ThreadCount counts={threads} />
       {!readOnly && <IconButton label="Comment on file" icon={MessageSquarePlus} size="sm" onClick={onComment} />}
       {onViewed && (
         <ViewedMark

@@ -1,6 +1,7 @@
 import type { FileView, TopicMeta as Topic } from "@recense/contract";
 import { ChevronDown, ChevronRight, FileText, Info, MessageSquarePlus } from "lucide-react";
 import { useId, useLayoutEffect, useRef } from "react";
+import { threadCounts } from "../../lib/contributors.ts";
 import { plural } from "../../lib/count.ts";
 import { lineTotals } from "../../lib/diff-totals.ts";
 import { useLayout, useTopicDetails } from "../../lib/layout.ts";
@@ -57,13 +58,15 @@ export function TopicSection({
       thread.placement.location.slug === topic.slug,
   );
   const fileIds = new Set(files.map((file) => file.id));
-  const threadCount = context.threads.filter((thread) => {
-    if (thread.placement.status !== "placed") return false;
-    const location = thread.placement.location;
-    return location.kind === "topic"
-      ? location.slug === topic.slug
-      : fileIds.has(context.fileForTarget(location)?.id ?? "");
-  }).length;
+  const counts = threadCounts(
+    context.threads.filter((thread) => {
+      if (thread.placement.status !== "placed") return false;
+      const location = thread.placement.location;
+      return location.kind === "topic"
+        ? location.slug === topic.slug
+        : fileIds.has(context.fileForTarget(location)?.id ?? "");
+    }),
+  );
   const hasDetails = !!topic.summary || !!topic.blastRadius;
   const anchor = useRef<number>(undefined);
   const toggleDetails = () => {
@@ -89,7 +92,7 @@ export function TopicSection({
         {files.length} {plural(files.length, "file")}
       </span>
       <LineTotals counts={lineTotals(files, context.counts)} />
-      <ThreadCount count={threadCount} />
+      <ThreadCount counts={counts} />
     </div>
   );
   return (

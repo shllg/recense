@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import {
+  ClearContributorRequest,
+  ClearContributorResult,
   CommentAuthor,
   ContributionRefusal,
   ContributionRequest,
@@ -61,6 +63,18 @@ test("grant lists bound active grants and contributor counts", () => {
   expect(GrantList.safeParse({ grants: [...grants, grant] }).success).toBe(false);
   for (const contributors of [-1, 0.5, 13])
     expect(GrantList.safeParse({ grants: [{ ...grant, contributors }] }).success).toBe(false);
+});
+
+test("clearing requires just a contributor identity and returns a positive comment count", () => {
+  expect(ClearContributorRequest.parse(contributor)).toEqual(contributor);
+  for (const input of [
+    { ...contributor, code },
+    { ...contributor, name: "!" },
+    { ...contributor, label: " A" },
+  ])
+    expect(ClearContributorRequest.safeParse(input).success).toBe(false);
+  expect(ClearContributorResult.parse({ deleted: 2 })).toEqual({ deleted: 2 });
+  for (const deleted of [0, -1, 0.5]) expect(ClearContributorResult.safeParse({ deleted }).success).toBe(false);
 });
 
 test("labels keep well-formed, trimmed text and names follow machine registration", () => {

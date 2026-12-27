@@ -29,6 +29,7 @@ import { listBin } from "../db/repo/lifecycle.ts";
 import { addItemTag, createTag, removeItemTag } from "../db/repo/tags.ts";
 import {
   comments,
+  contributors,
   deliveries,
   devices,
   diffImages,
@@ -384,7 +385,7 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     },
   );
 
-  test("attach holds second opinions until the hub can import them without credentials", async () => {
+  test("attach holds second opinions until supported and omits contributors without comments", async () => {
     const f = await fixture();
     const { reviewId, revision } = (await f.publish()).result;
     const local = await f.reviewer();
@@ -406,6 +407,19 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     const result = ContributionResult.parse(JSON.parse(opinion.stdout.join("")));
     expect(result.posted.map((row) => row.at)).toEqual([0, "summary"]);
     expect(result.contributor).toEqual({ name: local.instance.name, label: batch.label });
+
+    // Repeated clears can leave more identities than the import limit, even with just two comments.
+    await local.db.transaction((q) =>
+      q.insert(contributors).values(
+        Array.from({ length: LIMITS.itemContributorComments }, (_, i) => ({
+          id: randomUUID(),
+          ownerId: local.ownerId,
+          reviewId,
+          name: "Workshop",
+          label: `Cleared ${i}`,
+        })),
+      ),
+    );
 
     const fetcher = globalThis.fetch;
     const older = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {

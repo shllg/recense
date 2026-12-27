@@ -23,6 +23,7 @@ import {
 import { api, createSealedLifecycle } from "./screenshots/sealed.ts";
 import { worktreePort } from "./ui-browser-mcp.ts";
 import { seedAddressed } from "./ui-demo-addressed.ts";
+import { seedContributors } from "./ui-demo-contributors.ts";
 import { seedRecordings } from "./ui-demo-recordings.ts";
 import { seedShots } from "./ui-demo-shots.ts";
 
@@ -473,14 +474,16 @@ type UiRoundResult = Awaited<ReturnType<DemoRound>> & {
   recordings?: Awaited<ReturnType<typeof seedRecordings>>;
   shots?: Awaited<ReturnType<typeof seedShots>>;
   addressedReviewId?: string;
+  contributorsReviewId?: string;
 };
 type UiRound = (context: Parameters<DemoRound>[0]) => Promise<UiRoundResult>;
 
 export function startRound(
   agentTags: boolean, pdfs = false, asks = false, recordings = false, shots = false, addressed = false,
+  contributors = false,
   steps = {
     playRound, makeReviewer, seedAgentTags, seedIssueReview, seedAskReview, seedPdfReview, seedRecordings, seedShots,
-    seedAddressed,
+    seedAddressed, seedContributors,
   },
 ): UiRound {
   return async (context) => {
@@ -493,9 +496,10 @@ export function startRound(
     const recordingReviews = recordings ? await steps.seedRecordings(context) : undefined;
     const shotReviews = shots ? await steps.seedShots(context) : undefined;
     const addressedReviewId = addressed ? await steps.seedAddressed(context, reviewer) : undefined;
+    const contributorsReviewId = contributors ? await steps.seedContributors(context, reviewer) : undefined;
     return {
       ...result, agentTags: tags, issueReviewId, askReviewId, pdfReviewId, recordings: recordingReviews, shots: shotReviews,
-      addressedReviewId,
+      addressedReviewId, contributorsReviewId,
     };
   };
 }
@@ -622,6 +626,7 @@ export async function startDemo(top: string, round?: UiRound, port = worktreePor
       ...(recordings && { recordings }),
       ...(shots && { shots }),
       ...(demo.addressedReviewId && { addressedReviewId: demo.addressedReviewId }),
+      ...(demo.contributorsReviewId && { contributorsReviewId: demo.contributorsReviewId }),
     };
   } catch (error) {
     await stop();
@@ -841,16 +846,19 @@ export function demoCommand(args: string[]) {
   if (command === "start" && options.size === flags.length &&
       flags.every((flag) =>
         flag === "--agent-tags" || flag === "--pdfs" || flag === "--asks" || flag === "--recordings" ||
-        flag === "--shots" || flag === "--addressed"))
+        flag === "--shots" || flag === "--addressed" || flag === "--contributors"))
     return {
       command, agentTags: options.has("--agent-tags"), pdfs: options.has("--pdfs"),
       asks: options.has("--asks"), recordings: options.has("--recordings"), shots: options.has("--shots"),
-      addressed: options.has("--addressed"),
+      addressed: options.has("--addressed"), contributors: options.has("--contributors"),
     };
   if (args.length === 1 && (command === "rebuild" || command === "pair" || command === "stop"))
-    return { command, agentTags: false, pdfs: false, asks: false, recordings: false, shots: false, addressed: false };
+    return {
+      command, agentTags: false, pdfs: false, asks: false, recordings: false, shots: false,
+      addressed: false, contributors: false,
+    };
   throw new UsageError(
-    "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--asks] [--recordings] [--shots] [--addressed] | rebuild | pair | stop>",
+    "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--asks] [--recordings] [--shots] [--addressed] [--contributors] | rebuild | pair | stop>",
   );
 }
 
@@ -873,14 +881,16 @@ export function startLines(demo: UiRoundResult & { origin: string }): string[] {
   }
   if (demo.addressedReviewId)
     lines.push(`addressed: ${demo.origin}/r/${demo.addressedReviewId}?rev=2&tab=comments`);
+  if (demo.contributorsReviewId)
+    lines.push(`contributors: ${demo.origin}/r/${demo.contributorsReviewId}?tab=comments`);
   return lines;
 }
 
 if (import.meta.main) {
   try {
-    const { command, agentTags, pdfs, asks, recordings, shots, addressed } = demoCommand(process.argv.slice(2));
+    const { command, agentTags, pdfs, asks, recordings, shots, addressed, contributors } = demoCommand(process.argv.slice(2));
     if (command === "start") {
-      const demo = await startDemo(checkout, startRound(agentTags, pdfs, asks, recordings, shots, addressed));
+      const demo = await startDemo(checkout, startRound(agentTags, pdfs, asks, recordings, shots, addressed, contributors));
       console.log(startLines(demo).join("\n"));
     } else if (command === "rebuild") console.log(await rebuild(checkout));
     else if (command === "stop") await stop(checkout);

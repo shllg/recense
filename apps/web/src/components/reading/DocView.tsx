@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatBytes } from "../../lib/bytes.ts";
+import { opinionLabel, threadCounts } from "../../lib/contributors.ts";
+import { plural } from "../../lib/count.ts";
 import { docFilename, docTitle } from "../../lib/doc-navigation.ts";
 import { docTldrRange } from "../../lib/doc-tldr.ts";
 import { docKey, docView, type ReadingDoc, threadOnDoc } from "../../lib/doc-view.ts";
@@ -26,6 +28,7 @@ import { leaveReviewSpot } from "../../lib/review-link.ts";
 import type { PassageJump } from "../../lib/use-link-landing.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import type { ReviewSearch } from "../../router.tsx";
+import { ContributorCount } from "../status/ContributorCount.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { BlockReader, type ReaderGroup, type ReaderProps } from "./BlockReader.tsx";
@@ -149,9 +152,9 @@ function DocContent({
         : undefined,
     [entry, openDoc, props.reviewId, props.revision, search.view, returning, headingTarget, visit],
   );
-  const commentCount = props.threads.filter(
-    (thread) => thread.state !== "resolved" && openDoc && threadOnDoc(thread, openDoc),
-  ).length;
+  const docCounts = (doc?: ReadingDoc) =>
+    threadCounts(props.threads.filter((thread) => thread.state !== "resolved" && doc && threadOnDoc(thread, doc)));
+  const { all: commentCount, opinions } = docCounts(openDoc);
   const hasContents = headings.length >= 3;
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -330,9 +333,7 @@ function DocContent({
                     {docs
                       .filter((doc) => `${docTitle(doc)} ${doc.path}`.toLowerCase().includes(filter.toLowerCase()))
                       .map((doc) => {
-                        const count = props.threads.filter(
-                          (thread) => thread.state !== "resolved" && threadOnDoc(thread, doc),
-                        ).length;
+                        const { all: count, opinions } = docCounts(doc);
                         return (
                           <li key={docKey(doc)}>
                             <button
@@ -352,7 +353,8 @@ function DocContent({
                                 {doc.kind === "source" && <small>Source</small>}
                               </span>
                               <span>
-                                {count} open {count === 1 ? "comment" : "comments"}
+                                {count} open {plural(count, "comment")}
+                                <ContributorCount opinions={opinions} />
                               </span>
                             </button>
                           </li>
@@ -368,13 +370,14 @@ function DocContent({
               ref={commentsButton}
               variant="ghost"
               className="em-doc-control"
-              aria-label={`Comments (${commentCount})`}
+              aria-label={`Comments (${commentCount})${opinions ? `, ${opinionLabel(opinions)}` : ""}`}
               aria-haspopup="dialog"
               aria-expanded={commentsOpen}
               onClick={() => setCommentsOpen(true)}
             >
               <Icon icon={MessageSquare} />
               <span className="em-doc-control-label">Comments ({commentCount})</span>
+              <ContributorCount opinions={opinions} />
             </Button>
           )}
           {hasContents && phone && (

@@ -73,6 +73,8 @@ export function resumeDraft(
     return;
   }
   const thread = draft.threadId ? revision.threads.find((thread) => thread.id === draft.threadId) : undefined;
+  // A reply can never fall back to a new comment on its target.
+  if (draft.threadId && !thread) return;
   if (thread) {
     if (thread.target.kind === "question") claimDraft(draft.key, "comments");
     const location = thread.placement.status === "placed" ? thread.placement.location : undefined;

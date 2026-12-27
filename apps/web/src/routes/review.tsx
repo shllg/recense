@@ -62,6 +62,7 @@ import { leaveReviewSpot } from "../lib/review-link.ts";
 import { useDownloadTheme } from "../lib/theme.ts";
 import { TopicProgress, useTopicFoldDefaults } from "../lib/topic-folds.ts";
 import { useCodeFocus } from "../lib/use-code-focus.ts";
+import { ContributorFilter, useContributorFilter } from "../lib/use-contributor-filter.ts";
 import { useItemsBackLink } from "../lib/use-items-back-link.ts";
 import { useReadingIntent } from "../lib/use-reading-intent.ts";
 import { useReadingTarget } from "../lib/use-reading-target.ts";
@@ -125,6 +126,11 @@ function LoadedReview({
   }, []);
   const [currentTopic, setCurrentTopic] = useState<string>();
   const revision = useViewedRevision(review.id, query.data);
+  const linked =
+    search.thread ??
+    address.addressedThreadId ??
+    (address.hash.startsWith("diff-thread-") ? address.hash.slice(12) : undefined);
+  const { revision: visible, filter } = useContributorFilter(review.id, revision, linked);
   const repoUrl = revision?.repoUrl;
   const refs = revision?.issueRefs;
   const issues = useMemo(() => {
@@ -234,7 +240,7 @@ function LoadedReview({
     hasDocs,
     hasDiff,
     hasWriteup,
-    threadCounts: revision ? threadCounts(revision.threads) : undefined,
+    threadCounts: visible ? threadCounts(visible.threads) : undefined,
     filesCount: diffFiles.length,
     viewedCount: diffFiles.filter((file) => file.viewed === "viewed").length,
   };
@@ -248,7 +254,7 @@ function LoadedReview({
     onDownload: openDownload ? () => openDownload() : undefined,
   });
   const reviewProps = { review, revision, layout } as const;
-  const paneProps = { ...reviewProps, address, tabs, paneMode, readingId, draft, onViewed };
+  const paneProps = { ...reviewProps, revision: visible, address, tabs, paneMode, readingId, draft, onViewed };
   const closeQuestions = useRef<HTMLAnchorElement>(null);
   const showQuestions = tabs.ask && readingTab === "writeup";
   const requested = selection?.seq === seq ? selection : undefined;
@@ -282,7 +288,7 @@ function LoadedReview({
       fallbackHeader={close && <div className="pt-[env(safe-area-inset-top)]">{close}</div>}
       paneProps={{
         review,
-        revision,
+        revision: visible ?? revision,
         ready,
         phone: layout === "phone",
         close,
@@ -324,7 +330,7 @@ function LoadedReview({
       <div className="contents" onClickCapture={followLink} onAuxClickCapture={followLink}>
         <ReviewCodeSheet
           review={review}
-          revision={revision}
+          revision={visible}
           seq={seq}
           search={search}
           focus={focus}
@@ -438,7 +444,9 @@ function LoadedReview({
   return (
     <TopicProgress value={topicProgress}>
       <ReviewIssues value={issues}>
-        <AnswerControls value={{ openQuestion, waiting, retry, view: revision, ready }}>{page}</AnswerControls>
+        <AnswerControls value={{ openQuestion, waiting, retry, view: revision, ready }}>
+          <ContributorFilter value={filter}>{page}</ContributorFilter>
+        </AnswerControls>
       </ReviewIssues>
     </TopicProgress>
   );

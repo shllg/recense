@@ -494,6 +494,43 @@ test("whole-topic and quoted threads share the title chip when folded and both c
   expect(screen.getByRole("navigation", { name: "Writeup outline" }).textContent).toContain("2 comments");
 });
 
+test("a folded topic, title chip and outline keep second opinions separate", () => {
+  const target = { kind: "topic", slug: topic.slug } as const;
+  const owner: ThreadView = {
+    id: reviewId,
+    createdOn: 1,
+    state: "open",
+    target,
+    placement: { status: "placed", location: target },
+    comments: [{ id: reviewId, author: "user", body: "Whole topic feedback", sent: false, sentOn: null }],
+  };
+  const opinion: ThreadView = {
+    ...owner,
+    id: crypto.randomUUID(),
+    comments: [
+      {
+        id: crypto.randomUUID(),
+        author: "contributor",
+        contributor: { name: "Workshop", label: "Garden" },
+        body: "Check the seeds",
+        sent: false,
+        sentOn: null,
+      },
+    ],
+  };
+  topicReader([owner, opinion], { ...topic, attention: "skim" }, true);
+  const group = screen.getByRole("region", { name: "Topic 1: Plant a seed" });
+  const outline = screen.getByRole("navigation", { name: "Writeup outline" });
+  for (const count of [group.querySelector(".em-topic-comments"), outline]) {
+    expect(count?.textContent).toContain("1 comment");
+    expect(count?.textContent).toContain("1 from a contributor");
+  }
+  fireEvent.click(screen.getByRole("button", { name: "1 comment, 1 from a contributor" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByText("Check the seeds")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Adopt" })).toBeTruthy();
+});
+
 test("a hostile topic title and summary remain literal React text", () => {
   const title = "<img src=x onerror=alert(1)>";
   const { container } = topicReader([], { ...topic, title, summary: "<script>alert(1)</script>" });

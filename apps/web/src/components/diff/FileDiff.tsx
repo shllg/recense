@@ -22,6 +22,7 @@ import {
 } from "react";
 import { isLockfile } from "../../../../../packages/core/src/lockfiles.ts";
 import { splitLines } from "../../../../../packages/core/src/place/linemap.ts";
+import { threadCounts } from "../../lib/contributors.ts";
 import { plural } from "../../lib/count.ts";
 import { diffLoads } from "../../lib/diff-loads.ts";
 import { linesErrorMessage } from "../../lib/line-context.ts";
@@ -398,7 +399,7 @@ export function FileDiff({
         file={file}
         collapsed={collapsed}
         counts={context.counts.get(file.id)}
-        threads={fileThreads.length + lineThreads.length}
+        threads={threadCounts([...fileThreads, ...lineThreads.map(({ thread }) => thread)])}
         onToggle={() => context.toggleFile(file.id)}
         onComment={() => context.onActive({ kind: "file", path: file.path })}
         onViewed={

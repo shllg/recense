@@ -1,6 +1,7 @@
 import type { RevisionView } from "@recense/contract";
 import { type RefObject, useEffect, useMemo, useState } from "react";
 import { TOPIC_INDEX } from "../../../../../packages/core/src/writeup-order.ts";
+import { countsByPlace } from "../../lib/contributors.ts";
 import { HIDDEN_COMMENTS_GROUP } from "../../lib/hidden-writeup.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { groupBlocks, type ReaderGroup } from "./BlockReader.tsx";
@@ -28,19 +29,15 @@ export function WriteupOutline({
     );
     const topics = new Map(sections.flatMap((group) => (group.topic ? [[group.topic.slug, group.key]] : [])));
     const hiddenGroup = sections.find((group) => group.key === HIDDEN_COMMENTS_GROUP)?.key;
-    const counts = new Map<string, number>();
-    for (const thread of threads) {
-      if (thread.placement.status !== "placed") continue;
+    return countsByPlace(threads, (thread) => {
+      if (thread.placement.status !== "placed") return;
       const location = thread.placement.location;
-      const key =
-        location.kind === "writeup-span"
-          ? (blocks.get(location.blockId) ?? hiddenGroup)
-          : location.kind === "topic"
-            ? topics.get(location.slug)
-            : undefined;
-      if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    return counts;
+      return location.kind === "writeup-span"
+        ? (blocks.get(location.blockId) ?? hiddenGroup)
+        : location.kind === "topic"
+          ? topics.get(location.slug)
+          : undefined;
+    });
   }, [sections, threads]);
 
   useEffect(() => {
@@ -130,7 +127,7 @@ export function WriteupOutline({
           id: group.key,
           label: group.topic?.title ?? group.heading,
           rank: group.rank,
-          count: counts.get(group.key) ?? 0,
+          counts: counts.get(group.key),
         }))}
         current={current}
         onPick={(id) => {

@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { type ReactNode, useId, useRef } from "react";
 import { Icon, type IconComponent } from "./Icon.tsx";
 import { Tooltip } from "./Tooltip.tsx";
 import { cn, selectionIndex } from "./utils.ts";
@@ -9,6 +9,7 @@ export interface TabItem {
   icon?: IconComponent;
   count?: number | string;
   countLabel?: string;
+  afterCount?: ReactNode;
   tooltip?: string;
   kbd?: string;
   "aria-keyshortcuts"?: string;
@@ -92,6 +93,7 @@ export function Tabs({ items, value, onChange, label, className, idBase }: TabsP
               {item.icon && <Icon icon={item.icon} />}
               {item.label}
               <TabCount {...item} />
+              {item.afterCount}
             </button>
           </Tooltip>
         );

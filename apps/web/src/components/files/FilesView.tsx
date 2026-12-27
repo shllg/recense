@@ -1,5 +1,7 @@
 import { type FileView, OTHER_TOPIC, type RevisionView } from "@recense/contract";
 import { useMemo, useRef } from "react";
+import { countsByPlace, opinionLabel, type ThreadCounts } from "../../lib/contributors.ts";
+import { plural } from "../../lib/count.ts";
 import { diffGroups, pathOrder } from "../../lib/diff-groups.ts";
 import { lineTotals } from "../../lib/diff-totals.ts";
 import { resolveFile } from "../../lib/resolve-file.ts";
@@ -54,12 +56,9 @@ export function FilesView({
   );
   const files = revision.files.filter((file) => file.role === "diff");
   const viewed = files.filter((file) => file.viewed === "viewed").length;
-  const threads = new Map<string, number>();
-  for (const thread of revision.threads) {
-    if (thread.placement.status !== "placed") continue;
-    const file = resolveFile(files, thread.placement.location);
-    if (file) threads.set(file.id, (threads.get(file.id) ?? 0) + 1);
-  }
+  const threads = countsByPlace(revision.threads, ({ placement }) =>
+    placement.status === "placed" ? resolveFile(files, placement.location)?.id : undefined,
+  );
   return (
     <div ref={root} className="em-files-view">
       <div className="em-files-order">
@@ -92,7 +91,7 @@ export function FilesView({
               file={file}
               viewedShortcut={viewedShortcut}
               count={counts.get(file.id)}
-              threads={threads.get(file.id) ?? 0}
+              threads={threads.get(file.id)}
               onViewed={onViewed}
               onNavigate={onNavigate}
             />
@@ -120,7 +119,7 @@ export function FilesView({
                   file={file}
                   viewedShortcut={viewedShortcut}
                   count={counts.get(file.id)}
-                  threads={threads.get(file.id) ?? 0}
+                  threads={threads.get(file.id)}
                   onViewed={onViewed}
                   onNavigate={onNavigate}
                 />
@@ -150,7 +149,7 @@ function FileRow({
   file: FileView;
   count?: DiffCounts;
   viewedShortcut: ViewedShortcut;
-  threads: number;
+  threads?: ThreadCounts;
   onViewed: (paths: string[], viewed: boolean) => void;
   onNavigate: (file: FileView) => void;
 }) {
@@ -164,7 +163,8 @@ function FileRow({
           `Open diff for ${file.path}`,
           file.status?.replaceAll("-", " "),
           count && `${count.additions} added, ${count.deletions} removed`,
-          threads > 0 && `${threads} ${threads === 1 ? "thread" : "threads"}`,
+          threads?.all && `${threads.all} ${plural(threads.all, "thread")}`,
+          threads?.opinions && opinionLabel(threads.opinions),
         ]
           .filter(Boolean)
           .join(", ")}
@@ -185,7 +185,7 @@ function FileRow({
             </>
           ) : null}
         </span>
-        <ThreadCount count={threads} />
+        <ThreadCount counts={threads} />
       </button>
       <ViewedMark
         fileId={file.id}

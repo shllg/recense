@@ -16,6 +16,7 @@ import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { TopicProgress } from "../../lib/topic-folds.ts";
 import { TopicViewedMark } from "../files/ViewedMark.tsx";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
+import { ContributorCount } from "../status/ContributorCount.tsx";
 import { TopicRank } from "../status/TopicRank.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import type { ReaderGroup } from "./BlockReader.tsx";
@@ -142,9 +143,10 @@ export function ReadingGroup({
       >
         {group.heading}
       </h2>
-      {!open && !!group.commentCount && (
+      {!open && group.commentCounts && (
         <span className="em-topic-comments">
-          {group.commentCount} {plural(group.commentCount, "comment")}
+          {group.commentCounts.all > 0 && `${group.commentCounts.all} ${plural(group.commentCounts.all, "comment")}`}
+          <ContributorCount opinions={group.commentCounts.opinions} />
         </span>
       )}
       {group.topic && !open && changedIn !== undefined && <ChangedMarker level={level} revision={changedIn} />}
