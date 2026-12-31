@@ -329,10 +329,31 @@ function performanceReviewPaths() {
   return (bullet.match(/`(?:apps|packages)\/[^`]+`/g) ?? []).map((s) => s.slice(1, -1));
 }
 
-test("every path that starts the performance reviewer exists", () => {
+test("the performance reviewer starts on every required path, and each listed path exists", () => {
   const paths = performanceReviewPaths();
-  assert.ok(paths.length >= 10, `checked only ${paths.length} performance review paths`);
-  assert.ok(paths.includes("apps/recense/src/cli/commands/read.ts"));
+  const required = [
+    "apps/recense/src/db/",
+    "apps/recense/drizzle/",
+    "apps/recense/src/server/",
+    "apps/recense/src/store/",
+    "apps/recense/src/state/",
+    "apps/recense/src/mcp/",
+    "packages/contract/src/",
+    "packages/core/src/",
+    "apps/web/",
+    "apps/recense/src/cli/git.ts",
+    "apps/recense/src/cli/publish/",
+    "apps/recense/src/cli/direct/",
+    "apps/recense/src/cli/attach/",
+    "apps/recense/src/cli/commands/attach.ts",
+    "apps/recense/src/cli/commands/ls.ts",
+    "apps/recense/src/cli/commands/opinion.ts",
+    "apps/recense/src/cli/commands/prepare.ts",
+    "apps/recense/src/cli/commands/publish.ts",
+    "apps/recense/src/cli/commands/read.ts",
+  ];
+  const missing = required.filter((file) => !paths.includes(file));
+  assert.equal(missing.length, 0, `Missing performance review paths: ${missing.join(", ")}`);
   for (const file of paths) {
     const entry = statSync(path.join(root, file), { throwIfNoEntry: false });
     assert.ok(file.endsWith("/") ? entry?.isDirectory() : entry?.isFile(), file);

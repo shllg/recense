@@ -75,8 +75,9 @@ For a full round, or `owner-check` over the owner's fix range only, pick:
   - web app: `apps/web/`
   - CLI code that reads diffs: `apps/recense/src/cli/git.ts`, `apps/recense/src/cli/publish/`,
     `apps/recense/src/cli/direct/`, `apps/recense/src/cli/attach/`,
-    `apps/recense/src/cli/commands/prepare.ts`, `apps/recense/src/cli/commands/publish.ts`,
-    `apps/recense/src/cli/commands/opinion.ts`, `apps/recense/src/cli/commands/read.ts`
+    `apps/recense/src/cli/commands/attach.ts`, `apps/recense/src/cli/commands/ls.ts`,
+    `apps/recense/src/cli/commands/opinion.ts`, `apps/recense/src/cli/commands/prepare.ts`,
+    `apps/recense/src/cli/commands/publish.ts`, `apps/recense/src/cli/commands/read.ts`
 
   Tests, fixtures and `apps/web/bundle-budget.json` do not count.
 
