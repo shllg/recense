@@ -350,7 +350,7 @@ function prepareCheckout(): Checkout {
 }
 
 export function boxExcludes(recipe: string): Set<string> {
-  const allowed = ["BOX_APT", "BOX_BOOTSTRAP", "BOX_UPLOAD", "BOX_SYNC_EXCLUDE"];
+  const allowed = ["BOX_APT", "BOX_BOOTSTRAP", "BOX_UPLOAD", "BOX_SYNC_EXCLUDE", "BOX_GIT_REFS"];
   const assignments = new Map<string, string>();
   for (const [index, line] of recipe.split("\n").entries()) {
     if (/^[ \t]*$/.test(line) || /^[ \t]*#/.test(line)) continue;
@@ -361,9 +361,13 @@ export function boxExcludes(recipe: string): Set<string> {
     if (!allowed.includes(name)) throw new Error(`${location} uses ${name}. Allowed names are ${allowed.join(", ")}`);
     if (assignments.has(name)) throw new Error(`${location} repeats ${name}`);
     if (name === "BOX_UPLOAD" && value !== "") throw new Error(`${location} must set BOX_UPLOAD=""`);
+    // box would send a bundle of these refs' history, which no check covers.
+    if (name === "BOX_GIT_REFS" && value !== "") throw new Error(`${location} must set BOX_GIT_REFS=""`);
     assignments.set(name, value);
   }
   if (!assignments.has("BOX_UPLOAD")) throw new Error('missing BOX_UPLOAD=""');
+  // The empty value overrides a device config that names refs.
+  if (!assignments.has("BOX_GIT_REFS")) throw new Error('missing BOX_GIT_REFS=""');
   const excludes = assignments.get("BOX_SYNC_EXCLUDE");
   if (excludes === undefined) throw new Error("missing BOX_SYNC_EXCLUDE");
   const words = excludes.split(" ").filter(Boolean);

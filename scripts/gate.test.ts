@@ -511,7 +511,7 @@ test("help and invalid arguments have distinct channels and exit codes", (t) => 
 });
 
 const fixtureExcludes = "bin steps stdout stderr .git .wt scripts dist node_modules .env .env.local /.claude/settings.local.json .private-terms /root-cache";
-const recipe = `BOX_UPLOAD=""\nBOX_SYNC_EXCLUDE="${fixtureExcludes}"\n`;
+const recipe = `BOX_UPLOAD=""\nBOX_GIT_REFS=""\nBOX_SYNC_EXCLUDE="${fixtureExcludes}"\n`;
 
 function dispatcherFixture(t: TestContext, boxRecipe = recipe) {
   const { source } = committedFixture(t, "sha1");
@@ -831,8 +831,10 @@ test("the recipe resets uploads and gives rsync literal component names or root-
     "/.superpowers/", "/spikes/"]));
   assert.deepEqual(boxExcludes(" \t\n\t # comment ends in a backslash \\\n" + recipe), new Set(fixtureExcludes.split(" ")));
   for (const bad of ["nested/file", "*.log", "name?", "name[1]", "..", "two\u00a0names", "/a/*", "/a/../b", "/a/\uFFFD"])
-    assert.throws(() => boxExcludes(`BOX_UPLOAD=""\nBOX_SYNC_EXCLUDE="${bad}"`), /plain names or literal root-anchored paths/);
-  assert.throws(() => boxExcludes('BOX_UPLOAD=""'), /missing BOX_SYNC_EXCLUDE/);
+    assert.throws(() => boxExcludes(`BOX_UPLOAD=""\nBOX_GIT_REFS=""\nBOX_SYNC_EXCLUDE="${bad}"`), /plain names or literal root-anchored paths/);
+  assert.throws(() => boxExcludes('BOX_UPLOAD=""\nBOX_GIT_REFS=""'), /missing BOX_SYNC_EXCLUDE/);
+  assert.throws(() => boxExcludes('BOX_UPLOAD=""\nBOX_SYNC_EXCLUDE="dist"'), /missing BOX_GIT_REFS=""/);
+  assert.throws(() => boxExcludes('BOX_UPLOAD=""\nBOX_GIT_REFS="HEAD"'), /line 2 must set BOX_GIT_REFS=""/);
 });
 
 test("every non-comment recipe line must be a unique literal assignment to an allowed name", () => {
@@ -840,10 +842,10 @@ test("every non-comment recipe line must be a unique literal assignment to an al
     "declare BOX_UPLOAD=x", 'export BOX_UPLOAD=""', 'BOX_BOOTSTRAP="$other"', "BOX_APT='git'",
     'BOX_APT="git"\r', 'BOX_APT="git\trs"', 'BOX_APT="git\\rs"', 'BOX_APT="`other`"', 'BOX_APT="git" ',
     'BOX_SYNC_EXCLUDE="dist" && false', 'BOX_SYNC_EXCLUDE="/a/$other"']) {
-    assert.throws(() => boxExcludes(recipe + line), /\.box\.conf line 3 is not a comment or a NAME="literal" line/);
+    assert.throws(() => boxExcludes(recipe + line), /\.box\.conf line 4 is not a comment or a NAME="literal" line/);
   }
   assert.throws(() => boxExcludes(recipe + 'OTHER="value"'),
-    /\.box\.conf line 3 uses OTHER\. Allowed names are BOX_APT, BOX_BOOTSTRAP, BOX_UPLOAD, BOX_SYNC_EXCLUDE/);
+    /\.box\.conf line 4 uses OTHER\. Allowed names are BOX_APT, BOX_BOOTSTRAP, BOX_UPLOAD, BOX_SYNC_EXCLUDE, BOX_GIT_REFS/);
   for (const name of ["BOX_APT", "BOX_BOOTSTRAP", "BOX_UPLOAD", "BOX_SYNC_EXCLUDE"]) {
     assert.throws(() => boxExcludes(`${name}=""\n${name}=""`), { message: `.box.conf line 2 repeats ${name}` });
   }
