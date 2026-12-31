@@ -619,7 +619,9 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
   if (said.refusal?.startsWith("no AWS box ")) refusal = said.aws ?? said.refusal;
   // box prints why the command did not start on the line before.
   else if (said.refusal?.startsWith("the command did not start") && said.box) refusal = `${said.box}; ${said.refusal}`;
-  return { code, result: count === 1 ? result : undefined, refusal };
+  // 69 is box's refusal. A line from an earlier run of this dispatch is no verdict then, unless its stage exited 69.
+  const told = count === 1 && (code !== 69 || (result?.kind === "red" && result.code === code));
+  return { code, result: told ? result : undefined, refusal };
 }
 
 // A lost session or a final spot reclaim ends a remote run with no result line, or after one with 75 or

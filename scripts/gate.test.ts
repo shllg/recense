@@ -561,6 +561,11 @@ case "$REPLY" in
   unavailable) echo "gate-heavy: $nonce unavailable install failed"; exit 0;;
   green-lost) echo "gate-heavy: $nonce green"; exit 255;;
   red-reclaimed) echo "gate-heavy: $nonce red verify:test 143"; exit 75;;
+  green-refused|red-refused)
+    if [ "$REPLY" = green-refused ]; then echo "gate-heavy: $nonce green"; else echo "gate-heavy: $nonce red verify:test 143"; fi
+    echo "box-aws: the account is at its box limit" >&2
+    echo "box: no AWS box (box-aws exit 69); not running locally" >&2; exit 69;;
+  red-69) echo "gate-heavy: $nonce red verify:build 69"; exit 69;;
   inconsistent) echo "gate-heavy: $nonce green"; exit 23;;
 esac
 echo "\${BOX_NO_LOCAL:-unset}" >> .wt/no-local
@@ -690,6 +695,20 @@ for (const [reply, exit, status] of [["missing", 0, 1], ["forged", 0, 1], ["dupl
     }
   });
 }
+
+test("a refusal after an earlier result line is a refusal, unless the line's own stage exited 69", (t) => {
+  for (const reply of ["green-refused", "red-refused"]) {
+    const gate = dispatcherFixture(t);
+    const result = gate.run(["--force"], { REPLY: reply });
+    assert.equal(result.status, 69, result.stderr);
+    assert(result.stderr.includes("gate: the box refused this run (the account is at its box limit); no tests run here, rerun later\n"), result.stderr);
+    assert.match(result.stderr, /gate: red full at bin\/box \(exit 69\)/);
+    assert.equal(dispatched(gate).length, 1);
+    assert(!existsSync(gate.receiptPath));
+  }
+  const stage = dispatcherFixture(t).run(["--force"], { REPLY: "red-69" });
+  assert.match(stage.stderr, /gate: red full at verify:build \(exit 69\)/);
+});
 
 test("a dispatch meant for a box never counts a run in this checkout", (t) => {
   const gate = dispatcherFixture(t);
