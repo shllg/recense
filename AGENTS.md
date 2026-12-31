@@ -47,9 +47,9 @@ the plan; do not invent work.
 - `pnpm verify`: the local gate chains `verify:static` (lint, typecheck, check:sync, check:public), `verify:test`
   (Vitest), `verify:build` (build, check:package, check:budget, check:bundle)
   and `verify:harness` (test:harness). CI runs them in parallel on Node 24 and 26 with 4 Vitest shards.
-- `pnpm gate`: `pnpm verify`'s checks, tests and build through `bin/box`. `--quick`: static checks and
-  the tests the change reaches, no build. With a box set up, commit first and never run tests here.
-  `.claude/rules/gates.md`.
+- `pnpm gate`: `verify:static` here, tests and build through `bin/box`. `--quick`: only the tests the
+  change reaches, no build. With a box set up, commit first; a box refusal makes the gate red, and the
+  gate's tests never run here. `.claude/rules/gates.md`.
 - `pnpm test:harness` and `pnpm verify` run every harness file; `pnpm gate` runs only the files
   the paths changed since main can affect, and `RECENSE_HARNESS=all` and CI run every file.
 - `pnpm lint`: Biome checks formatting and lint. `pnpm typecheck`: TypeScript project references, `bin/` and `scripts/`.
