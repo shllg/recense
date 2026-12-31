@@ -35,7 +35,8 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 
 - `bin/box --check` exits 0 only when `box` is on PATH and `~/.config/box/recense.conf` exists.
   `RECENSE_BOX=0` turns the box off, which makes a gate red where that file exists.
-- Tests run on this machine only without that file or without the box's AWS profile. Anything else
+- Tests run on this machine only without that file or without the box's AWS profile (a device whose
+  config sets `BOX_NO_LOCAL=1` is red without the profile). Anything else
   that keeps them off a box makes the gate red with the reason and the fix. `RECENSE_GATE_LOCAL=1`
   forces a local run: an owner-only switch, which agents never set.
 - What leaves this machine: the worktree's files minus `BOX_SYNC_EXCLUDE` in `.box.conf`, and
@@ -57,8 +58,8 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
   must say runs go to a box, so `box up` once per device.
 - Green needs the result line of the gate's own heavy run and a zero exit; the dispatcher's exit
   status alone never counts. A refusal (`bin/box` exits `69`, for example at the box limit or with
-  the budget stop on) and a box that cannot set up its copy are red at once. No result line for
-  another reason (a lost SSH session, a final spot reclaim) gets one more run on a box, then is red.
+  the budget stop on) and a box that cannot set up its copy are red at once. A lost SSH session or a
+  final spot reclaim, before or after the result line, gets one more run on a box, then is red.
 
 ## When
 
