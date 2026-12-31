@@ -46,10 +46,13 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
   full gate's base is the merge base with `origin/main` (or `main`); the quick gate's comes from
   `harness.mergeBase`, which takes the newer of the two and honours `RECENSE_GATE_BASE`. A base that
   HEAD does not build on, or that `origin/main` (without it, `main`) does not hold, is not sent, and
-  the box runs every Vitest file. `.box.conf` empties `BOX_UPLOAD`. The gate is red
+  the box runs every Vitest file. The device's
+  `~/.config/box/recense.conf` can add files that the gate neither checks nor names, with `BOX_UPLOAD`
+  and `BOX_SYNC_KEEP_IGNORED` (the empty `BOX_UPLOAD` in `.box.conf` resets nothing) and env files
+  with `BOX_UPLOAD_ENV=1`. It must hold `BOX_SYNC_KEEP_IGNORED=".gate/head.pack"`. The gate is red
   and sends nothing when the tree has uncommitted changes, a tracked file is marked assume-unchanged
   or skip-worktree, an ignored file would go along, sits under `plugin/` or has a name that is not
-  valid UTF-8, the main checkout has a `.env` or `.env.local`, which the dispatcher uploads, or
+  valid UTF-8, the main checkout has a `.env` or `.env.local`, which a device with `BOX_UPLOAD_ENV=1` uploads, or
   `.box.conf` holds more than comments and `NAME="literal"` lines for its four names. `box status`
   must say runs go to a box, so `box up` once per device.
 - Green needs the result line of the gate's own heavy run and a zero exit; the dispatcher's exit
