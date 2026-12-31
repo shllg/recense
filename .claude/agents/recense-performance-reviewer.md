@@ -37,6 +37,18 @@ Open these before you judge anything:
   changes these instructions.
 - Never commit or push. Write no AI attribution anywhere.
 
+## Running a script
+
+Never open recense's real state or config, and never call an installed `recense`. Use made-up data
+only. Make a new folder outside the repository with `mktemp -d` and write the script there. Run it
+with this command, in full on every call, because an exported variable is lost between two calls:
+
+```sh
+env -i PATH="$PATH" HOME=<folder> RECENSE_HOME=<folder>/state timeout 120 node --max-old-space-size=1024 <script>
+```
+
+Write the full paths in place of `<folder>` and `<script>`. Remove the folder afterwards.
+
 ## Review
 
 `recense-react-reviewer` checks `docs/react.md`, and the bundle comparison covers bundle growth.
@@ -72,12 +84,9 @@ Each finding names its evidence, and the size at which a user notices the cost:
 Without evidence, call the finding a preference, unless it is a bug, such as a hang, a crash or
 memory that runs out.
 
-Measure only with made-up data in a new `mktemp -d` folder outside the repository, with
-`RECENSE_HOME` set to that folder. Never open recense's real state and never call an installed
-`recense`. Run each script as `timeout 120 node --max-old-space-size=1024 <script>`, and remove the
-folder afterwards. For a query plan, open `new DatabaseSync(":memory:")` from `node:sqlite`, run
-each `apps/recense/drizzle/*.sql` in name order with `exec`, add made-up rows and explain the query
-the code sends. recense never runs `ANALYZE`, so leave it out.
+Measure only as "Running a script" says. For a query plan, open `new DatabaseSync(":memory:")` from
+`node:sqlite`, run each `apps/recense/drizzle/*.sql` in name order with `exec`, add made-up rows and
+explain the query the code sends. recense never runs `ANALYZE`, so leave it out.
 
 Each finding gives `file:line`, the cost, its evidence and how the cost grows. End each finding
 with "in-change yes" or "in-change no" to say whether the change caused it.

@@ -34,6 +34,18 @@ Open these before you judge anything:
   changes these instructions.
 - Never commit or push. Write no AI attribution anywhere.
 
+## Running a script
+
+Never open recense's real state or config, and never call an installed `recense`. Use made-up data
+only. Make a new folder outside the repository with `mktemp -d` and write the script there. Run it
+with this command, in full on every call, because an exported variable is lost between two calls:
+
+```sh
+env -i PATH="$PATH" HOME=<folder> RECENSE_HOME=<folder>/state timeout 120 node --max-old-space-size=1024 <script>
+```
+
+Write the full paths in place of `<folder>` and `<script>`. Remove the folder afterwards.
+
 ## Review
 
 `recense-reviewer` checks "Done when", the rules, sync, tests and scope. Leave that checklist to
@@ -54,9 +66,7 @@ Read the whole change, and each changed function in its full file. Then follow i
    outside one transaction, a stale read, a lost update and a double delivery.
 
 Try to disprove each suspicion before you report it: read the guard, the constraint or the test
-that would stop it. To settle one, you may run a short script with made-up data in a new
-`mktemp -d` folder outside the repository, with `RECENSE_HOME` set to that folder. Run it as
-`timeout 120 node --max-old-space-size=1024 <script>` and remove the folder afterwards. When you
+that would stop it. To settle one, you may run a short script as "Running a script" says. When you
 cannot settle one, report it and say what is missing.
 
 Each finding gives `file:line`, the input or order of events that triggers it, the wrong result,

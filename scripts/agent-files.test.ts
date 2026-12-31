@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -259,17 +261,107 @@ test("the Opus and the performance reviewer run in whole-change rounds only", ()
   assert.ok(reviewRounds.includes("each of the two runs only for its own earlier findings"));
 });
 
-test("every path that starts the performance reviewer exists", () => {
-  const bullet = agents.get("recense-review-manager")?.body
-    .match(/^- `recense-performance-reviewer` .*(?:\n +.+)*/m)?.[0]
+test("the script command of the two reviewers keeps recense's real folders out of reach", async (t) => {
+  const rule = "Never open recense's real state or config, and never call an installed `recense`.";
+  const command =
+    'env -i PATH="$PATH" HOME=<folder> RECENSE_HOME=<folder>/state ' +
+    "timeout 120 node --max-old-space-size=1024 <script>";
+  for (const name of ["recense-opus-reviewer", "recense-performance-reviewer"]) {
+    assert.ok(agentWords(name).includes(rule), `${name} must include ${rule}`);
+    const lines = agents
+      .get(name)
+      ?.body.split("\n")
+      .filter((line) => line.includes("node --max-old-space-size"));
+    assert.deepEqual(lines, [command], name);
+  }
+
+  await t.test("the script sees only temporary state and config folders", (t) => {
+    const timeout = spawnSync("sh", ["-c", "command -v timeout"], {
+      env: { PATH: process.env.PATH },
+      stdio: "ignore",
+    });
+    if (timeout.error) throw timeout.error;
+    if (timeout.status !== 0) return t.skip("timeout is not on PATH");
+
+    const temp = mkdtempSync(path.resolve(tmpdir(), "recense-reviewer-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const folder = path.join(temp, "review");
+    mkdirSync(folder);
+    const script = path.join(folder, "paths.mjs");
+    const paths = new URL("../apps/recense/src/state/paths.ts", import.meta.url);
+    writeFileSync(
+      script,
+      `import { writeFileSync } from "node:fs";
+      import { defaultStateDir, defaultConfigDir } from ${JSON.stringify(paths.href)};
+      writeFileSync(1, JSON.stringify({
+        state: defaultStateDir(),
+        config: defaultConfigDir(),
+        keys: Object.keys(process.env),
+      }));`,
+    );
+    const run = command.replaceAll("<folder>", '"$1"').replace("<script>", '"$2"');
+    const output = execFileSync("sh", ["-c", run, "sh", folder, script], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+        HOME: path.join(temp, "home"),
+        XDG_CONFIG_HOME: path.join(temp, "config"),
+        XDG_DATA_HOME: path.join(temp, "data"),
+        RECENSE_HOME: path.join(temp, "recense"),
+        EMEND_HOME: path.join(temp, "emend"),
+      },
+    });
+    const result: { state: string; config: string; keys: string[] } = JSON.parse(output);
+    for (const dir of [result.state, result.config]) {
+      assert.ok(path.resolve(dir).startsWith(folder + path.sep), dir);
+    }
+    for (const key of result.keys) assert.ok(!key.startsWith("XDG_") && key !== "EMEND_HOME", key);
+  });
+});
+
+function performanceReviewPaths() {
+  const bullet = agents
+    .get("recense-review-manager")
+    ?.body.match(/^- `recense-performance-reviewer` .*(?:\n +.+)*/m)?.[0]
     .replace(/\s+/g, " ");
   assert.ok(bullet, "the manager must list performance review paths");
-  const paths = (bullet.match(/`(?:apps|packages)\/[^`]+`/g) ?? []).map((s) => s.slice(1, -1));
+  return (bullet.match(/`(?:apps|packages)\/[^`]+`/g) ?? []).map((s) => s.slice(1, -1));
+}
+
+test("every path that starts the performance reviewer exists", () => {
+  const paths = performanceReviewPaths();
   assert.ok(paths.length >= 10, `checked only ${paths.length} performance review paths`);
+  assert.ok(paths.includes("apps/recense/src/cli/commands/read.ts"));
   for (const file of paths) {
     const entry = statSync(path.join(root, file), { throwIfNoEntry: false });
     assert.ok(file.endsWith("/") ? entry?.isDirectory() : entry?.isFile(), file);
   }
+});
+
+test("the performance reviewer's paths cover what the server imports", () => {
+  const paths = performanceReviewPaths();
+  let sawState = false;
+  for (const dir of ["db", "server", "store"]) {
+    const folder = path.join(root, "apps/recense/src", dir);
+    for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+      if (/(?:\.test|\.fixture|test-support|bench-support)\.ts$/.test(entry.name)) continue;
+      const source = readFileSync(path.join(entry.parentPath, entry.name), "utf8");
+      const parent = path.relative(root, entry.parentPath).split(path.sep).join("/");
+      for (const [, specifier] of source.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g)) {
+        assert.ok(specifier);
+        const target = path.posix.join(parent, specifier);
+        if (!/^(?:apps\/recense\/src\/[^/]+\/|packages\/)/.test(target)) continue;
+        if (target.startsWith("apps/recense/src/state/")) sawState = true;
+        assert.ok(
+          paths.some((p) => (p.endsWith("/") ? target.startsWith(p) : target === p)),
+          `${parent}/${entry.name} imports ${target} outside the performance review paths`,
+        );
+      }
+    }
+  }
+  assert.ok(sawState, "expected at least one import into apps/recense/src/state/");
 });
 
 test("a performance finding without evidence is a preference", () => {
