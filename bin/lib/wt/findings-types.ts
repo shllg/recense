@@ -4,6 +4,7 @@ export const KINDS = [
   "test",
   "docs",
   "ux",
+  "performance",
   "react-perf",
   "react-style",
   "architecture",

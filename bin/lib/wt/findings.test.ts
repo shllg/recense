@@ -1067,6 +1067,18 @@ test("resolution rejects missing or competing choices, noncommits, and unsafe re
   assert.throws(() => resolveFinding(repo, "../bad", { stale: true }), fails(2));
 });
 
+test("performance is a kind to add and to list", async () => {
+  const added = await cli("add", "--file", inputFile(input({ kind: "performance" })));
+  assert.equal(added.code, 0, added.stderr);
+  const finding = showFinding(repo, added.stdout.trim());
+  assert.equal(finding.kind, "performance");
+  assert.equal(addFinding(repo, input({ kind: "bug" })).created, true);
+
+  const listed = await cli("list", "--kind", "performance", "--json");
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout), [finding]);
+});
+
 test("list is read-only when absent and filters and sorts records with orphan status", async () => {
   assert.deepEqual(listFindings(repo), []);
   assert.equal((await cli("list")).stdout, "");

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -87,6 +89,8 @@ test("each agent uses its assigned model", () => {
   for (const [name, model] of Object.entries({
     "recense-review-manager": "opus",
     "recense-reviewer": "sonnet",
+    "recense-opus-reviewer": "opus",
+    "recense-performance-reviewer": "opus",
     "recense-ui-finisher": "sonnet",
     "recense-security-reviewer": "opus",
     "recense-react-reviewer": "sonnet",
@@ -199,6 +203,8 @@ test("rule files list every path the AGENTS.md table names for them", () => {
 const reviewAgents = [
   "recense-review-manager",
   "recense-reviewer",
+  "recense-opus-reviewer",
+  "recense-performance-reviewer",
   "recense-security-reviewer",
   "recense-react-reviewer",
   "recense-architecture-reviewer",
@@ -213,6 +219,190 @@ test("agents use the exact git grep pattern for rule paths", () => {
       `${name} must use git grep with ${pattern}`,
     );
   }
+});
+
+function agentWords(name: string) {
+  const agent = agents.get(name);
+  assert.ok(agent, `${name} must exist`);
+  return agent.body.replace(/\s+/g, " ");
+}
+
+const reviewRounds = readFileSync(path.join(root, ".claude", "rules", "review-rounds.md"), "utf8")
+  .replace(/\s+/g, " ");
+
+test("every reviewer is named where the manager and AGENTS.md pick it", () => {
+  const beforeDone = readFileSync(path.join(root, "AGENTS.md"), "utf8")
+    .match(/^- \*\*Before "done":\*\*.*(?:\r?\n +.+)*/m)?.[0]
+    .replace(/\s+/g, " ");
+  assert.ok(beforeDone, 'AGENTS.md must have a Before "done" bullet');
+  const manager = agentWords("recense-review-manager");
+  const dispatch = manager.match(/Dispatch only [^.]+\. Never dispatch another agent type\./)?.[0];
+  const models = manager.match(/Name the model on every dispatch: ([^.]+)\./)?.[1];
+  assert.ok(dispatch, "the manager must list the allowed agents");
+  assert.ok(models, "the manager must assign models");
+  const groups = models.split("; ");
+  for (const [name, { fields }] of agents) {
+    if (!name.endsWith("-reviewer")) continue;
+    const reviewer = `\`${name}\``;
+    assert.ok(beforeDone.includes(reviewer), `AGENTS.md must name ${name}`);
+    assert.ok(dispatch.includes(reviewer), `the manager must allow ${name}`);
+    const model = fields.get("model")?.[0];
+    assert.ok(
+      groups.some((group) => group.startsWith(`\`${model}\` for `) && group.includes(reviewer)),
+      `the manager must use ${model} for ${name}`,
+    );
+  }
+});
+
+test("the Opus and the performance reviewer run in whole-change rounds only", () => {
+  const manager = agentWords("recense-review-manager");
+  assert.ok(manager.includes("`recense-opus-reviewer` in every full round."));
+  assert.ok(manager.includes("For these two, only `1` and `final` are full rounds."));
+  assert.ok(reviewRounds.includes("each of the two runs only for its own earlier findings"));
+});
+
+test("the script command of the two reviewers keeps recense's real folders out of reach", async (t) => {
+  const rule = "Never open recense's real state or config, and never call an installed `recense`.";
+  const command =
+    'env -i PATH="$PATH" HOME=<folder> RECENSE_HOME=<folder>/state ' +
+    "timeout 120 node --max-old-space-size=1024 <script>";
+  for (const name of ["recense-opus-reviewer", "recense-performance-reviewer"]) {
+    assert.ok(agentWords(name).includes(rule), `${name} must include ${rule}`);
+    const lines = agents
+      .get(name)
+      ?.body.split("\n")
+      .filter((line) => line.includes("node --max-old-space-size"));
+    assert.deepEqual(lines, [command], name);
+  }
+
+  await t.test("the script sees only temporary state and config folders", (t) => {
+    const timeout = spawnSync("sh", ["-c", "command -v timeout"], {
+      env: { PATH: process.env.PATH },
+      stdio: "ignore",
+    });
+    if (timeout.error) throw timeout.error;
+    if (timeout.status !== 0) return t.skip("timeout is not on PATH");
+
+    const temp = mkdtempSync(path.resolve(tmpdir(), "recense-reviewer-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const folder = path.join(temp, "review");
+    mkdirSync(folder);
+    const script = path.join(folder, "paths.mjs");
+    const paths = new URL("../apps/recense/src/state/paths.ts", import.meta.url);
+    writeFileSync(
+      script,
+      `import { writeFileSync } from "node:fs";
+      import { defaultStateDir, defaultConfigDir } from ${JSON.stringify(paths.href)};
+      writeFileSync(1, JSON.stringify({
+        state: defaultStateDir(),
+        config: defaultConfigDir(),
+        keys: Object.keys(process.env),
+      }));`,
+    );
+    const run = command.replaceAll("<folder>", '"$1"').replace("<script>", '"$2"');
+    const output = execFileSync("sh", ["-c", run, "sh", folder, script], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+        HOME: path.join(temp, "home"),
+        XDG_CONFIG_HOME: path.join(temp, "config"),
+        XDG_DATA_HOME: path.join(temp, "data"),
+        RECENSE_HOME: path.join(temp, "recense"),
+        EMEND_HOME: path.join(temp, "emend"),
+      },
+    });
+    const result: { state: string; config: string; keys: string[] } = JSON.parse(output);
+    for (const dir of [result.state, result.config]) {
+      assert.ok(path.resolve(dir).startsWith(folder + path.sep), dir);
+    }
+    for (const key of result.keys) assert.ok(!key.startsWith("XDG_") && key !== "EMEND_HOME", key);
+  });
+});
+
+function performanceReviewPaths() {
+  const bullet = agents
+    .get("recense-review-manager")
+    ?.body.match(/^- `recense-performance-reviewer` .*(?:\n +.+)*/m)?.[0]
+    .replace(/\s+/g, " ");
+  assert.ok(bullet, "the manager must list performance review paths");
+  return (bullet.match(/`(?:apps|packages)\/[^`]+`/g) ?? []).map((s) => s.slice(1, -1));
+}
+
+test("the performance reviewer starts on every required path, and each listed path exists", () => {
+  const paths = performanceReviewPaths();
+  const required = [
+    "apps/recense/src/db/",
+    "apps/recense/drizzle/",
+    "apps/recense/src/server/",
+    "apps/recense/src/store/",
+    "apps/recense/src/state/",
+    "apps/recense/src/mcp/",
+    "packages/contract/src/",
+    "packages/core/src/",
+    "apps/web/",
+    "apps/recense/src/cli/git.ts",
+    "apps/recense/src/cli/publish/",
+    "apps/recense/src/cli/direct/",
+    "apps/recense/src/cli/attach/",
+    "apps/recense/src/cli/commands/attach.ts",
+    "apps/recense/src/cli/commands/ls.ts",
+    "apps/recense/src/cli/commands/opinion.ts",
+    "apps/recense/src/cli/commands/prepare.ts",
+    "apps/recense/src/cli/commands/publish.ts",
+    "apps/recense/src/cli/commands/read.ts",
+  ];
+  const missing = required.filter((file) => !paths.includes(file));
+  assert.equal(missing.length, 0, `Missing performance review paths: ${missing.join(", ")}`);
+  for (const file of paths) {
+    const entry = statSync(path.join(root, file), { throwIfNoEntry: false });
+    assert.ok(file.endsWith("/") ? entry?.isDirectory() : entry?.isFile(), file);
+  }
+});
+
+test("the performance reviewer's paths cover what the server imports", () => {
+  const paths = performanceReviewPaths();
+  let sawState = false;
+  for (const dir of ["db", "server", "store"]) {
+    const folder = path.join(root, "apps/recense/src", dir);
+    for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+      if (/(?:\.test|\.fixture|test-support|bench-support)\.ts$/.test(entry.name)) continue;
+      const source = readFileSync(path.join(entry.parentPath, entry.name), "utf8");
+      const parent = path.relative(root, entry.parentPath).split(path.sep).join("/");
+      for (const [, specifier] of source.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g)) {
+        assert.ok(specifier);
+        const target = path.posix.join(parent, specifier);
+        if (!/^(?:apps\/recense\/src\/[^/]+\/|packages\/)/.test(target)) continue;
+        if (target.startsWith("apps/recense/src/state/")) sawState = true;
+        assert.ok(
+          paths.some((p) => (p.endsWith("/") ? target.startsWith(p) : target === p)),
+          `${parent}/${entry.name} imports ${target} outside the performance review paths`,
+        );
+      }
+    }
+  }
+  assert.ok(sawState, "expected at least one import into apps/recense/src/state/");
+});
+
+test("a performance finding without evidence is a preference", () => {
+  const reviewer = agentWords("recense-performance-reviewer");
+  for (const evidence of ["a query plan", "a count", "a size", "a measured time"]) {
+    assert.ok(reviewer.includes(`- ${evidence}:`), evidence);
+  }
+  assert.ok(reviewer.includes("call the finding a preference, unless it is a bug"));
+  const manager = agentWords("recense-review-manager");
+  assert.ok(
+    manager.includes(
+      "Without evidence, it is a preference, unless it is a bug or a security finding.",
+    ),
+  );
+  assert.ok(manager.includes("recorded with kind `performance`"));
+  assert.ok(
+    reviewRounds.includes(
+      "a performance problem shown with a query plan, a count, a size or a measured time",
+    ),
+  );
 });
 
 test("the review manager reads its policies from origin/main", () => {
@@ -269,6 +459,8 @@ test("the outside reader and its checklist count both paths of a rename", () => 
 test("reviewers cannot edit files or dispatch agents", () => {
   for (const name of [
     "recense-reviewer",
+    "recense-opus-reviewer",
+    "recense-performance-reviewer",
     "recense-security-reviewer",
     "recense-react-reviewer",
     "recense-architecture-reviewer",
@@ -320,6 +512,8 @@ test("reviewers and the outside reader have exactly their assigned tools", () =>
   const local = ["Read", "Grep", "Glob", "Bash"];
   for (const [name, expected] of Object.entries({
     "recense-reviewer": local,
+    "recense-opus-reviewer": local,
+    "recense-performance-reviewer": local,
     "recense-react-reviewer": local,
     "recense-architecture-reviewer": local,
     "recense-security-reviewer": [

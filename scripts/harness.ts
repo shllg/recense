@@ -56,6 +56,7 @@ const productChecks = [
   { file: "scripts/screenshots.test.ts", when: /^(apps\/web|apps\/recense\/src\/state|packages)\//, reason: "Reads web sources and imports CLI state paths and core render code." },
   { file: "scripts/check-bundle.test.ts", when: /^apps\/web\//, reason: "Reads the web bundle budget." },
   { file: "scripts/check-public.test.ts", when: /^apps\/web\/src\/fonts\//, reason: "Reads a bundled font." },
+  { file: "scripts/agent-files.test.ts", when: /^(apps|packages)\//, reason: "Reads server imports and the paths that start the performance reviewer." },
 ];
 
 export function git(...args: string[]): string {
