@@ -107,7 +107,8 @@ export function checkBundles(sizes: BundleSize[], mainBudgets: Record<string, nu
   return `Bundles: ${sizes.map((s) => `${s.route} ${s.gzipBytes}/${s.budget} gzip bytes`).join(", ")}`;
 }
 
-export function mainBudgets(root: string): Record<string, number> {
+// The commit whose ceilings HEAD is compared with, and a hardened Git to read it with.
+function compareBase(root: string) {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
@@ -156,7 +157,16 @@ export function mainBudgets(root: string): Record<string, number> {
   const result = spawnGit("merge-base", main.commit, "HEAD");
   if (!result.error && result.status === 1 && result.stdout === "")
     throw new Error(`cannot find the merge base of HEAD and ${main.name}`);
-  const base = gitOutput("merge-base", result).trim();
+  return { base: gitOutput("merge-base", result).trim(), git };
+}
+
+/** The merge base of HEAD and origin/main, or local main. The gate packs it for a box copy. */
+export function mainMergeBase(root: string): string {
+  return compareBase(root).base;
+}
+
+export function mainBudgets(root: string): Record<string, number> {
+  const { base, git } = compareBase(root);
   const path = "apps/web/bundle-budget.json";
   if (git("ls-tree", "-z", base, "--", path) === "") return {};
   const source = `main's bundle-budget.json at ${base.slice(0, 7)}`;

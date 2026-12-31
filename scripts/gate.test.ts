@@ -5,6 +5,7 @@ import { devNull, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mainMergeBase } from "./check-bundle.ts";
 import { boxExcludes, boxSkipReason, canRecord, classifyCheckout, commandPlan, covers, parseArgs, validSha, writeHeadPack } from "./gate.ts";
 
 test("gate arguments default to full and distinguish the public and internal modes", () => {
@@ -311,6 +312,47 @@ for (const format of ["sha1", "sha256"] as const) {
   });
 }
 
+test("a box copy finds the same merge base with main as the checkout it came from, also on a rerun", (t) => {
+  const source = fixture(t, { realGit: true });
+  const git = (...args: string[]) => source.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "-c", "commit.gpgsign=false", ...args).trim();
+  const commit = (name: string) => {
+    writeFileSync(join(source.cwd, name), `${name}\n`);
+    git("add", name);
+    git("commit", "-qm", name);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(source.cwd, ".git/info/exclude"), "/.gate/\n/bin/\nsteps\nstdout\nstderr\n");
+  const old = commit("base-file");
+  git("checkout", "-qb", "topic");
+  commit("topic-file");
+  git("checkout", "-q", "main");
+  const merged = commit("main-file");
+  git("checkout", "-q", "topic");
+  git("merge", "-q", "--no-ff", "-m", "merge main", "main");
+  git("checkout", "-q", "main");
+  commit("later-main-file");
+  git("checkout", "-q", "topic");
+  const head = commit("after-merge");
+  const base = mainMergeBase(source.cwd);
+  assert.equal(base, merged);
+  writeHeadPack(source.cwd, head, base);
+  const copy = fixture(t, { realGit: true });
+  cpSync(source.cwd, copy.cwd, { recursive: true, filter: (path) => basename(path) !== ".git" });
+  for (const run of ["first", "second"]) {
+    const result = copy.run(["--heavy"], { RECENSE_GATE_HEAD: head, RECENSE_GATE_MAIN: base });
+    assert.equal(result.status, 0, `${run}: ${result.stderr}`);
+    assert.equal(copy.git("rev-parse", "HEAD").trim(), head);
+    assert.equal(copy.git("rev-parse", "origin/main").trim(), base);
+    assert.equal(mainMergeBase(copy.cwd), base);
+    assert.equal(copy.git("show", `${base}:main-file`), "main-file\n");
+    // Nothing older than the boundary, and nothing main gained since, leaves the source.
+    assert.throws(() => copy.git("cat-file", "-e", `${old}^{tree}`));
+    assert.throws(() => copy.git("cat-file", "-e", git("rev-parse", "main")));
+  }
+});
+
 test("a box copy stops before install for a missing or invalid id, unusable pack or absent commit", (t) => {
   const copy = fixture(t, { realGit: true });
   for (const env of [{}, { RECENSE_GATE_HEAD: "HEAD" }]) {
@@ -433,6 +475,16 @@ test("a failed box probe is red and a successful probe sends the checked HEAD on
   assert.equal(sent.stdout.match(/^gate: green full /gm)?.length, 1);
   assert.equal(sent.stdout.match(/^gate-heavy: .* green$/gm)?.length, 1);
   assert(existsSync(gate.receiptPath));
+});
+
+test("the gate sends the box the merge base with main beside HEAD", (t) => {
+  const gate = dispatcherFixture(t);
+  const main = gate.git("rev-parse", "HEAD~1").trim();
+  gate.git("update-ref", "refs/remotes/origin/main", main);
+  const sent = gate.run(["--force"], { RECENSE_GATE_MAIN: "stale" });
+  assert.equal(sent.status, 0, sent.stderr);
+  const argv = readFileSync(join(gate.cwd, ".wt/box-argv"), "utf8").split("\n");
+  assert(argv.includes(`RECENSE_GATE_MAIN=${main}`), argv.join(" "));
 });
 
 test("a dispatcher swallowing a real failing stage's exit still gives a red gate and invalidates the receipt", (t) => {
@@ -688,7 +740,7 @@ test("a refused box snapshot is preserved and the full gate uses the local verdi
   symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(copy.cwd, "scripts"), "dir");
 
   const result = gate.run([], { BOX_COPY: copy.cwd });
-  const reason = "prepare: refusing to replace .git: expected a detached, single-commit gate snapshot with no refs";
+  const reason = "prepare: refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD";
   assert.equal(result.status, 0, result.stderr);
   assert(result.stdout.split("\n").some((line) => /^gate-heavy: \S+ unavailable /.test(line) && line.endsWith(reason)));
   assert(result.stdout.includes(`gate: the box gave no result (${reason}); running the heavy checks here`));

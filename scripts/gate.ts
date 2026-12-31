@@ -5,6 +5,7 @@ import { closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, m
 import { constants, devNull } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
+import { mainMergeBase } from "./check-bundle.ts";
 import { changedPaths, git, harnessFiles, selectHarness, type HarnessSelection } from "./harness.ts";
 
 const usage = "Usage: pnpm gate [--quick] [--force]\n       node scripts/gate.ts --heavy";
@@ -13,9 +14,10 @@ type Options = { mode: Mode | "heavy"; force: boolean; help: boolean };
 type Command = { step: string; argv: [string, ...string[]]; env?: Record<string, string> };
 const boxCheck: Command = { step: "bin/box", argv: ["bin/box", "--check"] };
 
-function withBoxHead(command: Command, head?: string): Command {
+function withBoxHead(command: Command, head?: string, main?: string): Command {
   if (head === undefined || command.argv[0] !== "bin/box" || command.argv[1] !== "env") return command;
-  return { ...command, argv: ["bin/box", "env", `RECENSE_GATE_HEAD=${head}`, ...command.argv.slice(2)] };
+  const ids = [`RECENSE_GATE_HEAD=${head}`, ...(main === undefined ? [] : [`RECENSE_GATE_MAIN=${main}`])];
+  return { ...command, argv: ["bin/box", "env", ...ids, ...command.argv.slice(2)] };
 }
 
 export function parseArgs(argv: string[]): Options {
@@ -162,22 +164,33 @@ function entry(path: string): Entry {
   return "other";
 }
 
-export function writeHeadPack(cwd: string, head: string): void {
-  if (!validSha(head)) throw new Error("packing HEAD requires a full Git commit id");
+export function writeHeadPack(cwd: string, head: string, main?: string): void {
+  if (!validSha(head) || (main !== undefined && !validSha(main))) throw new Error("packing HEAD requires a full Git commit id");
   const dir = join(cwd, ".gate");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (entry(dir) !== "directory") throw new Error(".gate must be a directory in the checkout");
 
-  // Enumerating the pinned tree includes every tree and blob without walking the commit's parents.
-  const objects = execFileSync("git", ["--no-replace-objects", "rev-list", "--objects", "--no-object-names", `${head}^{tree}`], {
-    cwd, encoding: "utf8", maxBuffer: Infinity, stdio: ["ignore", "pipe", "inherit"],
+  const list = (...args: string[]) => execFileSync("git", ["--no-replace-objects", "rev-list", ...args], {
+    cwd, env: { ...process.env, GIT_GRAFT_FILE: "/dev/null/recense-no-grafts" }, encoding: "utf8",
+    maxBuffer: Infinity, stdio: ["ignore", "pipe", "inherit"],
   });
+  // Enumerating the pinned tree includes every tree and blob without walking the commit's parents.
+  const trees = [head, ...(main === undefined ? [] : [main])].map((commit) => `${commit}^{tree}`);
+  const objects = list("--objects", "--no-object-names", ...trees);
+  // A merge base needs the commits from it to HEAD. Their parents go along as the shallow boundary.
+  const commits = new Set([head]);
+  if (main !== undefined) {
+    commits.add(main);
+    for (const line of list("--parents", `${main}..${head}`).split("\n")) {
+      for (const id of line.split(" ")) if (id) commits.add(id);
+    }
+  }
   const temp = join(dir, `head-${randomUUID()}.tmp`);
   const fd = openSync(temp, "wx", 0o600);
   try {
     try {
       execFileSync("git", ["--no-replace-objects", "pack-objects", "--stdout"], {
-        cwd, input: `${head}\n${objects}`, stdio: ["pipe", fd, "inherit"],
+        cwd, input: `${[...commits].join("\n")}\n${objects}`, stdio: ["pipe", fd, "inherit"],
       });
     } finally {
       closeSync(fd);
@@ -209,21 +222,41 @@ function snapshotGit(gitDir: string, ...args: string[]): string {
   return execFileSync("git", args, { env: snapshotEnvironment(gitDir), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 }
 
+const mainRef = "refs/remotes/origin/main";
+const snapshotRecord = /^head ([\da-f]{40}|[\da-f]{64}) commits ([1-9]\d*)$/m;
+
+function commitsIn(dir: string): string[] {
+  const rows = snapshotGit(dir, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)");
+  return rows.split("\n").filter((row) => row.startsWith("commit ")).map((row) => row.slice(7));
+}
+
+// A shallow boundary is every packed commit with a parent the pack leaves out.
+function shallowBoundary(dir: string, commits: string[]): string[] {
+  const present = new Set(commits);
+  return commits.filter((id) => {
+    const headers = snapshotGit(dir, "cat-file", "commit", id).split("\n\n", 1)[0]!;
+    return headers.split("\n").some((line) => line.startsWith("parent ") && !present.has(line.slice(7)));
+  });
+}
+
 function verifyOldSnapshot(dir: string) {
-  const shallow = join(dir, "shallow");
+  const marker = join(dir, snapshotMarker);
   const head = join(dir, "HEAD");
-  if (entry(join(dir, snapshotMarker)) === "file" && entry(shallow) === "file" && entry(head) === "file") {
-    const boundary = readFileSync(shallow, "utf8");
-    const id = boundary.trimEnd();
-    if (validSha(id) && boundary === `${id}\n` && readFileSync(head, "utf8") === boundary &&
+  if (entry(marker) === "file" && entry(head) === "file") {
+    const id = readFileSync(head, "utf8").trimEnd();
+    const record = snapshotRecord.exec(readFileSync(marker, "utf8"));
+    // A snapshot without a record holds one commit, which is also its shallow boundary, and no ref.
+    const shallow = join(dir, "shallow");
+    const single = !record && entry(shallow) === "file" && readFileSync(shallow, "utf8") === `${id}\n`;
+    const refs = snapshotGit(dir, "for-each-ref", "--format=%(refname)");
+    if (validSha(id) && readFileSync(head, "utf8") === `${id}\n` && (record ? record[1] === id : single) &&
         snapshotGit(dir, "rev-parse", "--verify", "HEAD^{commit}").trim() === id &&
-        snapshotGit(dir, "for-each-ref") === "") {
+        (refs === "" || (record !== null && refs === `${mainRef}\n`))) {
       // A detached commit can survive a reset only in the reflog or object store.
-      const types = snapshotGit(dir, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)");
-      if (types.split("\n").filter((type) => type === "commit").length === 1) return;
+      if (commitsIn(dir).length === Number(record?.[2] ?? 1)) return;
     }
   }
-  throw new Error("refusing to replace .git: expected a detached, single-commit gate snapshot with no refs");
+  throw new Error("refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD");
 }
 
 function prepareCheckout(): Checkout {
@@ -237,6 +270,8 @@ function prepareCheckout(): Checkout {
 
   const head = process.env.RECENSE_GATE_HEAD?.toLowerCase();
   if (!validSha(head)) throw new Error("a box copy needs pnpm gate, which sends HEAD as a full commit id");
+  const main = process.env.RECENSE_GATE_MAIN?.toLowerCase();
+  if (main !== undefined && !validSha(main)) throw new Error("RECENSE_GATE_MAIN must be a full commit id");
   const pack = join(".gate", "head.pack");
   if (entry(".gate") !== "directory" || entry(pack) !== "file") throw new Error(".gate/head.pack must be a regular file");
   const fd = openSync(pack, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
@@ -247,13 +282,18 @@ function prepareCheckout(): Checkout {
     try {
       snapshotGit(staged, "init", "-q", `--object-format=${head.length === 64 ? "sha256" : "sha1"}`);
       execFileSync("git", ["index-pack", "--stdin"], { env: snapshotEnvironment(staged), stdio: [fd, "ignore", "inherit"] });
-      writeFileSync(join(staged, "shallow"), `${head}\n`);
+      const commits = commitsIn(staged);
+      const boundary = shallowBoundary(staged, commits);
+      if (boundary.length) writeFileSync(join(staged, "shallow"), boundary.map((id) => `${id}\n`).join(""));
       snapshotGit(staged, "update-ref", "--no-deref", "HEAD", head);
       if (snapshotGit(staged, "cat-file", "-t", head).trim() !== "commit") throw new Error("the packed HEAD must be a commit");
+      // The box has no history of its own: its origin/main is the merge base the sender computed.
+      if (main !== undefined) snapshotGit(staged, "update-ref", mainRef, main);
       snapshotGit(staged, "read-tree", "HEAD");
       snapshotGit(staged, "update-index", "-q", "--refresh");
       writeFileSync(join(staged, snapshotMarker),
-        "The gate made this shallow snapshot for the checks. Its index comes from HEAD and the gate made no commit.\n");
+        "The gate made this shallow snapshot for the checks. Its index comes from HEAD and the gate made no commit.\n" +
+        `head ${head} commits ${commits.length}\n`);
       if (checkout === "snapshot") {
         verifyOldSnapshot(localGitDir);
         rmSync(localGitDir, { recursive: true });
@@ -351,8 +391,11 @@ export function boxSkipReason(cwd = process.cwd()): string | undefined {
 function run(command: Command): number {
   const [program, ...args] = command.argv;
   const env = { ...process.env, ...command.env };
-  // Only the pack successfully produced by this gate supplies a HEAD to the dispatcher.
-  if (program === "bin/box") delete env.RECENSE_GATE_HEAD;
+  // Only the pack successfully produced by this gate supplies commit ids to the dispatcher.
+  if (program === "bin/box") {
+    delete env.RECENSE_GATE_HEAD;
+    delete env.RECENSE_GATE_MAIN;
+  }
   const child = spawnSync(program, args, { stdio: "inherit", env });
   if (child.error) throw child.error;
   return child.status ?? (child.signal ? 128 + constants.signals[child.signal] : 1);
@@ -417,6 +460,7 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
   const prefix = `gate-heavy: ${nonce} `;
   const env = { ...process.env };
   delete env.RECENSE_GATE_HEAD;
+  delete env.RECENSE_GATE_MAIN;
   delete env.RECENSE_GATE_NONCE;
   if (local) env.RECENSE_BOX = "0";
   const child = spawn("bin/box", ["env", `RECENSE_GATE_NONCE=${nonce}`, ...command.argv.slice(2)], {
@@ -442,8 +486,8 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
   return { code, result: count === 1 ? result : undefined };
 }
 
-async function checkedHeavy(command: Command, local: boolean, head?: string): Promise<Red | undefined> {
-  let attempt = await dispatch(withBoxHead(command, head), local);
+async function checkedHeavy(command: Command, local: boolean, head?: string, main?: string): Promise<Red | undefined> {
+  let attempt = await dispatch(withBoxHead(command, head, main), local);
   if (!local && (!attempt.result || attempt.result.kind === "unavailable")) {
     const reason = attempt.result?.reason ?? `exit ${attempt.code}`;
     console.log(`gate: the box gave no result (${reason}); running the heavy checks here`);
@@ -500,6 +544,7 @@ async function main(options: Options): Promise<number> {
     }
 
     let local = true;
+    let main: string | undefined;
     for (const command of commandPlan(mode, { base: changes.base, harness, workers: env.RECENSE_TEST_WORKERS })) {
       step = command.step;
       if (command === boxCheck) {
@@ -509,11 +554,16 @@ async function main(options: Options): Promise<number> {
         const skip = boxSkipReason();
         if (skip) console.log(`gate: box skipped: ${skip}; running here`);
         else if (head) {
-          writeHeadPack(process.cwd(), head);
+          try {
+            main = mainMergeBase(process.cwd());
+          } catch {
+            // Without a merge base here, check:bundle fails on the box with the same message.
+          }
+          writeHeadPack(process.cwd(), head, main);
           local = false;
         }
       } else if (step === "bin/box") {
-        const failure = await checkedHeavy(command, local, local ? undefined : head);
+        const failure = await checkedHeavy(command, local, local ? undefined : head, main);
         if (failure) return failed(failure);
       } else {
         const code = run(command);

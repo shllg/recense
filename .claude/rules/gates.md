@@ -34,7 +34,9 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 - `bin/box --check` exits 0 only when `box` is on PATH and `~/.config/box/recense.conf` exists.
   `RECENSE_BOX=0` turns the box off.
 - What leaves this machine: the worktree's files minus `BOX_SYNC_EXCLUDE` in `.box.conf`, and
-  HEAD's commit and tree as `.gate/head.pack`. `.box.conf` empties `BOX_UPLOAD`. The gate runs
+  `.gate/head.pack`: HEAD's commit and tree, plus the commits back to the merge base with
+  `origin/main` (or `main`), their parents and that base's tree, so `check:bundle` compares on the
+  box as it does here. `.box.conf` empties `BOX_UPLOAD`. The gate runs
   here instead when the tree has uncommitted changes, a tracked file is marked assume-unchanged or
   skip-worktree, an ignored file would go along, sits under `plugin/` or has a name that is not
   valid UTF-8, the main checkout has a `.env` or `.env.local`, which the dispatcher uploads, or
