@@ -26,6 +26,7 @@ const item = {
   turn: "reviewer",
   tags: [],
   answerWaiting: false,
+  answerKind: null,
   newest: { revision: 3, head: null, diff: null },
   approved: null,
   updatedAt: "2026-01-01T00:10:00.000Z",

@@ -34,6 +34,7 @@ const item: AgentReviewItem = {
   turn: null,
   tags: [],
   answerWaiting: false,
+  answerKind: null,
   newest: null,
   approved: null,
   updatedAt: "2026-01-01T00:10:00.000Z",
@@ -62,6 +63,7 @@ test("ls --json prints the waiting answer and both revision diffs as reported", 
     ...item,
     state: "approved",
     answerWaiting: true,
+    answerKind: "go",
     newest: {
       revision: 2,
       head: "c".repeat(40),
@@ -87,15 +89,28 @@ test("ls --json prints the waiting answer and both revision diffs as reported", 
   expect(JSON.parse(f.stdout.join(""))).toEqual({ items: [reported] });
 });
 
-test("ls --json prints null for answerWaiting and revision diffs omitted by an older server", async () => {
+test("ls --json prints null for answer fields and revision diffs omitted by an older server", async () => {
   const f = await commandFixture();
   const revision = { revision: 1, head: "c".repeat(40) };
-  const older = { ...item, state: "approved", answerWaiting: undefined, newest: revision, approved: revision };
+  const older = {
+    ...item,
+    state: "approved",
+    answerWaiting: undefined,
+    answerKind: undefined,
+    newest: revision,
+    approved: revision,
+  };
   f.setResponse(async () => Response.json({ items: [older] }));
   expect(await run(["ls", "--json"], f.io)).toBe(0);
   expect(JSON.parse(f.stdout.join(""))).toEqual({
     items: [
-      { ...older, answerWaiting: null, newest: { ...revision, diff: null }, approved: { ...revision, diff: null } },
+      {
+        ...older,
+        answerWaiting: null,
+        answerKind: null,
+        newest: { ...revision, diff: null },
+        approved: { ...revision, diff: null },
+      },
     ],
   });
 });
