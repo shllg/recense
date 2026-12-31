@@ -587,7 +587,8 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
       const [, from, text] = /^(box-aws|box): (.+)$/.exec(line.replace(/\p{Cc}/gu, "")) ?? [];
       if (!text) return;
       const refusal = /^not running locally \(BOX_NO_LOCAL\): (.+)$|^(.+); not running locally$/.exec(text);
-      if (from === "box-aws") said.aws = text;
+      // A usage error ends with the usage text, which is not the reason.
+      if (from === "box-aws") said.aws = text.startsWith("usage: ") ? said.aws : text;
       else if (refusal) said.refusal = refusal[1] ?? refusal[2];
       else if (!text.startsWith("routing to ")) said.box = text;
     });
@@ -610,7 +611,11 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
     });
     child.once("close", (status, signal) => resolve(status ?? (signal ? 128 + constants.signals[signal] : 1)));
   });
-  return { code, result: count === 1 ? result : undefined, refusal: said.refusal?.startsWith("no AWS box ") ? said.aws ?? said.refusal : said.refusal ?? said.box };
+  let refusal = said.refusal ?? said.box;
+  if (said.refusal?.startsWith("no AWS box ")) refusal = said.aws ?? said.refusal;
+  // box prints why the command did not start on the line before.
+  else if (said.refusal?.startsWith("the command did not start") && said.box) refusal = `${said.box}; ${said.refusal}`;
+  return { code, result: count === 1 ? result : undefined, refusal };
 }
 
 // A lost session or a final spot reclaim ends a remote run with no result line, or after one with 75 or
