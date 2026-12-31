@@ -11,12 +11,16 @@ function unquote(value: string): string {
   return value.replace(/^(["'])(.*)\1$/, "$2");
 }
 
-function frontmatter(text: string) {
-  const lines = text.split(/\r?\n/);
-  assert.equal(lines[0], "---", "frontmatter must start on the first line");
+function readMarkdown(folder: string, name: string) {
+  const lines = readFileSync(path.join(folder, name), "utf8").split(/\r?\n/);
+  assert.equal(lines[0], "---", `${name} must start with frontmatter`);
   const end = lines.indexOf("---", 1);
-  assert.ok(end > 0, "frontmatter must have a closing delimiter");
-  const header = lines.slice(1, end);
+  assert.ok(end > 0, `${name} must have a closing frontmatter delimiter`);
+  return { header: lines.slice(1, end), body: lines.slice(end + 1).join("\n") };
+}
+
+function readAgent(file: string) {
+  const { header, body } = readMarkdown(directory, file);
   const fields = new Map<string, string[]>();
   let key: string | undefined;
   let servers: Record<string, Record<string, unknown>> | undefined;
@@ -58,17 +62,14 @@ function frontmatter(text: string) {
     const item = /^\s+-\s+(.+?)\s*$/.exec(line);
     if (item?.[1] && key) fields.get(key)?.push(unquote(item[1]));
   }
-  return { fields, servers, header: header.join("\n"), body: lines.slice(end + 1).join("\n") };
+  return { fields, servers, header: header.join("\n"), body };
 }
 
 const agents = new Map(
   readdirSync(directory)
     .filter((name) => name.endsWith(".md"))
     .sort()
-    .map((name) => [
-      path.basename(name, ".md"),
-      frontmatter(readFileSync(path.join(directory, name), "utf8")),
-    ]),
+    .map((name) => [path.basename(name, ".md"), readAgent(name)]),
 );
 
 test("every agent file pins a model", () => {
@@ -145,6 +146,40 @@ test("every agent file names what it reads first", () => {
   }
 });
 
+test("every rule file lists its paths in the form the agents search for", () => {
+  const rules = path.join(root, ".claude", "rules");
+  for (const name of readdirSync(rules).filter((file) => file.endsWith(".md"))) {
+    const { header } = readMarkdown(rules, name);
+    const start = header.indexOf("paths:");
+    assert.ok(start >= 0, `${name} must have paths: on its own line`);
+    let count = 0;
+    for (const line of header.slice(start + 1)) {
+      if (/^[\w-]+:/.test(line)) break;
+      assert.match(line, /^  - "[^"]+"$/, `${name} has an invalid path entry: ${line}`);
+      count++;
+    }
+    assert.ok(count > 0, `${name} must list at least one path`);
+  }
+});
+
+test("agents use the exact git grep pattern for rule paths", () => {
+  const pattern = `'^  - "'`;
+  for (const name of [
+    "recense-review-manager",
+    "recense-reviewer",
+    "recense-security-reviewer",
+    "recense-react-reviewer",
+    "recense-architecture-reviewer",
+    "recense-ui-finisher",
+  ]) {
+    const lines = agents.get(name)?.body.split("\n");
+    assert.ok(
+      lines?.some((line) => line.includes("git grep") && line.includes(pattern)),
+      `${name} must use git grep with ${pattern}`,
+    );
+  }
+});
+
 test("the review manager reads its policies from origin/main", () => {
   const manager = agents.get("recense-review-manager");
   assert.ok(manager, "recense-review-manager must exist");
@@ -208,12 +243,29 @@ test("a measured UI or UX problem is at least a defect", () => {
   assert.ok(react.includes("call it taste, unless it is a bug or a security issue"));
 });
 
-test("react and architecture reviewers have exactly the local read-only tools", () => {
-  for (const name of ["recense-react-reviewer", "recense-architecture-reviewer"]) {
+test("reviewers and the outside reader have exactly their assigned tools", () => {
+  const local = ["Read", "Grep", "Glob", "Bash"];
+  for (const [name, expected] of Object.entries({
+    "recense-reviewer": local,
+    "recense-react-reviewer": local,
+    "recense-architecture-reviewer": local,
+    "recense-security-reviewer": [
+      ...local,
+      "ToolSearch",
+      "WebFetch",
+      "WebSearch",
+      "Monitor",
+      "TaskStop",
+      "mcp__chrome-devtools__*",
+    ],
+    "codex-agent": [...local, "ToolSearch", "Monitor", "TaskStop", "mcp__codex__*"],
+    "e-outside-reader": ["Read", "Grep", "Glob"],
+  })) {
     const fields = agents.get(name)?.fields;
     assert.ok(fields, `${name} must exist`);
     const tools = fields.get("tools") ?? [];
-    assert.deepEqual([...tools].sort(), ["Read", "Grep", "Glob", "Bash"].sort(), name);
+    const message = `${name} tools must be ${expected.join(", ")}`;
+    assert.deepEqual([...tools].sort(), [...expected].sort(), message);
   }
 });
 

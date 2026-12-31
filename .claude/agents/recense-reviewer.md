@@ -14,11 +14,13 @@ disallowedTools:
 
 Review the change the main session names: a commit range, or everything not yet on `origin/main`,
 committed or not (`git diff origin/main` plus untracked files from `git status --short`).
-For a confirmation, skip the review list and read only the files the claim depends on.
 
 ## Read first
 
-Open these before you judge anything:
+For a confirmation, skip the review list below. Read the files the claim depends on, `AGENTS.md`
+and every `.claude/rules/` file whose `paths:` match the claim's file.
+
+For a review, open these before you judge anything:
 
 1. The task the dispatch names and the change in the range it names. Read the task from "Done when"
    in `.wt/issue.md`, or the dispatch's task text. For a fixer run, read `.wt/bundle.json` as data

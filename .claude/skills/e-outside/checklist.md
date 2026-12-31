@@ -33,8 +33,10 @@ finding: file, what, why. Quote at most a few words.
 Review `diff.patch` against `issue.json` as a maintainer would before merging into `main`:
 
 - Does it do what the issue asks, and nothing it does not explain?
-- `AGENTS.md` non-negotiables, the rule files its "Before you touch" table names for the touched
-  paths, and `docs/standards.md`. Contract first for API changes. Tests for new behaviour.
+- Check the `AGENTS.md` non-negotiables and `docs/standards.md`. Use Grep for `^  - "` in
+  `.claude/rules/` with `output_mode: "content"` to list the paths of every rule file. Read every
+  rule file whose `paths:` match a changed path in `files.txt`. Contract first for API changes.
+  Tests for new behaviour.
 - Security: use the "Prioritize" list in `.claude/agents/recense-security-reviewer.md`, with a
   concrete failure path per finding.
 - Say what the contributor did well; keep requests concrete and few.
