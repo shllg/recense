@@ -47,9 +47,11 @@ the plan; do not invent work.
 - `pnpm verify`: the local gate chains `verify:static` (lint, typecheck, check:sync, check:public), `verify:test`
   (Vitest), `verify:build` (build, check:package, check:budget, check:bundle)
   and `verify:harness` (test:harness). CI runs them in parallel on Node 24 and 26 with 4 Vitest shards.
-- `pnpm gate`: what `pnpm verify` checks, with the tests, build and harness handed to `bin/box`,
-  which uses an optional remote box and runs here without one. `pnpm gate --quick`: static checks,
-  the Vitest tests the change reaches and its harness files, no build. `.claude/rules/gates.md`.
+- `pnpm gate`: what `pnpm verify` checks, with the tests, build and harness handed to `bin/box`.
+  `pnpm gate --quick`: static checks, then the Vitest tests the change reaches and its harness files
+  through `bin/box`, no build. Both run the tests here only on a device without a box config or its
+  AWS profile. Where a box is set up, both need a committed tree and are red when no box takes the
+  run; never run the tests here instead. `.claude/rules/gates.md`.
 - `pnpm test:harness` and `pnpm verify` run every harness file; `pnpm gate` runs only the files
   the paths changed since main can affect, and `RECENSE_HARNESS=all` and CI run every file.
 - `pnpm lint`: Biome checks formatting and lint. `pnpm typecheck`: TypeScript project references, `bin/` and `scripts/`.
