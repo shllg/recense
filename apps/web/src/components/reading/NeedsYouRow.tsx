@@ -62,7 +62,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
   const savedBody = draft?.body ?? "";
   const dirty = useSyncExternalStore(subscribeDrafts, () => hasDraft(noteKey) && loadDraft(noteKey) !== savedBody);
   const [note, setNote] = useState<AnswerEdit & { refresh?: boolean }>();
-  const [changing, setChanging] = useState<string>();
+  const [changing, setChanging] = useState<{ id: string; focusFirst?: boolean }>();
   const [error, setError] = useState<string>();
   const { locked, write, mutation } = useAnswerWrite(reviewId, revision);
   const { retry, waiting } = use(AnswerControls);
@@ -71,15 +71,18 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
   const disabled = locked || mutation.isPending || !!problem;
   const text = kind === "answer";
   const describedBy = blockIds.map((block) => `block-${block}`).join(" ");
-  const showActions = open || !sent || draft || note || changing === sent.answer.id;
+  const showActions = open || !sent || draft || note || changing?.id === sent.answer.id;
   // Hold the answer the editor started on while the reviewer is typing.
-  if (!readOnly && claim && !note) setNote(current);
+  if (!readOnly && claim && !note) {
+    if (sent) setChanging({ id: sent.answer.id });
+    setNote(current);
+  }
   if (note && !locked && (note.refresh || (!dirty && (note.comment !== draft || note.threadId !== thread?.id)))) {
     if (!dirty && note.comment && note.comment.id !== draft?.id) setNote(undefined);
     else setNote(current);
   }
   useLayoutEffect(() => {
-    if (changing) focusReadingTarget(region.current?.querySelector("button"));
+    if (changing?.focusFirst) focusReadingTarget(region.current?.querySelector("button"));
   }, [changing]);
   const closeNote = () => {
     if (canRestoreInlineFocus(editor.current)) focusReadingTarget(opener.current);
@@ -138,6 +141,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
                   aria-disabled={disabled}
                   onClick={(event) => {
                     if (disabled) return;
+                    if (sent) setChanging({ id: sent.answer.id });
                     event.currentTarget.focus({ preventScroll: true });
                     void save(pressed ? [] : [choice]);
                   }}
@@ -178,7 +182,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
             aria-describedby={describedBy}
             aria-disabled={disabled}
             onClick={() => {
-              if (!disabled) setChanging(sent.answer.id);
+              if (!disabled) setChanging({ id: sent.answer.id, focusFirst: true });
             }}
           >
             Change answer

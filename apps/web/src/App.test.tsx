@@ -9302,6 +9302,37 @@ test("Needs you row keeps sent answers and agent replies when changing the answe
   expect(screen.getByText("Shelter added.")).toBeTruthy();
 });
 
+test.each(["choice", "note"])("Needs you keeps focus when clearing a changed %s after a tab switch", async (kind) => {
+  const { writes } = await openRows(["decide"], ({ add }) => add("decide", true));
+  fireEvent.click(await screen.findByRole("button", { name: "Change answer" }));
+  expect(document.activeElement).toBe(askButton("Accept"));
+  if (kind === "choice") await pressChoice(askButton("Decline"), true);
+  else {
+    fireEvent.click(askButton("Comment"));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Only until May." } });
+    fireEvent.click(askButton("Save note"));
+    await screen.findByRole("button", { name: "Edit note" });
+  }
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByText("Needs you · Decide");
+  fireEvent.click(screen.getByRole("tab", { name: "Writeup" }));
+  const button = await screen.findByRole("button", { name: kind === "choice" ? "Decline" : "Edit note" });
+  const row = within(button.closest("dd") as HTMLElement);
+  expect(row.getByText("Unsent")).toBeTruthy();
+  fireEvent.click(button);
+  if (kind === "choice") expect(document.activeElement).toBe(button);
+  else {
+    const note = screen.getByRole("textbox", { name: "Edit note" });
+    expect(document.activeElement).toBe(note);
+    fireEvent.change(note, { target: { value: "" } });
+    fireEvent.click(askButton("Save note"));
+  }
+  await waitFor(() => expect(row.queryByText("Unsent")).toBeNull());
+  expect(writes.at(-1)?.method).toBe("DELETE");
+  expect(document.activeElement).toBe(button);
+  expect(askButton(kind === "choice" ? "Decline" : "Comment")).toBe(button);
+});
+
 test("Send delivers a Needs you Decline with its note and a plain Accept together", async () => {
   const { writes, threads } = await openRows(["decide", "accept"], ({ add }) => {
     add("accept");
@@ -9609,6 +9640,31 @@ test.each([true, false])("Needs you row resumes a local note when present=%s", a
     fireEvent.click(card.getByRole("button", { name: "Discard" }));
     expect(listDrafts(id)).toHaveLength(0);
   }
+});
+
+test("a removed Needs you note scrolls and takes focus once per Resume across tab switches", async () => {
+  saveDraft(draftKey(id, needsYouTarget("decide")), "Keep a spare platform.");
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  await openRows([], undefined, "comments");
+  const resume = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    const entry = (await screen.findByText("No longer asked")).closest('[tabindex="-1"]');
+    expect(document.activeElement).toBe(entry);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll.mock.instances[0]).toBe(entry);
+  };
+  await resume();
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByRole("button", { name: "Resume" });
+  const writeup = screen.getByRole("tab", { name: "Writeup" });
+  act(() => writeup.focus());
+  scroll.mockClear();
+  fireEvent.click(writeup);
+  await screen.findByText("No longer asked");
+  expect(document.activeElement).toBe(writeup);
+  expect(scroll).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await resume();
 });
 
 test("Needs you row restores a typed note after reload and blocks Send and Approve until saved", async () => {

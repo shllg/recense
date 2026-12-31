@@ -1,5 +1,6 @@
 import type { ThreadView } from "@recense/contract";
-import { type RefObject, useEffect, useRef, useSyncExternalStore } from "react";
+import { type RefObject, use, useEffect, useRef, useSyncExternalStore } from "react";
+import { AnswerControls } from "../../api/use-answer-write.ts";
 import { clearDraft, loadDraft, subscribeDrafts } from "../../lib/drafts.ts";
 import { needsYouLabels } from "../../lib/needs-you.ts";
 import { questionDrafts } from "../../lib/question-deck.ts";
@@ -23,13 +24,14 @@ export function RemovedNeedsYou({
 }) {
   const readOnly = useReadOnlyReview();
   const entry = useRef<HTMLDivElement>(null);
+  const takeFocus = use(AnswerControls).removedRowNote?.takeFocus;
   const note = useSyncExternalStore(subscribeDrafts, () => noteKey && loadDraft(noteKey));
   useEffect(() => {
-    if (!noteKey || !entry.current) return;
+    if (!noteKey || !entry.current || !takeFocus?.()) return;
     entry.current.scrollIntoView?.({ block: "center" });
     entry.current.focus({ preventScroll: true });
     captureReadingPosition();
-  }, [noteKey]);
+  }, [noteKey, takeFocus]);
   const { draft, earlier } = questionDrafts(thread);
   const row = thread?.needsYou;
   return (

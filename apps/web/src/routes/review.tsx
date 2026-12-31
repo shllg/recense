@@ -279,9 +279,17 @@ function LoadedReview({
   const showQuestions = tabs.ask && readingTab === "writeup";
   const requested = selection?.seq === seq ? selection : undefined;
   const sheet = !tabs.ask && !!requested;
+  // The pane remounts on tab changes. Each Resume creates a fresh request, even for the same note.
+  const { resumed } = draft;
+  const focusedRowNote = useRef<SavedDraft | null>(null);
+  const takeFocus = useCallback(() => {
+    if (focusedRowNote.current === resumed) return false;
+    focusedRowNote.current = resumed;
+    return true;
+  }, [resumed]);
   const removedRowNote =
-    draft.resumed?.target?.kind === "question" && draft.resumed.target.path === NEEDS_YOU_PATH
-      ? { id: draft.resumed.target.questionId, key: draft.resumed.key }
+    resumed?.target?.kind === "question" && resumed.target.path === NEEDS_YOU_PATH
+      ? { id: resumed.target.questionId, key: resumed.key, takeFocus }
       : undefined;
   const feedback =
     revision &&
