@@ -184,7 +184,8 @@ publish keeps the same lines, the one exception to writing them fresh. If the li
 Each text is nonblank Markdown, at most 300 characters on one line. The topic is optional and must be declared.
 Use at most 4 items; publish refuses a fifth. `[]` says nothing needs a decision.
 recense turns each item into a question the reviewer answers in the row: Accept or Decline, or text for `answer`.
-Publish refuses an item with raw HTML, without visible text or with the text of an earlier item. Put `<tags>` in backticks.
+Use visible text, emphasis, code spans, lists and links with visible labels that recense can open.
+Publish refuses raw HTML, pictures, link titles, invisible characters and repeated text. Put `<tags>` in backticks.
 Write it with `decisions` from first-hand intent; with `decisions: null`, leave it out.
 
 A code review that carries out an approved intent review adds two fields to the example below.
