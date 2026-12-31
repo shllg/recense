@@ -1,12 +1,13 @@
 ---
 paths:
+  - "apps/recense/src/cli.ts"
   - "apps/recense/src/cli/**"
   - "apps/recense/bin/**"
 ---
 
 # The recense CLI
 
-The CLI runs in repos under review: treat them as hostile.
+Treat reviewed repos as hostile.
 
 - Config comes only from the global config file (`$XDG_CONFIG_HOME/recense/`, else
   `~/.config/recense/`, also on macOS), the state directory and the environment, never from the

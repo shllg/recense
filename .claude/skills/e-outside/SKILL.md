@@ -48,7 +48,7 @@ The request is `#<n>` or a URL of an issue or PR in this repository. Anything el
    `headRefOid` (else read the PR again). That SHA is `<head>`;
    `git merge-base origin/main <head>` is `<base>`. Then:
    - `gh pr view <p> --repo github.com/<owner>/<name> --json title,body,author,comments > '<dir>/pr.json'`
-   - `git diff --no-ext-diff --no-textconv -U10 <base> <head> > '<dir>/diff.patch'`
+   - `git diff --no-ext-diff --no-textconv -U10 -M <base> <head> > '<dir>/diff.patch'`
    - `git log --format='%H%n%B' <base>..<head> > '<dir>/commits.txt'`
    - `git -c core.quotePath=false diff-tree -r --name-only -M <base> <head> > '<dir>/files.txt'`
 3. Start the reader with `checklist.md` "Safety". Show the owner its verdict and reasons.
