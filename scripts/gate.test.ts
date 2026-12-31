@@ -569,6 +569,7 @@ case "$REPLY" in
     echo "box-aws: the account is at its box limit" >&2
     echo "box: no AWS box (box-aws exit 69); not running locally" >&2; exit 69;;
   red-69) echo "gate-heavy: $nonce red verify:build 69"; exit 69;;
+  install-69) echo "gate-heavy: $nonce unavailable install failed, exit 69"; exit 69;;
   inconsistent) echo "gate-heavy: $nonce green"; exit 23;;
 esac
 echo "\${BOX_NO_LOCAL:-unset}" >> .wt/no-local
@@ -711,6 +712,9 @@ test("a refusal after an earlier result line is a refusal, unless the line's own
   }
   const stage = dispatcherFixture(t).run(["--force"], { REPLY: "red-69" });
   assert.match(stage.stderr, /gate: red full at verify:build \(exit 69\)/);
+  const install = dispatcherFixture(t).run(["--force"], { REPLY: "install-69" });
+  assert.equal(install.status, 69, install.stderr);
+  assert(install.stderr.includes("gate: the box could not set up its copy (install failed, exit 69); "), install.stderr);
 });
 
 test("a dispatch meant for a box never counts a run in this checkout", (t) => {
@@ -1093,7 +1097,7 @@ test("a box copy reports unavailable for a failed install or missing pnpm", (t) 
   const { copy, env } = copiedFixture(t);
   const failed = copy.run(["--heavy"], { ...env, FAIL: "install" });
   assert.equal(failed.status, 41);
-  assert.equal(failed.stdout.trim(), "gate-heavy: fixture-nonce unavailable install failed");
+  assert.equal(failed.stdout.trim(), "gate-heavy: fixture-nonce unavailable install failed, exit 41");
   const bin = join(copy.cwd, "bin");
   rmSync(join(bin, "pnpm"));
   const gitPath = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
@@ -1143,7 +1147,7 @@ test("every refusal names the owner step, unless the step is harmless and the ag
     ["an ignored path name is not valid UTF-8", mine],
     ["the box refused this run", again],
     ["the box gave no result twice", again],
-    ["install failed", `fix what your own change broke, else ${owner}`],
+    ["install failed, exit 41", `fix what your own change broke, else ${owner}`],
     ["prepare: .gate/head.pack must be a regular file",
       `${owner}, with the note that the device's recense.conf may lack BOX_SYNC_KEEP_IGNORED=".gate/head.pack"`],
     ["prepare: refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD", owner],

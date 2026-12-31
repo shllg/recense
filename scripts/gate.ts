@@ -535,7 +535,7 @@ function heavy(quick: boolean): number {
       step = command.step;
       code = run(command);
       if (code !== 0) {
-        result = step === "install" ? "unavailable install failed" : `red ${step} ${code}`;
+        result = step === "install" ? `unavailable install failed, exit ${code}` : `red ${step} ${code}`;
         break;
       }
     }
@@ -619,7 +619,9 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
   // box prints why the command did not start on the line before.
   else if (said.refusal?.startsWith("the command did not start") && said.box) refusal = `${said.box}; ${said.refusal}`;
   // 69 is box's refusal. A line from an earlier run of this dispatch is no verdict then, unless its stage exited 69.
-  const told = count === 1 && (code !== 69 || (result?.kind === "red" && result.code === code));
+  const ownExit = (result?.kind === "red" && result.code === code) ||
+    (result?.kind === "unavailable" && result.reason === `install failed, exit ${code}`);
+  const told = count === 1 && (code !== 69 || ownExit);
   return { code, result: told ? result : undefined, refusal };
 }
 
