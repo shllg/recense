@@ -95,6 +95,7 @@ export {
   renderMarkdown,
   renderMetadataBlocks,
 } from "./render/markdown.ts";
+export type { NeedsYouRowReason } from "./render/needs-you-row.ts";
 export { normalizeText } from "./render/normalize.ts";
 export { markRemovedMediaSources } from "./render/removed-media.ts";
 export { localMediaPath, MEDIA_URL_PREFIX, type MediaSize } from "./render/sanitize.ts";

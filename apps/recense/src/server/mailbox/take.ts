@@ -105,6 +105,13 @@ export async function releaseStaleApprovals(
   return { stale, released: released.length > 0 };
 }
 
+// A redelivered approval cannot speak for a row the reviewer has since answered.
+// Only sent comments count here, so drafts stay private.
+const latestSentAnswer = sql`not exists (select 1 from comments later
+  where later.owner_id = ${comments.ownerId} and later.review_id = ${comments.reviewId}
+    and later.thread_id = ${comments.threadId} and later.author = 'user'
+    and later.send_id is not null and later.rowid > ${commentOrder})`;
+
 async function approvalAnswers(ownerId: string, q: Queries, reviewId: string, deliveryId: string) {
   const rows = await q
     .select({
@@ -140,6 +147,7 @@ async function approvalAnswers(ownerId: string, q: Queries, reviewId: string, de
         eq(sends.deliveryId, deliveryId),
         eq(sends.kind, "approve"),
         eq(comments.author, "user"),
+        latestSentAnswer,
       ),
     )
     .orderBy(revisionQuestions.position, commentOrder);
@@ -355,6 +363,7 @@ async function claimSends(
       where ${sends.ownerId} = ${ownerId} and ${sends.reviewId} = ${reviewId}
         and ${sends.id} = ${comments.sendId} and ${sends.deliveryId} = ${deliveryId}
         and ${comments.ownerId} = ${ownerId} and ${comments.reviewId} = ${reviewId} and ${comments.author} = 'user'
+        ${approvalSetAside ? sql`and (${sends.kind} <> 'approve' or ${latestSentAnswer})` : sql``}
       order by +${commentOrder}`);
     const commentOrders = new Map<string, number>();
     const output: HandoffComment[] = [];
@@ -450,6 +459,7 @@ export async function takeDelivery(
 ): Promise<Exclude<WaitResult, { kind: "pending" }> | null> {
   const claimed = await claimSends(db, principal, reviewId, now, accepts, authorize, maxBytes);
   if (claimed && claimed.kind !== "pending") return claimed;
+  if (claimed) onPendingChange?.(claimed.revision);
   const review = await db.read((q) => requireReview(principal.ownerId, q, reviewId, principal));
   const reason = closing(review, now);
   const acceptsClosed = accepts.includes("closed");
@@ -457,7 +467,6 @@ export async function takeDelivery(
     const closed = await closeDelivery(db, principal, reviewId, now, authorize);
     if (closed) return closed;
   }
-  if (claimed) onPendingChange?.(claimed.revision);
   if (reason && !acceptsClosed) throw new ApiError("review_closed");
   return null;
 }

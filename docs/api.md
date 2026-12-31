@@ -2949,6 +2949,8 @@ that rule to the doc's source: the `recense-look` mark decides, else a page with
 HTML content capability keys are freshly minted. `agent_waiters` and event state are not copied.
 Confirmed deliveries are retained; unconfirmed deliveries are dropped and their Sends have both
 `deliveryId` and `setAsideAt` cleared, making them available to the next take.
+Import returns `413 too_large` if a pending Go together with earlier pending approvals of the
+newest revision exceeds `commentsPerHandoff` or `handoffBytes`.
 
 All imported timestamps are clamped to at most the hub clock at commit; historical values remain
 unchanged. A different review id with the same owner/origin/review key is `400 invalid_request`
@@ -3420,9 +3422,20 @@ and `decide`, `accept` and `confirm-drift` to `yes-no`. For these yes-no rows,
 `questionFingerprint(question, effectiveOptions?)` uses those explicit options for the
 row. Omitting the argument preserves the effective options and fingerprints of file questions.
 
-Each row must have distinct text within its revision. Its Markdown must render visible
-text and contain no raw HTML, including comments. Code spans and escaped angle brackets
-are allowed. Publish enforces these rules on every revision. Import enforces them only
+Each row must have distinct, visible text within its revision. Markdown may contain
+paragraphs, headings, block quotes, lists, line breaks, emphasis, bold, strikethrough,
+code spans and links. Escape literal angle brackets or put them in code spans. Raw HTML
+(including comments), images, code blocks, tables, footnotes and reference links and
+definitions are refused. Links must have visible text, no title and a target recense
+can open. The card does not print the target, but the reviewer can see and open it.
+
+The source, decoded text, code spans and link targets must contain no control or format
+characters, default-ignorable code points, line or paragraph separators, braille blank,
+null notehead or object replacement character. Tabs are allowed. Emoji may use one text
+or emoji variation selector after a pictograph, an emoji selector in a keycap and a
+single zero-width joiner between emoji components. Other joiners are refused.
+
+Publish enforces these rules on every revision. Import enforces them only
 on revisions marked `needsYouQuestions: true`. A violation returns `400 invalid_request`
 with the offending `writeup.needsYou.<index>.text` and the reason. For repeated text
 the error names the later row.
@@ -4587,7 +4600,7 @@ reviewer can Retire and Reopen an Ask. Retire ends a waiting agent's wait with `
 reason `retired`. Pubs and reviews with questions keep their usual Approve rules.
 Creation returns 201 `SendCreated = { sendId }`. A Go that would exceed `commentsPerHandoff`
 comments or `handoffBytes` in serialized JSON returns `413 too_large`, binding none.
-Both limits include comments on this review's queued approvals and approvals in unconfirmed deliveries.
+Both limits include comments on approvals of the newest revision that are queued or in unconfirmed deliveries.
 The byte check includes the response envelope, followed picks, comment
 metadata and space for placement and truncation metadata, so removing history always suffices
 to deliver an accepted Send. Blank instructions do not supply feedback.
@@ -4626,7 +4639,8 @@ seconds, and is not capped by the per-request take limit. The CLI's default tota
 For Approve, `answers` lists the plain Accepts bound to the claimed approvals. The newest
 answer per question appears in row order, up to `needsYouItems` (4). With no answers the
 field is absent. When a Go sets an approval aside in the same delivery, the Go carries
-the approval's answers in `comments`.
+the approval's answers in `comments`. Both omit an approval's Accept if the reviewer
+has sent a later comment in the same thread.
 
 `HandoffComment = { id, threadId, target: Target, placement: Placement, body, answer?: HandoffAnswer, history, historyTrimmed? }`.
 An answered comment includes `HandoffAnswer = { questionId, prompt, type, needsYou?: NeedsYouKind, choices, note, dropped?, questionChanged?: true, line? }`.

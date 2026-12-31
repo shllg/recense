@@ -46,7 +46,14 @@ export function deliveryRoutes(app: Hono<AppEnv>, deps: AppDeps) {
         try {
           await deps.db.read(authorize);
         } catch (error) {
-          if (result) await releaseUnreturnedDelivery(deps.db, principal, result.deliveryId);
+          if (result) {
+            try {
+              await releaseUnreturnedDelivery(deps.db, principal, result.deliveryId);
+            } catch {
+              // Lease expiry will return the delivery. Keep the authorization error.
+            }
+            refresh(result.revision);
+          }
           throw error;
         }
       }

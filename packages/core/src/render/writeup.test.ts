@@ -766,8 +766,12 @@ test.each([
 ])("sanitizes hostile needsYou text %j", async (text) => {
   const effects: markdown.RenderEffects = {};
   const rendered = await renderWriteup({ ...writeup, needsYou: [{ kind: "answer", text }] }, [], { effects });
-  if (text.startsWith("[Unsafe link]")) expect(effects.invalidNeedsYou).toBeUndefined();
-  else expect(effects.invalidNeedsYou).toEqual({ index: 0, reason: "contains raw HTML" });
+  expect(effects.invalidNeedsYou).toEqual({
+    index: 0,
+    reason: text.startsWith("[Unsafe link]")
+      ? "has a link with a title, without text or with a target recense does not open"
+      : "contains raw HTML",
+  });
   const blocks = rendered.sections.find((section) => section.key === "needsYou")?.blocks ?? [];
   expect(blocks.length).toBeGreaterThan(0);
   expect(blocks.map((block) => block.html).join("")).not.toMatch(

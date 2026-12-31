@@ -92,6 +92,7 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
           and(
             eq(sends.ownerId, ownerId),
             eq(sends.reviewId, reviewId),
+            eq(sends.revisionId, newest.id),
             eq(sends.kind, "approve"),
             or(
               and(isNull(sends.deliveryId), isNull(sends.setAsideAt)),

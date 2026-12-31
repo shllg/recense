@@ -159,10 +159,14 @@ export async function prepareImport(
     const targetReserves = new Map<string, number>();
     const pickBudgets = new Map<string, number>();
     const answered = new Set<string>();
+    const newest = bundle.revisions.at(-1);
+    let approvalComments = 0;
+    let approvalBytes = 0;
     let checkedComments = 0;
     for (const send of bundle.sends) {
+      const comments = index.commentsBySend.get(send.id) ?? [];
       let bytes = envelopeBytes + (send.instruction?.trim() ? jsonBytes(send.instruction) + 1 : 0);
-      for (const comment of index.commentsBySend.get(send.id) ?? []) {
+      for (const comment of comments) {
         const thread = index.threads.get(comment.threadId);
         if (!thread) throw new ApiError("invalid_request");
         let targetBytes = targetReserves.get(thread.id);
@@ -175,6 +179,20 @@ export async function prepareImport(
         if (index.picksBySend.size && comment.answer && thread.target.kind === "question")
           answered.add(`${send.revisionId}:${thread.target.questionId}`);
         if (++checkedComments % 500 === 0) await yieldToLoop("import-prepare-comments");
+      }
+      // Import requeues unconfirmed deliveries, including approvals set aside by a Go.
+      const pending =
+        send.deliveryId === null
+          ? send.setAsideAt === null
+          : index.deliveries.get(send.deliveryId)?.confirmedAt === null;
+      if (pending && send.kind === "approve" && send.revisionId === newest?.id) {
+        approvalComments += comments.length;
+        approvalBytes += bytes - envelopeBytes;
+      }
+      if (pending && send.kind === "go") {
+        bytes += approvalBytes;
+        if (comments.length + approvalComments > LIMITS.commentsPerHandoff || bytes > LIMITS.handoffBytes)
+          throw new ApiError("too_large");
       }
       const followed = index.picksBySend.get(send.id);
       if (followed) {
@@ -363,7 +381,6 @@ export async function prepareImport(
     }
     if (bundle.review.approvedRevision && askRevisions.has(bundle.review.approvedRevision))
       throw new ApiError("invalid_request");
-    const newest = bundle.revisions.at(-1);
     if (
       newest &&
       askRevisions.has(newest.id) &&

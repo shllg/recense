@@ -29,7 +29,8 @@ import {
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { snapshot } from "../../cli/attach/bundle.ts";
-import { blobs, comments, questionSets, revisionQuestions, sends, writeups } from "../../db/schema.ts";
+import { blobs, comments, questionSets, revisionQuestions, sends, tokens, writeups } from "../../db/schema.ts";
+import { createToken } from "../auth/tokens.ts";
 import { publishReview, takeAs, takeClosed } from "../mailbox/lifecycle-support.ts";
 import { answerReserve, commentReserve, envelopeBytes, jsonBytes } from "../mailbox/payload.ts";
 import { error, mailboxFixture, nextWaiting, seedComments } from "../mailbox/test-support.ts";
@@ -345,15 +346,31 @@ test("matching row ids stay separate in each owner's counts, views and takes", a
   });
 });
 
-test.each([
+const otherMarkdown = "holds Markdown other than text, emphasis, code spans, lists and links";
+const invalidLink = "has a link with a title, without text or with a target recense does not open";
+const invalidRows = [
   ["Keep it <!-- hidden -->", "contains raw HTML"],
   ["<!-- hidden -->", "contains raw HTML"],
   ["Press **<kbd>Enter</kbd>**", "contains raw HTML"],
-  ["[sample]: https://example.com", "has no visible text"],
-  ["![](image.png)", "has no visible text"],
-  ["&#x200b;", "has no visible text"],
+  ["[sample]: https://example.com", otherMarkdown],
+  ["![](image.png)", otherMarkdown],
+  ["![Tray](image.png)", otherMarkdown],
+  ["    sample", otherMarkdown],
+  ["[^tray]: Sample", otherMarkdown],
+  ['[Tray](https://example.com "Label")', invalidLink],
+  ['Keep [](https://example.com "Label")', invalidLink],
+  ["Keep [](<https://example.com/Group the trays>)", invalidLink],
+  ["[Tray](javascript:sample())", invalidLink],
+  ["[Tray](missing.md)", invalidLink],
+  ["Tray\u{e0061}", "contains invisible characters"],
+  ["\u2800", "contains invisible characters"],
+  ["&#x200b;", "contains invisible characters"],
+  ["[Tray](https://example.com/&#x200b;)", "contains invisible characters"],
+  ["[](https://example.com)", "has no visible text"],
   [decide.text, "repeats an earlier row"],
-])("publish names the invalid Needs you row for %s", async (text, reason) => {
+];
+
+test.each(invalidRows)("publish names the invalid Needs you row for %s", async (text, reason) => {
   const response = await requestPublish(questions, "set.json", false, "", [], "Overview", [
     decide,
     { ...written, text },
@@ -362,6 +379,17 @@ test.each([
   expect(await response.json()).toMatchObject({
     error: { code: "invalid_request", message: `writeup.needsYou.1.text ${reason}.` },
   });
+});
+
+test("publish accepts visible row Markdown, emoji and links the reviewer can open", async () => {
+  const items = [
+    { ...decide, text: "**Bold** *italic* ~~removed~~ `code` \u2764\ufe0f" },
+    { ...accept, text: "1. text" },
+    { ...drift, text: "[Sample](https://example.com) and https://example.com" },
+    { ...written, text: "[**Plan**](plan.md)" },
+  ];
+  const id = await publish(questions, "set.json", true, "", [], "Overview", items);
+  expect((await view(id, 1)).writeup.needsYou?.map((row) => row.question?.id)).toEqual(items.map(rowId));
 });
 
 test("row Markdown can show literal angle brackets in code or escaped text", async () => {
@@ -563,6 +591,35 @@ test.each([
   await expectApprovalRefused(id, 2, 1);
 });
 
+test.each([false, true])(
+  "row counts follow the viewed revision after Decide becomes Answer (Decide again %s)",
+  async (again) => {
+    const id = await publishRows([decide]);
+    const { commentId } = await answerRow(id, decide);
+    expect(await inbox(id)).toMatchObject({ needsYouCount: 0 });
+    await publishRows([{ ...decide, kind: "answer" }]);
+    expect(await inbox(id)).toMatchObject({ needsYouCount: 1 });
+    if (again) {
+      await publishRows([decide]);
+      expect(await inbox(id)).toMatchObject({ needsYouCount: 0 });
+    }
+    for (const seq of again ? [1, 2, 3] : [1, 2]) {
+      const revision = await view(id, seq);
+      expect(revision.writeup.needsYou?.[0]?.question).toEqual({ id: rowId(decide), open: seq === 2 });
+      // On the return to Decide the stored choice is live again, but an Answer row only offers text.
+      const choice = NEEDS_YOU_OPTIONS[0];
+      const answer = seq === 2 && !again ? { choices: [], dropped: [choice] } : { choices: [choice] };
+      expect(revision.threads[0]?.comments[0]).toMatchObject({ sent: false, body: "", answer });
+    }
+    const edit = { revision: 2, body: "Group by date.", answer: { choices: [] } };
+    expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+    const answered = await view(id, 2);
+    expect(answered.writeup.needsYou?.[0]?.question?.open).toBe(false);
+    expect(answered.threads[0]?.comments[0]).toMatchObject({ body: edit.body, answer: { choices: [] } });
+    expect(await inbox(id)).toMatchObject({ needsYouCount: 0 });
+  },
+);
+
 test("a set-aside Decline leaves an Answer row open until the reviewer writes text", async () => {
   const id = await publishRows([decide]);
   const { commentId } = await answerRow(id, decide, ["no"]);
@@ -726,6 +783,23 @@ test.each([LIMITS.commentsPerHandoff - 1, LIMITS.commentsPerHandoff])(
   },
 );
 
+test("Go at the comment limit ignores an unconfirmed approval of an older revision", async () => {
+  const { id } = await leasedAccept();
+  const response = await f.request(`/reviews/${id}/threads`, "POST", {
+    revision: 2,
+    target: { kind: "review" },
+    body: "Check the labels.",
+  });
+  const { threadId } = ThreadCreated.parse(await response.json());
+  await seedComments(f, threadId, LIMITS.commentsPerHandoff - 1, { reviewId: id });
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { revision: 2, kind: "go" })).status).toBe(201);
+  f.advance(LEASE_SECONDS * 1000 + 1);
+  const go = await takeClosed(f, id);
+  if (go.kind !== "go") throw new Error("Missing feedback");
+  expect(go.comments).toHaveLength(LIMITS.commentsPerHandoff);
+  expect(await inbox(id)).toMatchObject({ unsentCount: 1 });
+});
+
 test("Go reserves an unconfirmed approval's bytes even when set aside in a delivery", async () => {
   const id = await publishRows([decide]);
   await answerRow(id, decide);
@@ -751,6 +825,47 @@ test("Go reserves an unconfirmed approval's bytes even when set aside in a deliv
   await error(await send(), 413, "too_large");
   expect((await f.request(`/deliveries/${go.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
   expect((await send()).status).toBe(201);
+});
+
+test.each([
+  { go: false, other: false },
+  { go: false, other: true },
+  { go: true, other: false },
+  { go: true, other: true },
+])("an expired approval omits a superseded Accept (second Go $go, other row $other)", async ({ go, other }) => {
+  const id = await publishRows();
+  const first = await answerRow(id, decide);
+  const second = other ? await answerRow(id, accept) : undefined;
+  expect((await approve(id)).status).toBe(201);
+  expect(await takeClosed(f, id)).toMatchObject({ kind: "approve" });
+  const decline = (threadId: string) =>
+    f.request(`/threads/${threadId}/comments`, "POST", { revision: 1, answer: { choices: ["no"] }, body: "" });
+  const declined = CommentCreated.parse(await (await decline(first.threadId)).json());
+  const send = () => f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 });
+  expect((await send()).status).toBe(201);
+  const delivered = await takeClosed(f, id);
+  if (delivered.kind !== "go") throw new Error("Missing Decline");
+  expect(delivered.comments).toMatchObject([{ id: declined.commentId, answer: { choices: [NEEDS_YOU_OPTIONS[1]] } }]);
+  expect((await f.request(`/deliveries/${delivered.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
+
+  const note = go ? await answerRow(id, written, [], "Print the date.") : undefined;
+  if (go) expect((await send()).status).toBe(201);
+  // An unsent draft on the other row must have no effect on delivery.
+  if (second) expect((await decline(second.threadId)).status).toBe(201);
+  f.advance(LEASE_SECONDS * 1000 + 1);
+  const next = await takeClosed(f, id);
+  if (note) {
+    if (next.kind !== "go") throw new Error("Missing second Go");
+    expect(next.approvalSetAside).toBe(true);
+    expect(next.comments.map((comment) => comment.id)).toEqual(
+      second ? [second.commentId, note.commentId] : [note.commentId],
+    );
+  } else {
+    expect(next.kind).toBe("approve");
+    if (second)
+      expect(next).toMatchObject({ answers: [{ questionId: rowId(accept), choices: [NEEDS_YOU_OPTIONS[0]] }] });
+    else expect(next).not.toHaveProperty("answers");
+  }
 });
 
 test.each([false, true])("a sent Decline keeps an overtaken Accept sent (leased %s)", async (leased) => {
@@ -779,14 +894,90 @@ test.each([false, true])("a sent Decline keeps an overtaken Accept sent (leased 
   expect(next).not.toHaveProperty("answers");
 });
 
+async function leasedAccept() {
+  const id = await publishRows([decide]);
+  const { commentId } = await answerRow(id, decide);
+  expect((await approve(id)).status).toBe(201);
+  expect(await takeClosed(f, id)).toMatchObject({ kind: "approve" });
+  await publishRows([decide]);
+  return { id, commentId };
+}
+
+function revokeAfterClaim(kind: "pending" | "go", failRelease = false) {
+  const transaction = f.db.transaction;
+  f.db.transaction = async (operation, options) => {
+    const result = await transaction(operation, options);
+    if (result && typeof result === "object" && "kind" in result && result.kind === kind) {
+      f.db.transaction = transaction;
+      await f.db.query((q) =>
+        q
+          .update(tokens)
+          .set({ revokedAt: f.deps.now() })
+          .where(and(eq(tokens.ownerId, f.ownerId), eq(tokens.instanceId, f.instanceId), eq(tokens.kind, "agent"))),
+      );
+      if (failRelease) {
+        f.db.transaction = async () => {
+          f.db.transaction = transaction;
+          throw new Error("Synthetic give-back failure");
+        };
+      }
+    }
+    return result;
+  };
+}
+
 test.each([false, true])(
-  "a retired review reports the released Accept once (accepts closed %s)",
+  "a revoked waiting take reports its released Accept (give-back fails %s)",
+  async (failRelease) => {
+    const { id, commentId } = await leasedAccept();
+    const events: unknown[] = [];
+    const stop = f.deps.events?.subscribe(f.ownerId, id, (event) => {
+      if (event.type === "claimed") events.push(event);
+    });
+    const waiting = nextWaiting(f.deps.events, f.ownerId, id);
+    const controller = new AbortController();
+    const take = f.request(`/reviews/${id}/take`, "POST", { waitSeconds: 5 }, "agent", controller.signal);
+    onTestFinished(async () => {
+      controller.abort();
+      await take;
+    });
+    await waiting;
+    revokeAfterClaim("go", failRelease);
+    f.advance(LEASE_SECONDS * 1000 + 1);
+    const send = { revision: 2, kind: "go", instruction: "Check the labels." };
+    expect((await f.request(`/reviews/${id}/sends`, "POST", send)).status).toBe(201);
+    await error(await take, 401, "unauthorized");
+    stop?.();
+    expect(events).toEqual([{ type: "claimed", reviewId: id, revision: 2 }]);
+    expect((await view(id, 2)).threads[0]?.comments).toMatchObject([{ id: commentId, sent: false }]);
+    if (failRelease) f.advance(LEASE_SECONDS * 1000 + 1);
+    const live = await createToken(f.db, f.ownerId, "agent", { instanceId: f.instanceId });
+    const retry = await f.app.request(`http://127.0.0.1:3636/api/v1/reviews/${id}/take`, {
+      method: "POST",
+      headers: { Host: "127.0.0.1:3636", Authorization: `Bearer ${live.secret}` },
+    });
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ kind: "go", instructions: [send.instruction], comments: [] });
+  },
+);
+
+test("a pending release reports its Accept even if closing the review fails", async () => {
+  const { id, commentId } = await leasedAccept();
+  expect((await f.request(`/reviews/${id}/retire`, "POST", {})).status).toBe(204);
+  f.advance(LEASE_SECONDS * 1000 + 1);
+  const events: unknown[] = [];
+  const stop = f.deps.events?.subscribe(f.ownerId, id, (event) => events.push(event));
+  revokeAfterClaim("pending");
+  await error(await takeAs(f, id, ["closed"], 1), 401, "unauthorized");
+  stop?.();
+  expect(events).toEqual([{ type: "claimed", reviewId: id, revision: 2 }]);
+  expect((await view(id, 2)).threads[0]?.comments).toMatchObject([{ id: commentId, sent: false }]);
+});
+
+test.each([false, true])(
+  "a retired review reports each committed release and close (accepts closed %s)",
   async (acceptsClosed) => {
-    const id = await publishRows([decide]);
-    const { commentId } = await answerRow(id, decide);
-    expect((await approve(id)).status).toBe(201);
-    expect(await takeClosed(f, id)).toMatchObject({ kind: "approve" });
-    await publishRows([decide]);
+    const { id, commentId } = await leasedAccept();
     expect((await f.request(`/reviews/${id}/retire`, "POST", {})).status).toBe(204);
     f.advance(LEASE_SECONDS * 1000 + 1);
     const events: unknown[] = [];
@@ -795,7 +986,8 @@ test.each([false, true])(
     else await error(await takeAs(f, id, undefined), 409, "review_closed");
     stop?.();
     expect((await view(id, 2)).threads[0]?.comments).toMatchObject([{ id: commentId, sent: false }]);
-    expect(events).toEqual([{ type: "claimed", reviewId: id, revision: 2 }]);
+    const claimed = { type: "claimed", reviewId: id, revision: 2 };
+    expect(events).toEqual(acceptsClosed ? [claimed, claimed] : [claimed]);
   },
 );
 
@@ -1271,11 +1463,7 @@ async function bundleForHub(id: string, needsYou = true) {
   return { hub, data };
 }
 
-test.each([
-  ["Keep it <!-- hidden -->", "contains raw HTML"],
-  ["[sample]: https://example.com", "has no visible text"],
-  [decide.text, "repeats an earlier row"],
-])("import checks %s only on revisions with row questions", async (text, reason) => {
+test.each(invalidRows)("import checks %s only on revisions with row questions", async (text, reason) => {
   const { hub, data } = await bundleForHub(await publishRows([decide, written]));
   const source = {
     overview: "Tray layout",
@@ -1328,6 +1516,77 @@ test("publish and import reserve the read-time row fields in the rendered byte l
   Object.assign(LIMITS, { renderedBytesPerRevision: exact - 1 });
   await error(await hub.importRequest("/import", data), 413, "too_large");
   Object.assign(LIMITS, { renderedBytesPerRevision: exact });
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+});
+
+test.each(["queued", "leased", "confirmed", "older", "later"])(
+  "import checks the Go comment limit with approval %s",
+  async (state) => {
+    const id = await publishRows([decide]);
+    await answerRow(id, decide);
+    expect((await approve(id)).status).toBe(201);
+    const approval = await takeClosed(f, id);
+    if (approval.kind !== "approve") throw new Error("Missing approval");
+    expect((await f.request(`/deliveries/${approval.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(
+      204,
+    );
+    const revision = state === "older" ? 2 : 1;
+    if (revision === 2) await publishRows([decide]);
+    expect(
+      (
+        await f.request(`/reviews/${id}/threads`, "POST", {
+          revision,
+          target: { kind: "review" },
+          body: "Check the labels.",
+        })
+      ).status,
+    ).toBe(201);
+    expect((await f.request(`/reviews/${id}/sends`, "POST", { revision, kind: "go" })).status).toBe(201);
+    const { hub, data } = await bundleForHub(id);
+    const { commentsPerHandoff } = LIMITS;
+    onTestFinished(() => {
+      Object.assign(LIMITS, { commentsPerHandoff });
+    });
+    Object.assign(LIMITS, { commentsPerHandoff: 1 });
+    const first = required(data.sends[0]);
+    const go = required(data.sends[1]);
+    const delivery = required(data.deliveries[0]);
+    if (state === "queued" || state === "later") {
+      first.deliveryId = null;
+      data.deliveries = [];
+      if (state === "later") data.sends.reverse();
+    } else if (state === "leased" || state === "older") {
+      delivery.confirmedAt = null;
+      if (state === "leased") {
+        first.setAsideAt = delivery.createdAt;
+        go.deliveryId = delivery.id;
+      }
+    }
+    const response = await hub.importRequest("/import", data);
+    if (state === "queued" || state === "leased") await error(response, 413, "too_large");
+    else expect(response.status).toBe(201);
+  },
+);
+
+test.each([false, true])("import reserves queued Accept bytes for a Go (follow picks %s)", async (follow) => {
+  const id = await publish(questions, "set.json", true, "", [], "Overview", [decide]);
+  await answerRow(id, decide);
+  expect((await approve(id)).status).toBe(201);
+  const instruction = "Check.";
+  const extra = follow ? { followPicks: [(await recommend(id, "Use Alpha.")).commentId] } : { instruction };
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { revision: 1, kind: "go", ...extra })).status).toBe(201);
+  const { hub, data } = await bundleForHub(id);
+  const { handoffBytes } = LIMITS;
+  onTestFinished(() => {
+    Object.assign(LIMITS, { handoffBytes });
+  });
+  const target = required(data.threads[0]).target;
+  const approvalBytes = commentReserve(target, "") + answerReserve("", required(data.comments[0]).answer);
+  // Leave room for the approval and all but one instruction byte, or no room for a pick.
+  const limit = envelopeBytes + approvalBytes + (follow ? 0 : jsonBytes(instruction));
+  Object.assign(LIMITS, { handoffBytes: limit });
+  await error(await hub.importRequest("/import", data), 413, "too_large");
+  Object.assign(LIMITS, { handoffBytes: follow ? handoffBytes : limit + 1 });
   expect((await hub.importRequest("/import", data)).status).toBe(201);
 });
 

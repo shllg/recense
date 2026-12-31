@@ -36,6 +36,7 @@ export * from "./needs-you.ts";
 export * from "./picks.ts";
 export * from "./pins.ts";
 export * from "./placement.ts";
+export { hasHiddenCharacters } from "./plain-text.ts";
 export * from "./pub-stylesheet.ts";
 export * from "./publish.ts";
 export * from "./questions.ts";

@@ -27,8 +27,8 @@ const invalidate = (kind: "agent" | "reviewer", field: "revokedAt" | "expiresAt"
       .set({ [field]: f.deps.now() })
       .where(and(eq(tokens.ownerId, f.ownerId), eq(tokens.kind, kind))),
   );
-async function noClaims() {
-  expect(emitted).not.toContain("claimed");
+async function noClaims(expectedEvents = 0) {
+  expect(emitted.filter((type) => type === "claimed")).toHaveLength(expectedEvents);
   expect(await f.db.read((q) => q.select().from(deliveries).where(eq(deliveries.ownerId, f.ownerId)))).toHaveLength(0);
   expect(
     (await f.db.read((q) => q.select().from(sends).where(eq(sends.ownerId, f.ownerId)))).every(
@@ -80,7 +80,7 @@ test("the final credential check releases an unreturned claim", async () => {
     };
     await f.send({ revision: 1, kind: "go", instruction: "Do not return this" });
     await error(await waiting, 401, "unauthorized");
-    await noClaims();
+    await noClaims(1);
   } finally {
     controller.abort();
     await waiting;

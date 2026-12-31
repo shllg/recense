@@ -1,4 +1,5 @@
 import { ERROR_STATUS, type ErrorCode, LIMITS } from "@recense/contract";
+import type { NeedsYouRowReason } from "@recense/core";
 import type { Context } from "hono";
 
 const MESSAGES: Record<ErrorCode, string> = {
@@ -123,7 +124,7 @@ type Detail =
   | {
       kind: "needs_you_text";
       index: number;
-      reason: "contains raw HTML" | "has no visible text" | "repeats an earlier row";
+      reason: NeedsYouRowReason | "repeats an earlier row";
     }
   | keyof typeof DETAILS
   | NoteDetail
