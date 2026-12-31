@@ -492,6 +492,7 @@ if [ "$RECENSE_BOX" = 0 ]; then
   exec "$@"
 fi
 echo "remote $nonce" >> .wt/dispatch
+if [ -n "$DIRTY" ]; then echo "written during the run" > during-run; fi
 printf '%s\\n' "$@" > .wt/box-argv
 if [ -n "$ONCE" ] && [ -f .wt/once ]; then REPLY=; fi
 if [ -n "$ONCE" ]; then : > .wt/once; fi
@@ -504,6 +505,8 @@ case "$REPLY" in
   forged) echo "gate-heavy: wrong-nonce green"; exit 0;;
   duplicate) echo "gate-heavy: $nonce green"; echo "gate-heavy: $nonce green"; exit 0;;
   unavailable) echo "gate-heavy: $nonce unavailable install failed"; exit 0;;
+  green-lost) echo "gate-heavy: $nonce green"; exit 255;;
+  red-reclaimed) echo "gate-heavy: $nonce red verify:test 143"; exit 75;;
   inconsistent) echo "gate-heavy: $nonce green"; exit 23;;
 esac
 echo "\${BOX_NO_LOCAL:-unset}" >> .wt/no-local
@@ -614,7 +617,8 @@ test("a dispatcher swallowing a real failing stage's exit still gives a red gate
   assert(!existsSync(gate.receiptPath));
 });
 
-for (const [reply, exit, status] of [["missing", 0, 1], ["forged", 0, 1], ["duplicate", 0, 1], ["reclaimed", 75, 75]] as const) {
+for (const [reply, exit, status] of [["missing", 0, 1], ["forged", 0, 1], ["duplicate", 0, 1], ["reclaimed", 75, 75],
+  ["green-lost", 255, 255], ["red-reclaimed", 75, 75]] as const) {
   test(`${reply} box result runs once more on a box, then is red in both gates`, (t) => {
     for (const args of [["--force"], ["--quick", "--force"]]) {
       const gate = dispatcherFixture(t);
@@ -638,6 +642,15 @@ test("a dispatch meant for a box never counts a run in this checkout", (t) => {
   assert.equal(result.status, 1, result.stderr);
   assert(result.stderr.includes("expected a box copy, but box ran the command in this checkout"), result.stderr);
   assert.equal(readFileSync(join(gate.cwd, ".wt/no-local"), "utf8"), "1\n");
+  assertNoTests(gate);
+});
+
+test("a tree that changes during the first run is not sent a second time", (t) => {
+  const gate = dispatcherFixture(t);
+  const result = gate.run(["--force"], { REPLY: "missing", DIRTY: "1" });
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes("gate: the box gave no result (exit 0) and the tree has uncommitted changes; commit or stash them. No tests run here\n"), result.stderr);
+  assert.equal(dispatched(gate).length, 1);
   assertNoTests(gate);
 });
 

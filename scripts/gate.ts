@@ -436,6 +436,7 @@ function boxRoute(): Route {
 
 // What to do about a tree the box cannot take.
 function skipFix(reason: string): string {
+  if (reason === "HEAD moved during the run") return "rerun the gate at the new head";
   if (reason === "the tree has uncommitted changes") return "commit or stash them";
   if (reason.startsWith("a tracked file has an index flag")) return "clear it with git update-index --no-assume-unchanged or --no-skip-worktree";
   if (reason.includes(".env files")) return "move .env and .env.local out of the checkout";
@@ -564,21 +565,34 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
   return { code, result: count === 1 ? result : undefined, refusal: said["box-aws"] ?? said.box };
 }
 
+// A lost session or a final spot reclaim ends a remote run with no result line, or after one with 75 or
+// 255 instead of the line's own exit. Exit 69 without a line is a refusal.
+function lost({ code, result }: { code: number; result?: HeavyResult }): boolean {
+  if (!result) return code !== 69;
+  return (code === 75 || code === 255) && !(result.kind === "red" && result.code === code);
+}
+
 async function checkedHeavy(command: Command, local: boolean, head?: string, main?: string): Promise<Red | undefined> {
   const sent = local ? command : withBoxHead(command, head, main);
   let attempt = await dispatch(sent, local);
-  // Exit 69 without a result is the box refusing the run. Anything else without one (a lost SSH
-  // session, a final spot reclaim) gets one more run, for which box leases again.
-  if (!local && !attempt.result && attempt.code !== 69) {
+  // One more run, for which box leases again. It uploads the tree again, so it is checked again.
+  if (!local && lost(attempt)) {
+    const changed = currentHead() === head ? boxSkipReason() : "HEAD moved during the run";
+    if (changed) {
+      console.error(`gate: the box gave no result (exit ${attempt.code}) and ${changed}; ${skipFix(changed)}. No tests run here`);
+      return red("bin/box", attempt.code || 1);
+    }
     console.log(`gate: the box gave no result (exit ${attempt.code}); running once more on a box`);
     attempt = await dispatch(sent, local);
+    if (lost(attempt)) {
+      console.error(`gate: the box gave no result twice (exit ${attempt.code}: ${attempt.refusal ?? "no reason given"}); no tests run here, rerun later`);
+      return red("bin/box", attempt.code || 1);
+    }
   }
   if (attempt.result?.kind === "green" && attempt.code === 0) return;
   if (!local && (!attempt.result || attempt.result.kind === "unavailable")) {
     const said = attempt.refusal ?? "no reason given";
-    console.error(!attempt.result
-      ? attempt.code === 69 ? `gate: the box refused this run (${said}); no tests run here, rerun later`
-        : `gate: the box gave no result twice (exit ${attempt.code}: ${said}); no tests run here, rerun later`
+    console.error(!attempt.result ? `gate: the box refused this run (${said}); no tests run here, rerun later`
       : `gate: the box could not set up its copy (${attempt.result.reason}); no tests run here, fix that or rerun later`);
     return red("bin/box", attempt.code || 1);
   }
