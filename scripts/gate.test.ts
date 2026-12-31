@@ -476,7 +476,9 @@ test("green requires a matching result and zero exit, including on the local pat
 test("the recipe resets uploads and gives rsync literal component names or root-anchored excludes", () => {
   const actual = boxExcludes(readFileSync(new URL("../.box.conf", import.meta.url), "utf8"));
   assert.deepEqual(actual, new Set(["node_modules", ".git", ".wt", ".tsbuild", "dist", "coverage", ".env", ".env.local",
-    ".mcp.json", ".private-terms", ".sync-counterpart-path", "/.claude/settings.local.json"]));
+    ".mcp.json", ".private-terms", ".sync-counterpart-path", "/.claude/settings.local.json", ".cc-writes",
+    "/.claude/scheduled_tasks.lock", "/.claude/worktrees/", "/apps/web/.claude/", "/.ovis/", "/.pnpm-store/",
+    "/.superpowers/", "/spikes/"]));
   assert.deepEqual(boxExcludes(" \t\n\t # comment ends in a backslash \\\n" + recipe), new Set(fixtureExcludes.split(" ")));
   for (const bad of ["nested/file", "*.log", "name?", "name[1]", "..", "two\u00a0names", "/a/*", "/a/../b", "/a/\uFFFD"])
     assert.throws(() => boxExcludes(`BOX_UPLOAD=""\nBOX_SYNC_EXCLUDE="${bad}"`), /plain names or literal root-anchored paths/);
@@ -594,6 +596,21 @@ test("ignored descendants of untracked directories are checked against the ancho
     assert.equal(boxSkipReason(gate.cwd), `${file} is ignored here but would be copied`);
     rmSync(join(gate.cwd, file));
   }
+});
+
+test("the committed recipe lets Claude Code state and local folders of a main checkout go unsent", (t) => {
+  const committed = readFileSync(new URL("../.box.conf", import.meta.url), "utf8");
+  // The fixture's own stubs and logs need their excludes too.
+  const gate = dispatcherFixture(t, committed.replace('BOX_SYNC_EXCLUDE="', 'BOX_SYNC_EXCLUDE="bin scripts steps stdout stderr '));
+  writeFileSync(join(gate.cwd, ".git/info/exclude"),
+    ".cc-writes\n/.claude/scheduled_tasks.lock\n/.claude/worktrees/\n/apps/web/.claude/\n/.ovis/\n/.pnpm-store/\n/.superpowers/\n/spikes/\n/bin/\n/scripts\n");
+  for (const dir of [".claude/.cc-writes", ".claude/worktrees/one", "apps/web/.claude/.cc-writes", "apps/web/src/.claude/.cc-writes",
+    ".ovis", ".pnpm-store", ".superpowers", "spikes"]) {
+    mkdirSync(join(gate.cwd, dir), { recursive: true });
+    writeFileSync(join(gate.cwd, dir, "file"), "local\n");
+  }
+  writeFileSync(join(gate.cwd, ".claude/scheduled_tasks.lock"), "local\n");
+  assert.equal(boxSkipReason(gate.cwd), undefined);
 });
 
 test("covered ignored components and the HEAD pack can be synced, uncovered ignored files force local execution", (t) => {
