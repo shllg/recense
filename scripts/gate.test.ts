@@ -907,7 +907,7 @@ test("the committed recipe lets Claude Code state and local folders of a main ch
   writeFileSync(join(gate.cwd, ".git/info/exclude"),
     ".cc-writes\n/.claude/scheduled_tasks.lock\n/.claude/worktrees/\n/apps/web/.claude/\n/.ovis/\n/.pnpm-store/\n/.superpowers/\n/spikes/\n/bin/\n/scripts\n");
   for (const dir of [".claude/.cc-writes", ".claude/worktrees/one", "apps/web/.claude/.cc-writes", "apps/web/src/.claude/.cc-writes",
-    ".ovis", ".pnpm-store", ".superpowers", "spikes"]) {
+    ".ovis", ".pnpm-store", ".superpowers", "spikes", "plugin/skills/one/.claude/.cc-writes"]) {
     mkdirSync(join(gate.cwd, dir), { recursive: true });
     writeFileSync(join(gate.cwd, dir, "file"), "local\n");
   }
