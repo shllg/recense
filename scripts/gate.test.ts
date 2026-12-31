@@ -377,7 +377,9 @@ test("the pack takes a base only when HEAD builds on it and main already holds i
   assert.equal(writeHeadPack(gate.cwd, head, parent), undefined, "no main ref");
   gate.git("update-ref", "refs/heads/main", head);
   assert.equal(writeHeadPack(gate.cwd, head, parent), parent);
-  assert.equal(writeHeadPack(gate.cwd, head, side), undefined, "not an ancestor of HEAD");
+  gate.git("update-ref", "refs/heads/main", side);
+  assert.equal(writeHeadPack(gate.cwd, head, side), undefined, "main holds it and HEAD does not build on it");
+  gate.git("update-ref", "refs/heads/main", head);
   gate.git("update-ref", "refs/remotes/origin/main", parent);
   assert.equal(writeHeadPack(gate.cwd, head, parent), parent);
   assert.equal(writeHeadPack(gate.cwd, head, head), undefined, "only local main holds it");
@@ -400,6 +402,15 @@ test("heavy refuses a Vitest base that is not a commit id before any stage", (t)
   assert.equal(result.status, 1);
   assert.match(result.stderr, /RECENSE_GATE_CHANGED must be a full commit id/);
   assert(!existsSync(join(gate.cwd, "steps")));
+});
+
+test("a box copy refuses a main that is not a commit id before any stage", (t) => {
+  const { copy, env } = copiedFixture(t);
+  const result = copy.run(["--heavy"], { ...env, RECENSE_GATE_MAIN: "--all" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /RECENSE_GATE_MAIN must be a full commit id/);
+  assert(!existsSync(join(copy.cwd, "steps")));
+  assert(!existsSync(join(copy.cwd, ".git")));
 });
 
 test("a box copy stops before install for a missing or invalid id, unusable pack or absent commit", (t) => {
