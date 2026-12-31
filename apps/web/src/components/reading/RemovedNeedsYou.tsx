@@ -36,7 +36,7 @@ export function RemovedNeedsYou({
     <div
       ref={entry}
       tabIndex={-1}
-      className="mt-3 space-y-2 border-t border-line-1 pt-3 wrap-anywhere [font:var(--type-ui)]"
+      className="mt-3 space-y-2 border-t border-line-1 pt-3 wrap-anywhere [font:var(--type-body)]"
     >
       <div className="flex flex-wrap items-center gap-2">
         {row && <strong>{needsYouLabels[row.kind]}</strong>}

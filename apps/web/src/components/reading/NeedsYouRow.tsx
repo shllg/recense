@@ -15,6 +15,7 @@ import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { ThreadStateBadge } from "../status/ThreadStateBadge.tsx";
 import { Composer, canRestoreInlineFocus } from "../threads/Composer.tsx";
 import { Button } from "../ui/Button.tsx";
+import { cn } from "../ui/utils.ts";
 
 type RowProps = {
   reviewId: string;
@@ -25,6 +26,11 @@ type RowProps = {
   blockIds: string[];
   thread?: ThreadView;
 };
+
+// Touch size on the phone and on coarse pointers only, so a desktop card stays easy to scan.
+const touch = "max-md:min-h-(--touch-min) any-pointer-coarse:min-h-(--touch-min)";
+// Tighter on the phone, so Accept, Decline and Comment share one line at 390px.
+const inLine = cn(touch, "max-md:gap-1 max-md:px-2");
 
 function AnswerWords({ comment }: { comment: ThreadView["comments"][number] }) {
   const choice = comment.answer?.choices[0];
@@ -106,7 +112,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
     }
   };
   return (
-    <div ref={region} tabIndex={-1} className="mt-2 space-y-2 wrap-anywhere outline-none [font:var(--type-ui)]">
+    <div ref={region} tabIndex={-1} className="mt-2 space-y-2 wrap-anywhere outline-none [font:var(--type-body)]">
       {thread?.questionChanged && <ChangedMarker revision={revision} label="Question changed" />}
       {sent && (
         <>
@@ -117,7 +123,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
       {readOnly ? (
         draft && <AnswerWords comment={draft} />
       ) : showActions ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-md:gap-x-1.5">
           {!text &&
             NEEDS_YOU_OPTIONS.map(({ id: choice, label }) => {
               const pressed = choices.includes(choice);
@@ -126,7 +132,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
                   key={choice}
                   icon={choice === "yes" ? ThumbsUp : ThumbsDown}
                   variant={pressed ? "primary" : "secondary"}
-                  className="min-h-(--touch-min)"
+                  className={inLine}
                   aria-pressed={pressed}
                   aria-describedby={describedBy}
                   aria-disabled={disabled}
@@ -143,7 +149,8 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
           <Button
             ref={opener}
             icon={text || savedBody ? Pencil : MessageSquare}
-            className="min-h-(--touch-min)"
+            // The thumbs rows drop this icon on the phone, where the line has no room for it.
+            className={cn(inLine, !text && "max-md:[&>svg]:hidden")}
             variant={text ? "secondary" : "ghost"}
             aria-describedby={describedBy}
             aria-disabled={disabled}
@@ -156,12 +163,16 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
           >
             {text ? (savedBody ? "Edit answer" : "Write an answer") : savedBody ? "Edit note" : "Comment"}
           </Button>
-          {draft && <ThreadStateBadge state="unsent" />}
+          {/* The phone keeps this line free, so the first press moves nothing below the row. */}
+          <span className={cn("inline-flex", !text && "max-md:min-h-5 max-md:basis-full")}>
+            {draft && <ThreadStateBadge state="unsent" />}
+          </span>
         </div>
       ) : (
         sent && (
           <Button
-            className="min-h-(--touch-min)"
+            // The ghost padding would indent it from the answer above.
+            className={cn(touch, "-ml-3")}
             icon={Pencil}
             variant="ghost"
             aria-describedby={describedBy}
