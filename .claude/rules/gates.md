@@ -34,36 +34,43 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 ## The box
 
 - `bin/box --check` exits 0 only when `box` is on PATH and `~/.config/box/recense.conf` exists.
-  `RECENSE_BOX=0` turns the box off, which makes a gate red where that file exists.
-- Tests run on this machine only without that file or without the box's AWS profile (a device whose
-  config sets `BOX_NO_LOCAL=1` is red without the profile). Anything else
-  that keeps them off a box makes the gate red with the reason and the fix. `RECENSE_GATE_LOCAL=1`
+- Tests run here only without that file or without the box's AWS profile (with `BOX_NO_LOCAL=1` a
+  missing profile is red). Anything else that keeps them off a box, `RECENSE_BOX=0` too, is red with
+  the reason and the next step: your own or the owner's. Do only that step. `RECENSE_GATE_LOCAL=1`
   forces a local run: an owner-only switch, which agents never set.
-- What leaves this machine: the worktree's files minus `BOX_SYNC_EXCLUDE` in `.box.conf`, and
-  `.gate/head.pack`: HEAD's commit and tree, plus a base commit's whole tree and the commits from it
-  to HEAD and their parents, with their messages and author and committer names and emails. The worktree's folder name, which comes
-  from the branch name, goes along.
-  `check:public` in `verify:static` checks the files and messages before dispatch. The sent
-  commits that main does not hold also pass a push's checks before the pack is written: their names and
-  emails, no history overrides, only a global or system git identity, and the private terms list. The full gate's base is the merge base with `origin/main` (or `main`); the quick gate's comes from
-  `harness.mergeBase`, which takes the newer of the two and honours `RECENSE_GATE_BASE`. A base that
-  HEAD does not build on, or that `origin/main` (without it, `main`) does not hold, is not sent, and
-  the box runs every Vitest file. The device's
-  `~/.config/box/recense.conf` can add files that the gate neither checks nor names, with `BOX_UPLOAD`
-  and `BOX_SYNC_KEEP_IGNORED` (the empty `BOX_UPLOAD` in `.box.conf` resets nothing; its empty `BOX_GIT_REFS` does, so no history bundle
-  goes) and env files
-  with `BOX_UPLOAD_ENV=1`. It must hold `BOX_SYNC_KEEP_IGNORED=".gate/head.pack"`. The gate is red
-  and sends nothing when the tree has uncommitted changes, a tracked file is marked assume-unchanged
-  or skip-worktree, an ignored file would go along, sits under `plugin/` (not an excluded `.cc-writes` path) or has a name that is not
-  valid UTF-8, the main checkout has a `.env` or `.env.local`, which a device with `BOX_UPLOAD_ENV=1` uploads, or
-  `.box.conf` holds more than comments and `NAME="literal"` lines for its five names. `box status`
-  must say runs go to a box, so `box up` once per device. These tree checks hold at dispatch only: `box`
-  first uploads after it leased, so files can change in between, and its on-demand rerun after a reclaim
-  uploads again. Nothing may write in a worktree while its own gate runs.
-- Green needs the result line of the gate's own heavy run and a zero exit; the dispatcher's exit
-  status alone never counts. A refusal (`bin/box` exits `69`, for example at the box limit or with
-  the budget stop on) and a box that cannot set up its copy are red at once. A lost SSH session or a
-  final spot reclaim, before or after the result line, gets one more run on a box, then is red.
+- `verify:static` checks files and messages. Sent commits that main lacks also pass a push's checks
+  before the pack: names, emails, history overrides, a global or system identity, the terms list.
+- A base goes along only when HEAD builds on it and `origin/main` (without it, `main`) holds it: the
+  merge base with main, or `RECENSE_GATE_BASE` for a quick gate. Without one, every Vitest file runs.
+- Red with nothing sent: uncommitted changes, an assume-unchanged or skip-worktree flag, an ignored
+  file that would go along, sits under `plugin/` (not an excluded `.cc-writes` path) or has a name that
+  is not UTF-8, a `.env` or `.env.local` in the main checkout, or a `.box.conf` line that is no comment
+  or `NAME="literal"` of its five names. `box status` must route to a box (`box up` once per device).
+- These checks hold at dispatch: `box` uploads after it leased, and again when it reruns after a
+  reclaim, so nothing may write in a worktree while its own gate runs.
+- Green needs the gate's own result line and exit 0. A refusal (exit `69`, such as the box limit) and
+  a failed box setup are red at once. A lost session or final spot reclaim gets one more box first.
+
+## What leaves this machine
+
+The whole list, from the installed `box` and `box-aws`. A gate that tests here sends nothing.
+
+- Files: the worktree's tracked and untracked, not git-ignored files, minus `BOX_SYNC_EXCLUDE` in
+  `.box.conf`, never `.git`, `.env` or `.env.local`. Also the device's `box-prep` script.
+- `.gate/head.pack`: HEAD's commit and tree, a base commit's whole tree, and the commits from it to HEAD
+  and their parents, with messages and author and committer names and emails.
+- From the device's `recense.conf`, unchecked: `BOX_UPLOAD` and `BOX_SYNC_KEEP_IGNORED` paths, excluded
+  ones too (it must keep `.gate/head.pack`), and with `BOX_UPLOAD_ENV=1` the main checkout's `.env`
+  files. `.box.conf` empties `BOX_GIT_REFS` (no history bundle), but cannot empty `BOX_UPLOAD`.
+- In the SSH session: `env` with the `RECENSE_GATE_NONCE`, `_HEAD`, `_MAIN` and `_CHANGED` ids,
+  `RECENSE_HARNESS` and `RECENSE_TEST_WORKERS`, then `node scripts/gate.ts --heavy` (`--quick`). The
+  worktree's folder name (or `WORKTREE_SLUG` in `.env.worktree`), from the branch name. The project
+  name, the umask, and the device's test database prefix, worker and run limits and `BOX_UNSET` names.
+  No other local environment variable.
+- To AWS at an instance start: tags `box:managed`, `box:project`, `box:device` (short hostname) and
+  `box:market`; the key pair name `box-<short hostname>`; the box SSH public key with its comment; the
+  instance type; and this device's public IPv4 address (learned from `checkip.amazonaws.com`) in a
+  firewall rule named after the hostname.
 
 ## When
 
