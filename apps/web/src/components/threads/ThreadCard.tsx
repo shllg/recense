@@ -199,15 +199,16 @@ export function ThreadCard({
   const level = useChangeLevel();
   const showChanged =
     level !== "off" && changed && location && "blockId" in location && answeredBefore(thread, changed.revision);
-  const { label, icon } = targetLabel(thread.target, topics);
+  const { label, icon } = targetLabel(thread.target, topics, thread.needsYou?.kind);
   const resolved = thread.state === "resolved";
   const collapsed = collapse && resolved && !opinion;
   const hiddenLocation = location?.kind === "writeup-span" && hidesWriteupBlock(location.blockId);
   const hideQuote = hidesThreadQuote(thread.target, thread.placement);
   const addressed = thread.placement.status === "unplaced" && thread.addressedIn !== undefined;
-  const quote = hideQuote ? null : "quote" in thread.target ? (
+  const passage = thread.needsYou?.text ?? ("quote" in thread.target ? thread.target.quote : undefined);
+  const quote = hideQuote ? null : passage !== undefined ? (
     <p className={`em-thread-quote${replyInFooter ? " line-clamp-2" : ""}`}>
-      <mark>{thread.target.quote}</mark>
+      <mark>{passage}</mark>
     </p>
   ) : (surface === "comments" || addressed) &&
     (thread.target.kind === "lines" || thread.target.kind === "source-lines") ? (
@@ -221,7 +222,11 @@ export function ThreadCard({
   const canReply = canReplyToThread(fullThread);
   const canResolve = canReply || resolved || (pick && !fullThread.comments.some((comment) => comment.pick?.followed));
   const resolution = useThreadResolution(reviewId, fullThread, !readOnly && !locked && canResolve);
-  const answerLink = !!question && !!openQuestion && thread.placement.status === "placed";
+  const answerLink =
+    !!question &&
+    !!openQuestion &&
+    thread.placement.status === "placed" &&
+    (!thread.needsYou || surface === "comments");
   return (
     <article
       ref={highlightCard}
@@ -406,6 +411,7 @@ export function ThreadCard({
                   topics={topics}
                   threadId={thread.id}
                   answerEdit={question && { target: question, threadId: thread.id, source: "comments" }}
+                  rowKind={thread.needsYou?.kind}
                   onSaved={closeReply}
                   onCancel={closeReply}
                   returnFocus={(saved) => {
@@ -707,6 +713,7 @@ function Comment({
             commentId={comment.id}
             commentBody={comment.body}
             answerEdit={question && { target: question, threadId: thread.id, comment, source: "comments" }}
+            rowKind={thread.needsYou?.kind}
             onCancel={() => {
               clearDraft(key);
               closeEdit();

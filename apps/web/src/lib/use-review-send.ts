@@ -15,6 +15,7 @@ import {
   subscribeDrafts,
 } from "./drafts.ts";
 import { openHandoffNotice, type SendBaseline } from "./handoff-notices.ts";
+import { needsYouCounts, splitApprovalFeedback } from "./needs-you.ts";
 import { useReadOnlyReview } from "./read-only-review.ts";
 import { QuestionPicks } from "./use-question-picks.ts";
 
@@ -45,7 +46,7 @@ export function useReviewSend({
   revisionError?: boolean;
   surface?: "bar" | "summary";
 }) {
-  const { waiting, retry: retryFeedback } = use(AnswerControls);
+  const { view, waiting, retry: retryFeedback } = use(AnswerControls);
   const picks = use(QuestionPicks);
   const followPicks = picks?.followPicks ?? [];
   const readOnly = useReadOnlyReview();
@@ -78,11 +79,15 @@ export function useReviewSend({
       : `${unsavedCount} unsaved comments: save or discard them first.`
     : undefined;
   const retiredReason = retired ? "This review is retired. Reopen it to send or approve." : undefined;
+  const shown = view?.seq === revision ? view : undefined;
+  const { accepts, acceptedRows, rowBlockers, otherBlockers } = splitApprovalFeedback(shown, newestRevision);
   const pendingApprovalReason = followPicks.length
     ? "Send the picks you follow first, or leave them open."
-    : unsentCount > 0
+    : otherBlockers || accepts.size + rowBlockers !== unsentCount
       ? "Send or delete before approving"
-      : undefined;
+      : rowBlockers
+        ? "Send your answers under Needs you first. The agent has to act on them."
+        : undefined;
   const sendReason =
     (retryFeedback ? "Could not load the latest feedback." : undefined) ??
     (readOnly ? "This is a sample. Nothing is sent." : undefined) ??
@@ -131,7 +136,7 @@ export function useReviewSend({
               },
         // The server's answer finishes a Send; the refetch lands after and may be slow.
         refresh: "background",
-        accepted: { kind: kind === "approve" ? "approve" : "send", revision, followPicks },
+        accepted: kind === "approve" ? { kind, revision, accepts } : { kind: "send", revision, followPicks },
       });
       if (kind === "go") {
         if (!summary) clearDraftIfUnchanged(storageKey, instruction);
@@ -167,6 +172,7 @@ export function useReviewSend({
     disabled,
     unsavedReason,
     retiredReason,
+    needsYou: { ...needsYouCounts(shown?.writeup.needsYou), acceptedRows },
     pendingApprovalReason,
     sendReason,
     retryFeedback,

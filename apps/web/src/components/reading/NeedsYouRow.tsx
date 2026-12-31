@@ -1,0 +1,216 @@
+import { NEEDS_YOU_OPTIONS, type NeedsYouKind, type ThreadView } from "@recense/contract";
+import { MessageSquare, Pencil, ThumbsDown, ThumbsUp } from "lucide-react";
+import { use, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AnswerControls, type AnswerEdit, useAnswerProblem, useAnswerWrite } from "../../api/use-answer-write.ts";
+import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
+import { clearDraft, draftKey, hasDraft, loadDraft, subscribeDrafts } from "../../lib/drafts.ts";
+import { needsYouTarget } from "../../lib/needs-you.ts";
+import { latestSentAnswer, questionDrafts } from "../../lib/question-deck.ts";
+import { carriedAnswerReason } from "../../lib/questions.ts";
+import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import { focusReadingTarget } from "../../lib/reading-focus.ts";
+import { AnswerReplies } from "../questions/AnswerReplies.tsx";
+import { EarlierAnswers } from "../questions/EarlierAnswers.tsx";
+import { ChangedMarker } from "../status/ChangedMarker.tsx";
+import { ThreadStateBadge } from "../status/ThreadStateBadge.tsx";
+import { Composer, canRestoreInlineFocus } from "../threads/Composer.tsx";
+import { Button } from "../ui/Button.tsx";
+
+type RowProps = {
+  reviewId: string;
+  revision: number;
+  id: string;
+  open: boolean;
+  kind: NeedsYouKind;
+  blockIds: string[];
+  thread?: ThreadView;
+};
+
+function AnswerWords({ comment }: { comment: ThreadView["comments"][number] }) {
+  const choice = comment.answer?.choices[0];
+  return (
+    <>
+      {choice && <p className="m-0 font-medium">{choice.id === "yes" ? "Accepted" : "Declined"}</p>}
+      {comment.body && <p className="m-0 whitespace-pre-wrap">{comment.body}</p>}
+      <SetAside comment={comment} />
+    </>
+  );
+}
+
+function SetAside({ comment }: { comment: ThreadView["comments"][number] }) {
+  const dropped = comment.answer?.dropped;
+  return dropped?.length ? <p className="m-0 text-fg-2">Set aside: {dropped.map((c) => c.label).join(", ")}</p> : null;
+}
+
+export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thread }: RowProps) {
+  const readOnly = useReadOnlyReview();
+  const region = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
+  const { draft, earlier } = questionDrafts(thread);
+  const sent = latestSentAnswer(thread);
+  const target = needsYouTarget(id);
+  const noteKey = draftKey(reviewId, target);
+  const claim = useDraftClaim(noteKey, "needs-you");
+  const current: AnswerEdit = { target, threadId: thread?.id, comment: draft };
+  const savedBody = draft?.body ?? "";
+  const dirty = useSyncExternalStore(subscribeDrafts, () => hasDraft(noteKey) && loadDraft(noteKey) !== savedBody);
+  const [note, setNote] = useState<AnswerEdit & { refresh?: boolean }>();
+  const [changing, setChanging] = useState<string>();
+  const [error, setError] = useState<string>();
+  const { locked, write, mutation } = useAnswerWrite(reviewId, revision);
+  const { retry, waiting } = use(AnswerControls);
+  const choices = draft?.answer?.choices.map((c) => c.id) ?? [];
+  const problem = useAnswerProblem(reviewId, target, choices);
+  const disabled = locked || mutation.isPending || !!problem;
+  const text = kind === "answer";
+  const describedBy = blockIds.map((block) => `block-${block}`).join(" ");
+  const showActions = open || !sent || draft || note || changing === sent.answer.id;
+  // Hold the answer the editor started on while the reviewer is typing.
+  if (!readOnly && claim && !note) setNote(current);
+  if (note && !locked && (note.refresh || (!dirty && (note.comment !== draft || note.threadId !== thread?.id)))) {
+    if (!dirty && note.comment && note.comment.id !== draft?.id) setNote(undefined);
+    else setNote(current);
+  }
+  useLayoutEffect(() => {
+    if (changing) focusReadingTarget(region.current?.querySelector("button"));
+  }, [changing]);
+  const closeNote = () => {
+    if (canRestoreInlineFocus(editor.current)) focusReadingTarget(opener.current);
+    setNote(undefined);
+  };
+  const save = async (selected: string[], input?: string) => {
+    if (disabled) return;
+    const body = input === undefined ? savedBody : input.trim() ? input : "";
+    const empty = !selected.length && !body;
+    if (empty && input === undefined && dirty) {
+      setError("Save or discard your note before clearing the last choice.");
+      return;
+    }
+    if (empty && draft?.answer?.dropped?.length) {
+      setError(carriedAnswerReason);
+      return;
+    }
+    setError(undefined);
+    const local = input === undefined ? undefined : { key: noteKey, text: input };
+    const result = await write(note ?? current, empty ? "delete" : { choices: selected, body }, local);
+    if (result.error) {
+      if (result.conflict) closeNote();
+      setError(result.error);
+    } else if (note) {
+      if (local && !hasDraft(noteKey)) closeNote();
+      else if (result.refreshed && !(empty && earlier.length)) {
+        // Keep text entered during the write, now against our own updated draft.
+        setNote((open) => open && { ...open, refresh: true });
+      }
+    }
+  };
+  return (
+    <div ref={region} tabIndex={-1} className="mt-2 space-y-2 wrap-anywhere outline-none [font:var(--type-ui)]">
+      {thread?.questionChanged && <ChangedMarker revision={revision} label="Question changed" />}
+      {sent && (
+        <>
+          <AnswerWords comment={sent.answer} />
+          <AnswerReplies replies={sent.replies} />
+        </>
+      )}
+      {readOnly ? (
+        draft && <AnswerWords comment={draft} />
+      ) : showActions ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {!text &&
+            NEEDS_YOU_OPTIONS.map(({ id: choice, label }) => {
+              const pressed = choices.includes(choice);
+              return (
+                <Button
+                  key={choice}
+                  icon={choice === "yes" ? ThumbsUp : ThumbsDown}
+                  variant={pressed ? "primary" : "secondary"}
+                  className="min-h-(--touch-min)"
+                  aria-pressed={pressed}
+                  aria-describedby={describedBy}
+                  aria-disabled={disabled}
+                  onClick={(event) => {
+                    if (disabled) return;
+                    event.currentTarget.focus({ preventScroll: true });
+                    void save(pressed ? [] : [choice]);
+                  }}
+                >
+                  {label}
+                </Button>
+              );
+            })}
+          <Button
+            ref={opener}
+            icon={text || savedBody ? Pencil : MessageSquare}
+            className="min-h-(--touch-min)"
+            variant={text ? "secondary" : "ghost"}
+            aria-describedby={describedBy}
+            aria-disabled={disabled}
+            aria-expanded={!!note}
+            onClick={() => {
+              if (disabled) return;
+              setError(undefined);
+              claimDraft(noteKey, "needs-you");
+            }}
+          >
+            {text ? (savedBody ? "Edit answer" : "Write an answer") : savedBody ? "Edit note" : "Comment"}
+          </Button>
+          {draft && <ThreadStateBadge state="unsent" />}
+        </div>
+      ) : (
+        sent && (
+          <Button
+            className="min-h-(--touch-min)"
+            icon={Pencil}
+            variant="ghost"
+            aria-describedby={describedBy}
+            aria-disabled={disabled}
+            onClick={() => {
+              if (!disabled) setChanging(sent.answer.id);
+            }}
+          >
+            Change answer
+          </Button>
+        )
+      )}
+      {!readOnly && draft && <SetAside comment={draft} />}
+      {!readOnly && !note && savedBody && <p className="m-0 whitespace-pre-wrap">{savedBody}</p>}
+      {!readOnly && retry && (
+        <div role="alert">
+          Could not load the latest feedback.{" "}
+          <Button disabled={waiting} onClick={retry}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {!note && error && <p role="alert">{error}</p>}
+      {!note && problem && <p role="status">{problem}</p>}
+      {!readOnly && note && (
+        <div ref={editor}>
+          <Composer
+            embedded
+            surface="needs-you"
+            reviewId={reviewId}
+            revision={revision}
+            target={target}
+            rowKind={kind}
+            storageKey={noteKey}
+            answerNote={{ saved: draft, error, write: (input, selected) => save(selected, input) }}
+            returnFocus={() => opener.current}
+            onCancel={() => {
+              clearDraft(noteKey);
+              setError(undefined);
+              closeNote();
+            }}
+            onDismiss={() => {
+              if (!locked && loadDraft(noteKey) === savedBody) clearDraft(noteKey);
+              closeNote();
+            }}
+          />
+        </div>
+      )}
+      <EarlierAnswers {...{ reviewId, revision, thread, earlier }} returnFocus={region} />
+    </div>
+  );
+}

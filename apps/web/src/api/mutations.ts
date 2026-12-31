@@ -18,6 +18,7 @@ import {
   type SettingsView,
   type SnoozeRequest,
   TagIdentity,
+  type ThreadView,
   type UpdateItemViewRequest,
   type ViewedRequest,
 } from "@recense/contract";
@@ -177,10 +178,13 @@ function invalidateItemLists(client: QueryClient) {
   ]);
 }
 
-type Accepted = { kind: "send" | "approve"; revision?: number; followPicks?: string[] };
+type Accepted =
+  | { kind: "send"; revision: number; followPicks: string[] }
+  | { kind: "approve"; revision: number; accepts: ReadonlySet<string> };
 
 /** Shows an accepted Send or Approve in the cached review, inbox and revisions before the refetch lands. */
-function applyAccepted(client: QueryClient, reviewId: string, { kind, revision, followPicks }: Accepted) {
+function applyAccepted(client: QueryClient, reviewId: string, accepted: Accepted) {
+  const { kind, revision } = accepted;
   const inbox = client.getQueryData<InboxData>(["inbox"]);
   const settings = client.getQueryData<SettingsView>(["settings"]);
   const estimate = serverNow(inbox);
@@ -204,6 +208,7 @@ function applyAccepted(client: QueryClient, reviewId: string, { kind, revision, 
       ? {
           ...item,
           state: "approved",
+          unsentCount: Math.max(0, item.unsentCount - accepted.accepts.size),
           list: activeUntil === null ? "done" : "active",
           snoozed: false,
           snoozedUntil: null,
@@ -215,7 +220,7 @@ function applyAccepted(client: QueryClient, reviewId: string, { kind, revision, 
   client.setQueryData<ReviewView>(["review", reviewId], (view) => {
     if (view?.id !== reviewId) return view;
     const updated = change(view);
-    if (kind !== "approve" || revision === undefined) return updated;
+    if (kind !== "approve") return updated;
     return {
       ...updated,
       revisions: view.revisions.map((entry) => (entry.seq === revision ? { ...entry, approval: "approved" } : entry)),
@@ -226,12 +231,17 @@ function applyAccepted(client: QueryClient, reviewId: string, { kind, revision, 
       ? { ...list, items: list.items.map((item) => (item.id === reviewId ? change(item) : item)) }
       : list,
   );
-  if (kind === "send" && revision !== undefined) {
-    const followed = new Set(followPicks);
+  if (kind === "send" || accepted.accepts.size) {
+    // Apply the same approval to older views even if the row or its choices differ there.
+    const included = (comment: ThreadView["comments"][number]) =>
+      isUnsentComment(comment) && (kind === "send" || accepted.accepts.has(comment.id));
+    const followed = new Set(kind === "send" ? accepted.followPicks : []);
     // Older cached views may not have loaded the new pick or answer yet.
-    const sent = client.getQueryData<RevisionView>(["revision", reviewId, revision]);
+    const sent = kind === "send" ? client.getQueryData<RevisionView>(["revision", reviewId, revision]) : undefined;
     const decided = new Set<string>();
-    for (const { target, comments } of sent?.threads ?? []) {
+    for (const { target, comments, needsYou } of sent?.threads ?? []) {
+      // Row ids can match a file question from a different revision.
+      if (needsYou) continue;
       if (target.kind === "question" && comments.some((c) => isDraftAnswer(c) || followed.has(c.id)))
         decided.add(target.questionId);
     }
@@ -255,12 +265,12 @@ function applyAccepted(client: QueryClient, reviewId: string, { kind, revision, 
                   }),
                 };
               }
-              return thread.comments.some(isUnsentComment)
+              return thread.comments.some(included)
                 ? {
                     ...thread,
                     state: "sent",
                     comments: thread.comments.map((comment) =>
-                      isUnsentComment(comment) ? { ...comment, sent: true, sentOn: revision } : comment,
+                      included(comment) ? { ...comment, sent: true, sentOn: revision } : comment,
                     ),
                   }
                 : thread;
@@ -342,8 +352,10 @@ export function useReviewMutation<T = undefined>(
             if (answer) await client.cancelQueries(revisions);
             if (schema) result = await change(path, method, body, schema);
             else await change(path, method, body);
-            if (accepted?.kind === "send") await client.cancelQueries(revisions);
-            if (accepted) applyAccepted(client, reviewId, accepted);
+            if (accepted) {
+              await client.cancelQueries(revisions);
+              applyAccepted(client, reviewId, accepted);
+            }
           } finally {
             // Restart cancelled reads even on refusal. A revision switch during the request
             // can start another first read that invalidation would otherwise reuse.

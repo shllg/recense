@@ -1,10 +1,12 @@
-import type { ThreadView, TopicMeta } from "@recense/contract";
+import { revisionItemKind, type ThreadView, type TopicMeta } from "@recense/contract";
 import { Copy, MessageSquare, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AnswerControls } from "../../api/use-answer-write.ts";
 import { pendingDraftList, subscribeDraftListRequests, takeDraftListRequest } from "../../lib/draft-list-request.ts";
 import { clearDraft, listDrafts, loadDraft, type SavedDraft, subscribeDrafts } from "../../lib/drafts.ts";
 import { useCopyText } from "../../lib/use-copy-text.ts";
 import { targetLabel } from "../diff/targets.ts";
+import { RemovedNeedsYou } from "../reading/RemovedNeedsYou.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { cn } from "../ui/utils.ts";
@@ -57,6 +59,7 @@ export function DraftList({
   onResume: (draft: SavedDraft) => void;
 }) {
   const [drafts, setDrafts] = useState(() => listDrafts(reviewId));
+  const { view, removedRowNote } = use(AnswerControls);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const requested = useSyncExternalStore(subscribeDraftListRequests, () => pendingDraftList(reviewId));
   useEffect(() => {
@@ -86,16 +89,31 @@ export function DraftList({
         Unsaved comments<span>{drafts.length}</span>
       </h2>
       {drafts.map((draft) => {
+        if (view && removedRowNote?.key === draft.key && revisionItemKind(view) === "ask")
+          return (
+            <RemovedNeedsYou
+              key={draft.key}
+              reviewId={reviewId}
+              revision={view.seq}
+              noteKey={draft.key}
+              returnFocus={headingRef}
+            />
+          );
         const state =
           draft.commentId && threads
             ? (comments.get(draft.commentId) ?? "deleted")
             : draft.threadId && threadIds && !threadIds.has(draft.threadId)
               ? "deleted"
               : "editable";
+        const target = draft.target;
+        const rowKind =
+          target?.kind === "question"
+            ? view?.writeup.needsYou?.find((row) => row.question?.id === target.questionId)?.kind
+            : undefined;
         const { label, icon } = draft.commentId
           ? { label: "Unsaved edit", icon: Pencil }
           : draft.target
-            ? targetLabel(draft.target, topics)
+            ? targetLabel(draft.target, topics, rowKind)
             : { label: "Unreadable target", icon: MessageSquare };
         return (
           <article key={draft.key} className="rounded-lg border border-line-1 bg-surface px-3 py-2">

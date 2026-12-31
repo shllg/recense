@@ -4,6 +4,7 @@ import type { ReviewSearch } from "../router.tsx";
 import { docsCount } from "./doc-view.ts";
 import type { useLayout, usePaneMode } from "./layout.ts";
 import { openingView } from "./opening-view.ts";
+import { draftAnswer } from "./questions.ts";
 import type { ResumedDraft } from "./use-resumed-draft.ts";
 
 export function useReviewTab(
@@ -19,7 +20,12 @@ export function useReviewTab(
   const hasDiff = (revision?.files.some((file) => file.role === "diff") ?? false) || resumed?.tab === "diff";
   const ask = !!revision && revisionItemKind(revision) === "ask";
   const hasWriteup =
-    ask || (!!revision && (!revision.writeupEmpty || revision.main === "writeup")) || resumed?.tab === "writeup";
+    ask ||
+    (!!revision &&
+      (!revision.writeupEmpty ||
+        revision.main === "writeup" ||
+        revision.threads.some((thread) => thread.needsYou && draftAnswer(thread)))) ||
+    resumed?.tab === "writeup";
   const opening = revision && !ask ? openingView(revision) : { tab: "writeup" as const };
   const useOpening =
     !search.tab ||

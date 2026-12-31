@@ -1,5 +1,16 @@
-import type { NeedsYouKind } from "@recense/contract";
+import {
+  isPlainAccept,
+  NEEDS_YOU_PATH,
+  type NeedsYouKind,
+  needsYouQuestionType,
+  type QuestionTarget,
+  type RenderedWriteup,
+  type RevisionView,
+} from "@recense/contract";
+import { isUnsentComment } from "./comments.ts";
 import { plural } from "./count.ts";
+
+type NeedsYouList = Readonly<RenderedWriteup["needsYou"]>;
 
 export const needsYouLabels: Record<NeedsYouKind, string> = {
   decide: "Decide",
@@ -12,8 +23,59 @@ export function decisionCountText(count: number): string {
   return count === 0 ? "Nothing needs a decision" : `${count} ${plural(count, "decision")}`;
 }
 
-export function needsYouStatus(list: readonly unknown[] | undefined): string | undefined {
+export function needsYouTarget(questionId: string): QuestionTarget {
+  return { kind: "question", path: NEEDS_YOU_PATH, questionId };
+}
+
+export function needsYouCounts(list: NeedsYouList) {
+  let total = 0;
+  let answered = 0;
+  for (const { question } of list ?? []) {
+    if (!question) continue;
+    total++;
+    if (!question.open) answered++;
+  }
+  return { total, answered, open: total - answered };
+}
+
+export function needsYouHeading(list: NeedsYouList) {
+  const { total, answered } = needsYouCounts(list);
+  return total ? `Needs you · ${answered} of ${total} answered` : "Needs you";
+}
+
+export function needsYouStatus(list: NeedsYouList): string | undefined {
   if (list === undefined) return undefined;
-  const status = decisionCountText(list.length);
-  return list.length === 0 ? `${status}. Approve on the proof.` : status;
+  if (!list.length) return `${decisionCountText(0)}. Approve on the proof.`;
+  const { total, answered } = needsYouCounts(list);
+  if (!answered) return decisionCountText(total || list.length);
+  return answered === total ? `All ${total} answered` : `${answered} of ${total} answered`;
+}
+
+export function splitApprovalFeedback(
+  view: Pick<RevisionView, "seq" | "writeup" | "threads"> | undefined,
+  newestRevision: number,
+) {
+  // Several drafts can share a row. The cache needs every comment id, the dialog counts rows.
+  const accepts = new Set<string>();
+  const acceptedRows = new Set<string>();
+  let rowBlockers = 0;
+  let otherBlockers = 0;
+  const rows = view?.seq === newestRevision ? view.writeup.needsYou : undefined;
+  for (const { target, needsYou, questionChanged, comments } of view?.threads ?? []) {
+    const rowId =
+      needsYou && target.kind === "question" && target.path === NEEDS_YOU_PATH ? target.questionId : undefined;
+    const current =
+      rowId &&
+      !questionChanged &&
+      rows?.some((row) => row.question?.id === rowId && needsYouQuestionType(row.kind) === "yes-no");
+    for (const comment of comments) {
+      if (!isUnsentComment(comment)) continue;
+      if (!rowId) otherBlockers++;
+      else if (current && isPlainAccept(comment)) {
+        accepts.add(comment.id);
+        acceptedRows.add(rowId);
+      } else rowBlockers++;
+    }
+  }
+  return { accepts, acceptedRows: acceptedRows.size, rowBlockers, otherBlockers };
 }

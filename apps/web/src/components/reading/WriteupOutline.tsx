@@ -31,6 +31,7 @@ export function WriteupOutline({
     const hiddenGroup = sections.find((group) => group.key === HIDDEN_COMMENTS_GROUP)?.key;
     return countsByPlace(threads, (thread) => {
       if (thread.placement.status !== "placed") return;
+      if (thread.needsYou) return "needsYou";
       const location = thread.placement.location;
       return location.kind === "writeup-span"
         ? (blocks.get(location.blockId) ?? hiddenGroup)

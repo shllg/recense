@@ -7,6 +7,7 @@ import {
   type ThreadView,
 } from "@recense/contract";
 import { expect, test } from "vitest";
+import { needsYouTarget } from "./needs-you.ts";
 import { threadPlaceDestination, threadPlaces } from "./thread-places.ts";
 
 const topic = (slug: string, importance = 1) => ({
@@ -127,6 +128,44 @@ test("groups follow the full reading order, with remaining topics in input order
     "file:other.ts",
     "unplaced",
   ]);
+});
+
+test("row threads follow the writeup and jump to their reader cards, removed answers stay unplaced", () => {
+  const rows = ["morning", "noon"].map((id, i) => ({
+    kind: "decide" as const,
+    question: { id, open: false },
+    blockIds: [`needsYou-1111111${i}`],
+  }));
+  const threads = ["noon", "morning", "night"].map((id) => {
+    const target = needsYouTarget(id);
+    return {
+      ...thread(id, id === "night" ? undefined : target),
+      target,
+      needsYou: { kind: "decide" as const, text: id },
+    };
+  });
+  const groups = places(threads, {
+    writeup: {
+      needsYou: rows,
+      sections: [
+        {
+          key: "needsYou",
+          label: "Needs you",
+          topic: null,
+          blocks: rows.flatMap((row) => row.blockIds.map(block)),
+        },
+      ],
+    },
+  });
+  expect(groups.map((g) => [g.label, g.threads.map((t) => t.id)])).toEqual([
+    ["Writeup · Needs you", ["morning", "noon"]],
+    ["Unplaced", ["night"]],
+  ]);
+  const destinations = threads.map((t) =>
+    threadPlaceDestination(t, { tab: "comments", rev: 2 }, { phone: true, hasDiff: false }),
+  );
+  expect(destinations[0]).toEqual({ search: { tab: "writeup", rev: 2 }, hash: "thread-noon" });
+  expect(destinations[2]).toBeUndefined();
 });
 
 test("Questions follows Whole review and a placed question has no jump destination", () => {

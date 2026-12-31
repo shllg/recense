@@ -1,9 +1,10 @@
 import type { RenderedWriteup, RevisionPublishMeta, RevisionView, WriteupSectionKey } from "@recense/contract";
 import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck } from "lucide-react";
-import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
+import { Fragment, type ReactNode, use, useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { checkedProofs } from "../../../../../packages/core/src/render/checked.ts";
 import { FRAME_CARD, RISK_CARD, TOPIC_INDEX, writeupOrder } from "../../../../../packages/core/src/writeup-order.ts";
+import { AnswerControls } from "../../api/use-answer-write.ts";
 import { checkedLabels } from "../../lib/checked.ts";
 import { type CodeFocus, sameCodeFocus } from "../../lib/code-focus.ts";
 import { countsByPlace } from "../../lib/contributors.ts";
@@ -11,7 +12,8 @@ import { plural } from "../../lib/count.ts";
 import { diffGroups } from "../../lib/diff-groups.ts";
 import { docFilename } from "../../lib/doc-navigation.ts";
 import { HIDDEN_COMMENTS_GROUP, HIDDEN_WRITEUP_SECTIONS } from "../../lib/hidden-writeup.ts";
-import { needsYouLabels, needsYouStatus } from "../../lib/needs-you.ts";
+import { needsYouCounts, needsYouHeading, needsYouLabels, needsYouStatus } from "../../lib/needs-you.ts";
+import { draftAnswer } from "../../lib/questions.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { useTopicJump } from "../../lib/thread-jump.ts";
 import { rankedTopics } from "../../lib/topics.ts";
@@ -28,6 +30,7 @@ import { BlockReader, groupBlocks, type ReaderFact, type ReaderGroup, type Reade
 import { DepthMarker } from "./DepthMarker.tsx";
 import { GlossaryTerms } from "./GlossaryTerms.tsx";
 import { IssueCards } from "./IssueCards.tsx";
+import { RemovedNeedsYou } from "./RemovedNeedsYou.tsx";
 import { undoSentence } from "./TopicChips.tsx";
 import { TopicsMap } from "./TopicsMap.tsx";
 import { useCurrentTopic } from "./useCurrentTopic.ts";
@@ -78,6 +81,9 @@ export function Writeup({
   code?: { current?: CodeFocus; onOpen: (focus: CodeFocus, opener: HTMLElement) => void };
 }) {
   const readOnly = useReadOnlyReview();
+  const { removedRowNote } = use(AnswerControls);
+  const removedId = removedRowNote?.id;
+  const removedKey = removedRowNote?.key;
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => () => onCurrentTopic?.(undefined), [onCurrentTopic]);
   const link = useCallback(
@@ -333,15 +339,22 @@ export function Writeup({
           ? link(`diff-topic-${slug}`, true)
           : undefined;
     const needsSection = writeup.sections.find((section) => section.key === "needsYou");
+    const rowThreads = new Map(
+      props.threads.flatMap((thread) =>
+        thread.needsYou && thread.target.kind === "question" ? [[thread.target.questionId, thread] as const] : [],
+      ),
+    );
+    const location = { reviewId: props.reviewId, revision: props.revision };
     if (writeup.needsYou !== undefined && needsSection) {
       const blocksById = new Map(needsSection.blocks.map((block) => [block.id, block]));
       const needs = writeup.needsYou.map((item, index) => {
         const topic = item.topic ? bySlug.get(item.topic)?.topic : undefined;
         const href = topic ? topicHref(topic.slug) : undefined;
         return {
-          key: String(index),
+          key: item.question?.id ?? String(index),
           kind: item.kind,
           label: needsYouLabels[item.kind],
+          question: item.question && { ...item.question, thread: rowThreads.get(item.question.id) },
           blocks: item.blockIds.flatMap((id) => {
             const block = blocksById.get(id);
             return block ? [block] : [];
@@ -356,11 +369,33 @@ export function Writeup({
       });
       groups.push({
         key: "needsYou",
-        heading: "Needs you",
+        heading: needsYouHeading(writeup.needsYou),
         presentation: "needsYou",
         blocks: [],
         needs,
       });
+    }
+    const currentRows = new Set(writeup.needsYou?.map((row) => row.question?.id));
+    const removed = new Set<string>();
+    for (const [id, thread] of rowThreads) {
+      if (!currentRows.has(id) && draftAnswer(thread)) removed.add(id);
+    }
+    if (removedId && !currentRows.has(removedId) && !readOnly) removed.add(removedId);
+    if (removed.size) {
+      let group = groups.find((group) => group.key === "needsYou");
+      if (!group) {
+        group = { key: "needsYou", heading: "Needs you", presentation: "needsYou", blocks: [] };
+        groups.push(group);
+      }
+      group.removedAnswers = [...removed].map((id) => (
+        <RemovedNeedsYou
+          key={id}
+          {...location}
+          thread={rowThreads.get(id)}
+          noteKey={id === removedId ? removedKey : undefined}
+          returnFocus={root}
+        />
+      ));
     }
     const newsSection = writeup.sections.find((section) => section.key === "newInRevision");
     const newsItems = writeup.newInRevision;
@@ -578,6 +613,8 @@ export function Writeup({
     writeup.area,
     writeup.newInRevision,
     writeup.needsYou,
+    removedId,
+    removedKey,
     writeup.checked,
     topics,
     files,
@@ -601,7 +638,8 @@ export function Writeup({
   const depth = useDepthLayer(root, visible && !!depthSlot, layout);
   const outline = !phone && groups.filter((group) => group.key !== TOPIC_INDEX).length >= 2;
   const status = needsYouStatus(writeup.needsYou);
-  const openNeeds = (writeup.needsYou?.length ?? 0) > 0;
+  const counts = needsYouCounts(writeup.needsYou);
+  const openNeeds = counts.total ? counts.open > 0 : !!writeup.needsYou?.length;
   const firstNeedBlock = writeup.needsYou?.[0]?.blockIds[0];
   const NeedsIcon = openNeeds ? CircleAlert : CircleCheck;
   useCurrentTopic(root, onCurrentTopic, writeup.sections, visible && !outline);
@@ -610,7 +648,7 @@ export function Writeup({
       {depthSlot &&
         groups.some((group) => group.layer) &&
         createPortal(<DepthMarker current={depth.current} present={depth.present} compact={phone} />, depthSlot)}
-      <div ref={root} className={outline ? "em-outline-layout" : "min-w-0"}>
+      <div ref={root} tabIndex={-1} className={outline ? "em-outline-layout" : "min-w-0"}>
         {outline && (
           <WriteupOutline
             root={root}

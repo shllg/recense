@@ -36,7 +36,7 @@ type AnswerProps = {
   returnFocus: EarlierAnswersProps["returnFocus"];
 };
 
-function EarlierAnswer(props: AnswerProps) {
+export function EarlierAnswer(props: AnswerProps) {
   const readOnly = useReadOnlyReview();
   const id = useId();
   const [deleting, setDeleting] = useState<AnswerProps["comment"]>();

@@ -1,4 +1,4 @@
-import { itemKind, RepoUrl, type ReviewView, reviewDownloadPath } from "@recense/contract";
+import { itemKind, NEEDS_YOU_PATH, RepoUrl, type ReviewView, reviewDownloadPath } from "@recense/contract";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { X } from "lucide-react";
@@ -44,6 +44,7 @@ import { Sheet } from "../components/ui/Sheet.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
 import { Tooltip } from "../components/ui/Tooltip.tsx";
 import { CommentOfferProvider } from "../lib/comment-offer.tsx";
+import { claimDraft } from "../lib/composer-owner.ts";
 import { useDiffCounts } from "../lib/diff-counts.ts";
 import type { NavigateDiff } from "../lib/diff-navigation.ts";
 import { declaredHeading } from "../lib/doc-navigation.ts";
@@ -215,14 +216,31 @@ function LoadedReview({
     );
   };
   const [selection, select] = useState<{ id: string; key?: string; seq: number }>();
-  const openQuestion = (id: string, key?: string) => {
+  const openQuestion = (id: string, key?: string, path?: string) => {
     draft.setResumed(null);
+    // A saved file note can predate a row that now has the same id.
+    const row =
+      (!path || path === NEEDS_YOU_PATH) && revision?.writeup.needsYou?.find((item) => item.question?.id === id);
+    if (row) {
+      select(undefined);
+      if (key) claimDraft(key, "needs-you");
+      const block = row.blockIds[0];
+      navigateReading({ ...search, tab: "writeup", thread: undefined }, block && `block-${block}`);
+      return;
+    }
     select({ id, key, seq });
     if (tabs.ask) navigateReading({ ...search, tab: "writeup", thread: undefined });
   };
   const resume = (note: SavedDraft) => {
-    if (note.target?.kind === "question" && !note.threadId) openQuestion(note.target.questionId, note.key);
-    else resumeDraft(note, { revision, search, readingTab, setResumed: draft.setResumed, navigateReading });
+    if (note.target?.kind === "question" && !note.threadId) {
+      const { path, questionId } = note.target;
+      if (path === NEEDS_YOU_PATH && !revision?.writeup.needsYou?.some((row) => row.question?.id === questionId)) {
+        select(undefined);
+        // A later Questions-only revision has no writeup pane. Keep its discarded row out of the deck.
+        draft.setResumed({ ...note, tab: tabs.ask ? "comments" : "writeup" });
+        if (!tabs.ask) navigateReading({ ...search, tab: "writeup", thread: undefined });
+      } else openQuestion(questionId, note.key, path);
+    } else resumeDraft(note, { revision, search, readingTab, setResumed: draft.setResumed, navigateReading });
   };
   const showDrafts = () => {
     requestDraftList(review.id);
@@ -261,8 +279,15 @@ function LoadedReview({
   const showQuestions = tabs.ask && readingTab === "writeup";
   const requested = selection?.seq === seq ? selection : undefined;
   const sheet = !tabs.ask && !!requested;
+  const removedRowNote =
+    draft.resumed?.target?.kind === "question" && draft.resumed.target.path === NEEDS_YOU_PATH
+      ? { id: draft.resumed.target.questionId, key: draft.resumed.key }
+      : undefined;
   const feedback =
-    revision && (revision.questionSet || revision.threads.some(answerTarget))
+    revision &&
+    (revision.questionSet ||
+      revision.writeup.needsYou?.some((row) => row.question) ||
+      revision.threads.some(answerTarget))
       ? unsentFeedback(revision.threads)
       : undefined;
   // Recheck the active query when the review-wide save ends, even if the submitting card unmounted.
@@ -446,7 +471,7 @@ function LoadedReview({
   return (
     <TopicProgress value={topicProgress}>
       <ReviewIssues value={issues}>
-        <AnswerControls value={{ openQuestion, waiting, retry, view: revision, ready }}>
+        <AnswerControls value={{ openQuestion, removedRowNote, waiting, retry, view: revision, ready }}>
           <QuestionPicks value={picks}>
             <ContributorFilter value={filter}>{page}</ContributorFilter>
           </QuestionPicks>

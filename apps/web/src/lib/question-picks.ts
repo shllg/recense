@@ -21,8 +21,8 @@ export function currentPick(row: PickRow) {
 
 function recommendations(threads: ThreadView[]) {
   const rows: PickRow[] = [];
-  for (const { target, createdOn, state, comments } of threads) {
-    if (target.kind !== "question") continue;
+  for (const { target, createdOn, state, comments, needsYou } of threads) {
+    if (needsYou || target.kind !== "question") continue;
     for (const { id, contributor, pick, body, html } of comments) {
       if (pick && contributor)
         rows.push({ questionId: target.questionId, createdOn, state, id, contributor, body, html, ...pick });

@@ -1,6 +1,9 @@
 import {
   type Contributor,
   effectiveQuestionOptions,
+  NEEDS_YOU_OPTIONS,
+  NEEDS_YOU_PATH,
+  needsYouQuestionType,
   type QuestionTarget,
   type RevisionView,
   type TakePicksRequest,
@@ -33,6 +36,7 @@ export const AnswerControls = createContext<{
   waiting?: boolean;
   retry?: () => void;
   openQuestion?: (id: string, key?: string) => void;
+  removedRowNote?: { id: string; key: string };
 }>({});
 
 function busy(reviewId: string) {
@@ -62,7 +66,7 @@ export function useTakePicks(reviewId: string, revision: number) {
   const locked = useAnswerLocked();
   const [error, setError] = useState<string>();
   const take = async (contributor: Contributor, picks: string[]) => {
-    if (listDrafts(reviewId).some(({ target }) => target?.kind === "question")) {
+    if (listDrafts(reviewId).some(({ target }) => target?.kind === "question" && target.path !== NEEDS_YOU_PATH)) {
       setError("Save or discard your notes on the questions first.");
       return;
     }
@@ -129,7 +133,16 @@ function currentAnswer(view: RevisionView, { target, threadId, comment, source }
   return current?.id === comment?.id ? current : null;
 }
 
-function acceptsChoices(view: RevisionView, questionId: string, choices: string[]) {
+function acceptsChoices(view: RevisionView, { path, questionId }: QuestionTarget, choices: string[]) {
+  if (path === NEEDS_YOU_PATH) {
+    const row = view.writeup.needsYou?.find((item) => item.question?.id === questionId);
+    if (!row) return false;
+    if (needsYouQuestionType(row.kind) === "text") return choices.length === 0;
+    return (
+      choices.length === 0 || (choices.length === 1 && NEEDS_YOU_OPTIONS.some((option) => option.id === choices[0]))
+    );
+  }
+  // A questions file can be renamed between revisions.
   const question = view.questionSet?.questions.find((q) => q.id === questionId);
   if (!question || (question.type !== "many" && choices.length > 1)) return false;
   const options = effectiveQuestionOptions(question);
@@ -138,17 +151,14 @@ function acceptsChoices(view: RevisionView, questionId: string, choices: string[
 
 export function useAnswerProblem(reviewId: string, target: Target, choices: string[]) {
   const { view, ready, waiting } = use(AnswerControls);
-  const id =
-    target.kind === "question" && view && !acceptsChoices(view, target.questionId, choices)
-      ? target.questionId
-      : undefined;
-  const check = !!id && !!ready && ready !== view?.seq && !waiting;
+  const missing = target.kind === "question" && view && !acceptsChoices(view, target, choices);
+  const check = !!missing && !!ready && ready !== view?.seq && !waiting;
   const newest = useQuery({ ...revisionQuery(reviewId, ready ?? 0), enabled: check, subscribed: check });
-  if (!id) return;
+  if (!missing) return;
   if (ready !== view?.seq) {
     if (newest.isError) return "Could not check the newest revision.";
     if (!newest.data) return "Checking the newest revision…";
-    if (acceptsChoices(newest.data, id, choices)) return `Open revision ${ready} to change this answer.`;
+    if (acceptsChoices(newest.data, target, choices)) return `Open revision ${ready} to change this answer.`;
   }
   return "This question is no longer asked in the newest revision.";
 }
@@ -171,7 +181,7 @@ export function useAnswerWrite(reviewId: string, revision: number, draftKey?: st
     if (answer === "delete") {
       if (!draftKey && edit.comment && hasDraft(editDraftKey(reviewId, edit.comment.id)))
         return { error: "Save or discard the edit in Comments first." };
-    } else if (!acceptsChoices(view, edit.target.questionId, answer.choices))
+    } else if ((!answer.choices.length && !answer.body.trim()) || !acceptsChoices(view, edit.target, answer.choices))
       return { error: "This revision cannot save this answer." };
     const finish = trackReviewDraftSave(reviewId);
     try {

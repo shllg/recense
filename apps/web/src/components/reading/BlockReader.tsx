@@ -31,6 +31,7 @@ import { useAgentNoteRefs } from "./agent-note-refs.ts";
 import { Block } from "./Block.tsx";
 import type { ThreadJump } from "./BlockThreads.tsx";
 import { Lightbox } from "./Lightbox.tsx";
+import { NeedsYouRow } from "./NeedsYouRow.tsx";
 import { ReadingGroup } from "./ReadingGroup.tsx";
 import { ReadingThreads } from "./ReadingThreads.tsx";
 import { threadAtPoint } from "./reader-thread-ranges.ts";
@@ -97,7 +98,15 @@ export type ReaderGroup = {
     | "facts"
     | "pair";
   news?: { key: string; blocks: RenderedBlock[]; jump?: ReactNode }[];
-  needs?: { key: string; kind: NeedsYouKind; label: string; blocks: RenderedBlock[]; jump?: ReactNode }[];
+  needs?: {
+    key: string;
+    kind: NeedsYouKind;
+    label: string;
+    blocks: RenderedBlock[];
+    jump?: ReactNode;
+    question?: { id: string; open: boolean; thread?: RevisionView["threads"][number] };
+  }[];
+  removedAnswers?: ReactNode;
   action?: ReactNode;
   meta?: ReactNode;
   files?: ReactNode;
@@ -211,8 +220,19 @@ export function BlockReader({
       group.push(thread);
       byBlock.set(location.blockId, group);
     }
+    // Row answers are whole-passage jumps. They have no text range to highlight.
+    for (const group of groups) {
+      for (const row of group.needs ?? []) {
+        const thread = row.question?.thread;
+        const first = row.blocks[0];
+        if (!first || thread?.placement.status !== "placed") continue;
+        const placed = byBlock.get(first.id) ?? [];
+        placed.push(thread);
+        byBlock.set(first.id, placed);
+      }
+    }
     return byBlock;
-  }, [threads, blocksById]);
+  }, [threads, blocksById, groups]);
   const topicThreads = useMemo(() => {
     const byTopic = new Map<string, RevisionView["threads"]>();
     for (const thread of threads) {
@@ -517,17 +537,27 @@ export function BlockReader({
             )}
             {group.needs && (
               <dl className="em-writeup-facts em-needs-you">
-                {group.needs.map(({ key, kind, label, blocks, jump }) => (
+                {group.needs.map(({ key, kind, label, blocks, jump, question }) => (
                   <div key={key} className="em-writeup-fact" data-needs-kind={kind}>
                     <dt>{label}</dt>
                     <dd>
                       {renderSource(blocks, group.path)}
                       {jump}
+                      {question && (
+                        <NeedsYouRow
+                          {...question}
+                          reviewId={reviewId}
+                          revision={revision}
+                          kind={kind}
+                          blockIds={blocks.map((block) => block.id)}
+                        />
+                      )}
                     </dd>
                   </div>
                 ))}
               </dl>
             )}
+            {group.removedAnswers}
             {group.tldr
               ? renderSource(group.blocks, group.path, group.presentation, group.tldr)
               : renderProofsOrBlocks(group, group.path, group.presentation)}
