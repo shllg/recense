@@ -60,12 +60,13 @@ working tree holds the branch's change, with conflict markers in the listed file
    a side by default. Never delete a side to make the marker go away. If the intent stays unclear,
    run `<main>/bin/wt notify question` and ask the owner.
 2. Remove every marker. Search for the leftovers: `rg -n '^(<{7}|={7}|>{7})' <files>`.
-3. Run `pnpm gate --quick` until green. On the PR path, CI is the full gate on the pushed head;
-   `/e-merge-local` runs its own gate after the commit.
-4. Commit the whole change as one commit with plain `git commit`. Write a Conventional Commits
+3. Commit the whole change as one commit with plain `git commit`. Write a Conventional Commits
    message that summarizes the branch, not the rebase. The commit signs through git's configured signer; on failure, stop and run
    `<main>/bin/wt notify blocked`. Keep every distinct `Sync:` trailer the branch had; read them from the ref on the `backup:` line with
    `git log <backup ref> --format=%B`, since the squash drops the original commits.
+4. Run `pnpm gate --quick` until green; it takes a committed tree. Fold each fix into that commit
+   with `git commit --amend`. On the PR path, CI is the full gate on the pushed head;
+   `/e-merge-local` runs its own gate after the commit.
 
 ## 4. Push
 

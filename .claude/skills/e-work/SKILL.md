@@ -150,11 +150,12 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
    - Run `node scripts/ui-demo.ts stop`. If `.wt/ui-demo.json` still exists, run
      `<main>/bin/wt notify blocked` and wait for the owner. Then run the check again.
      Continue only at exit 0.
-   - Remove `node_modules/.vitest-cache`, `.tsbuild`, `apps/*/.tsbuild` and `packages/*/.tsbuild`,
-     then run `pnpm gate --quick --force`. Clearing the Vitest cache and TypeScript build folders keeps
-     verification from reading entries the pass left there.
-   - Stage the finish and run the check once more right before the commit. Continue only at exit 0.
+   - Remove `node_modules/.vitest-cache`, `.tsbuild`, `apps/*/.tsbuild` and `packages/*/.tsbuild`.
+     Stage the finish and run the check once more right before the commit. Continue only at exit 0.
      Commit the finish separately, then remove the temp folder.
+   - Then run `pnpm gate --quick --force` at that commit: a gate takes a committed tree. Clearing the
+     Vitest cache and TypeScript build folders keeps verification from reading entries the pass left
+     there.
    - Recordings: when the finisher returned recordings, convert them once the pass's last check
      exited 0, after the finish commit when the pass made edits, and never while a finisher pass
      is open (from its snapshot to its last check). The finisher saves them in `.wt/ui/` and
@@ -183,7 +184,8 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      0, remove both files of each recording it replaces; or remove both files outside a finisher
      pass and say why under `notChecked`. The hand-off lists them, as
      `/e-pr-finalize` and `/e-merge-local` say.
-3. Run `pnpm gate --quick`. Fix failures at the root cause. Headless browser checks run Chromium
+3. Commit the change, then run `pnpm gate --quick`: a gate takes a committed tree. Fix failures at the
+   root cause and commit each fix. Headless browser checks run Chromium
    directly (`chromium --headless=new …`).
    Before each review round, with the change committed and `pnpm gate --quick` green at that
    commit, run `pnpm bundle:diff --json .wt/bundle-diff.json`.
