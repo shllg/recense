@@ -453,8 +453,11 @@ function boxRoute(): Route {
   // BLOCKED is the device forbidding local runs.
   const profile = /^profile:\s+(\S+) \(missing\)$/m.exec(status)?.[1];
   if (route === "LOCAL" && profile !== undefined) {
-    // box also calls the profile missing when it cannot run aws at all.
-    if (spawnSync("aws", ["--version"], { stdio: "ignore" }).error) return refused("the aws command is not on PATH; add it and rerun");
+    // box also calls the profile missing when aws cannot run or cannot read it, so ask aws itself.
+    const aws = spawnSync("aws", ["configure", "list-profiles"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    if (aws.error) return refused("the aws command is not on PATH; add it and rerun");
+    if (aws.status !== 0) return refused("the aws command fails; fix it and rerun");
+    if (aws.stdout.split("\n").includes(profile)) return refused(`box cannot read the AWS profile ${profile}; fix it and rerun`);
     return { remote: false, why: `this device has no AWS profile ${profile}` };
   }
   return refused(`box would not use a box: ${why ?? "box status named no routing"}; fix that (see box status)`);

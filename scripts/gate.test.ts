@@ -793,7 +793,14 @@ test("a missing aws command or a device that forbids local runs is not read as n
   for (const tool of ["git", "sh"]) {
     symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(tools, tool));
   }
+  const broken = mkdtempSync(join(tmpdir(), "recense-gate-aws-"));
+  t.after(() => rmSync(broken, { recursive: true, force: true }));
+  writeFileSync(join(broken, "aws"), '#!/bin/sh\n[ "$AWS_REPLY" = fails ] && exit 255\necho boxes\n', { mode: 0o755 });
+  const withAws = { PATH: [broken, join(gate.cwd, "bin"), process.env.PATH].join(delimiter), PROFILE: "missing",
+    ROUTING: "LOCAL (no AWS profile boxes)" };
   for (const [env, reason] of [
+    [{ ...withAws, AWS_REPLY: "fails" }, "the aws command fails; fix it and rerun"],
+    [withAws, "box cannot read the AWS profile boxes; fix it and rerun"],
     [{ PATH: [join(gate.cwd, "bin"), tools].join(delimiter), PROFILE: "missing", ROUTING: "LOCAL (no AWS profile boxes)" },
       "the aws command is not on PATH; add it and rerun"],
     [{ PROFILE: "missing", ROUTING: "BLOCKED (no AWS profile boxes; BOX_NO_LOCAL)" },
