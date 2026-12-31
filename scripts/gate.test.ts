@@ -672,10 +672,27 @@ test("a box that cannot set up its copy makes both gates red with its reason", (
     const gate = dispatcherFixture(t);
     const result = gate.run(args, { REPLY: "unavailable" });
     assert.equal(result.status, 1, result.stderr);
-    assert(result.stderr.includes("gate: the box could not set up its copy (install failed); no tests run here, fix that or rerun later\n"), result.stderr);
+    assert(result.stderr.includes("gate: the box could not set up its copy (install failed); no tests run here, fix the error above and rerun\n"), result.stderr);
     assert.equal(dispatched(gate).length, 1);
     assertNoTests(gate);
   }
+});
+
+test("a box copy without the pack names the device setting that sends it", (t) => {
+  const gate = dispatcherFixture(t);
+  const copy = fixture(t, { realGit: true });
+  cpSync(gate.cwd, copy.cwd, { recursive: true, filter: (path) => !/\/(\.git|\.gate|scripts)(\/|$)/.test(path) });
+  symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(copy.cwd, "scripts"), "dir");
+  mkdirSync(join(copy.cwd, ".gate"));
+  // The stub copies the pack to the box; a directory in its place stands for a device that never sent it.
+  mkdirSync(join(copy.cwd, ".gate/head.pack"));
+  writeFileSync(join(gate.cwd, "bin/box"), readFileSync(join(gate.cwd, "bin/box"), "utf8")
+    .replace('cp .gate/head.pack "$BOX_COPY/.gate/head.pack" && ', ""));
+  gate.git("add", "-f", "bin/box");
+  gate.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "stub");
+  const result = gate.run(["--force"], { BOX_COPY: copy.cwd });
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes('.gate/head.pack must be a regular file); no tests run here, set BOX_SYNC_KEEP_IGNORED=".gate/head.pack" in ~/.config/box/recense.conf\n'), result.stderr);
 });
 
 test("a device with a box set up never runs the tests here, unless the owner's switch says so", (t) => {
@@ -946,7 +963,7 @@ test("a refused box snapshot is preserved and makes the full gate red", (t) => {
   const reason = "prepare: refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD";
   assert.equal(result.status, 1, result.stderr);
   assert(result.stdout.split("\n").some((line) => /^gate-heavy: \S+ unavailable /.test(line) && line.endsWith(reason)));
-  assert(result.stderr.includes(`gate: the box could not set up its copy (${reason}); no tests run here, fix that or rerun later`));
+  assert(result.stderr.includes(`gate: the box could not set up its copy (${reason}); no tests run here, end that box (box list, box kill <id>) and rerun`));
   assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\n$/);
   assert.deepEqual(gate.steps().map((step) => step.split(" ")[0]), ["verify:static", "probe"]);
   assert.deepEqual(copy.steps(), previousSteps);

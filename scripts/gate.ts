@@ -446,6 +446,17 @@ function skipFix(reason: string): string {
   return "fix .box.conf or the checkout";
 }
 
+// What to do about a box that could not set up its copy.
+function setupFix(reason: string): string {
+  if (reason.endsWith("head.pack must be a regular file")) {
+    return 'set BOX_SYNC_KEEP_IGNORED=".gate/head.pack" in ~/.config/box/recense.conf';
+  }
+  if (reason.includes("refusing to replace .git")) return "end that box (box list, box kill <id>) and rerun";
+  if (reason.includes("box ran the command in this checkout")) return "see box status";
+  if (reason === "pnpm missing") return "rebuild the box image (box image)";
+  return "fix the error above and rerun";
+}
+
 function run(command: Command): number {
   const [program, ...args] = command.argv;
   const env = { ...process.env, ...command.env };
@@ -598,7 +609,7 @@ async function checkedHeavy(command: Command, local: boolean, head?: string, mai
   if (!local && (!attempt.result || attempt.result.kind === "unavailable")) {
     const said = attempt.refusal ?? "no reason given";
     console.error(!attempt.result ? `gate: the box refused this run (${said}); no tests run here, rerun later`
-      : `gate: the box could not set up its copy (${attempt.result.reason}); no tests run here, fix that or rerun later`);
+      : `gate: the box could not set up its copy (${attempt.result.reason}); no tests run here, ${setupFix(attempt.result.reason)}`);
     return red("bin/box", attempt.code || 1);
   }
   if (attempt.result?.kind === "unavailable" && attempt.result.reason.startsWith("prepare: ")) return red("prepare", attempt.code || 1);
@@ -670,8 +681,9 @@ async function main(options: Options): Promise<number> {
         else {
           try {
             main = mainMergeBase(process.cwd());
-          } catch {
-            // Without a merge base here, check:bundle fails on the box with the same message.
+          } catch (error) {
+            // check:bundle fails on the box then, so say here why it will.
+            console.error(`gate: no merge base for check:bundle: ${(error as Error).message}`);
           }
         }
         main = writeHeadPack(process.cwd(), head, main);
