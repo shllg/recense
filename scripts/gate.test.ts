@@ -283,7 +283,7 @@ for (const format of ["sha1", "sha256"] as const) {
   test(`heavy restores the exact ${format} HEAD and tree, and keeps HEAD as the index on each run`, (t) => {
     const { source, parent, id } = committedFixture(t, format);
     const index = readFileSync(join(source.cwd, ".git/index"));
-    const real = source.run(["--heavy"], { RECENSE_GATE_HEAD: "irrelevant" });
+    const real = source.run(["--heavy"]);
     assert.equal(real.status, 0, real.stderr);
     assert.deepEqual(readFileSync(join(source.cwd, ".git/index")), index);
     assert(!existsSync(join(source.cwd, ".gate")));
@@ -506,8 +506,15 @@ case "$REPLY" in
   unavailable) echo "gate-heavy: $nonce unavailable install failed"; exit 0;;
   inconsistent) echo "gate-heavy: $nonce green"; exit 23;;
 esac
+echo "\${BOX_NO_LOCAL:-unset}" >> .wt/no-local
 if [ -n "$BOX_COPY" ]; then
   cp .gate/head.pack "$BOX_COPY/.gate/head.pack" && cd "$BOX_COPY" || exit 1
+elif [ -z "$RAN_HERE" ]; then
+  # The stub runs the command in the checkout, so it drops the ids a box copy would read.
+  for arg do
+    shift
+    case "$arg" in RECENSE_GATE_HEAD=*|RECENSE_GATE_MAIN=*) ;; *) set -- "$@" "$arg";; esac
+  done
 fi
 "$@" || :
 `, { mode: 0o755 });
@@ -624,6 +631,15 @@ for (const [reply, exit, status] of [["missing", 0, 1], ["forged", 0, 1], ["dupl
     }
   });
 }
+
+test("a dispatch meant for a box never counts a run in this checkout", (t) => {
+  const gate = dispatcherFixture(t);
+  const result = gate.run(["--force"], { RAN_HERE: "1" });
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes("expected a box copy, but box ran the command in this checkout"), result.stderr);
+  assert.equal(readFileSync(join(gate.cwd, ".wt/no-local"), "utf8"), "1\n");
+  assertNoTests(gate);
+});
 
 test("a second run on a box that gives its result counts", (t) => {
   const gate = dispatcherFixture(t);

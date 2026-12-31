@@ -478,6 +478,10 @@ function heavy(quick: boolean): number {
     const changed = process.env.RECENSE_GATE_CHANGED;
     if (changed !== undefined && !validSha(changed)) throw new Error("RECENSE_GATE_CHANGED must be a full commit id");
     const checkout = prepareCheckout();
+    // Only a remote dispatch names a HEAD. In a checkout, box ran the command where the gate started.
+    if (checkout === "worktree" && process.env.RECENSE_GATE_HEAD !== undefined) {
+      throw new Error("expected a box copy, but box ran the command in this checkout");
+    }
     const plan = commandPlan("heavy", { checkout, quick, base: changed,
       workers: process.env.RECENSE_TEST_WORKERS });
     for (const command of plan) {
@@ -525,6 +529,8 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
   delete env.RECENSE_GATE_CHANGED;
   delete env.RECENSE_GATE_NONCE;
   if (local) env.RECENSE_BOX = "0";
+  // A run meant for a box must not fall back to this machine, whatever box finds out after the probe.
+  else env.BOX_NO_LOCAL = "1";
   const child = spawn("bin/box", ["env", `RECENSE_GATE_NONCE=${nonce}`, ...command.argv.slice(2)], {
     stdio: ["inherit", "pipe", local ? "inherit" : "pipe"], env,
   });
