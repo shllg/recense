@@ -23,7 +23,8 @@ The manager sorts every finding before the orchestrator acts on it:
   failing check, or a "Done when" line the change does not meet;
 - **defect:** wrong or misleading text, a missing test for new behaviour, or another rule in
   `AGENTS.md` that the change breaks; a breach of `docs/react.md` is a defect; so is a UI or UX
-  problem the reviewer shows with measured evidence;
+  problem the reviewer shows with measured evidence, and a performance problem shown with a query
+  plan, a count, a size or a measured time;
 - **preference:** naming, structure, style or wording that is not wrong.
 
 The manager decides whether the change caused a finding: its lines are new or changed in the
@@ -45,7 +46,9 @@ It has a fresh Codex thread try to refute the finding. Only a confirmed false po
 ## Rounds
 
 - Commit before each round, so the reviewers read committed work and the log names that head.
-- **Round 1** reviews the whole change.
+- **Round 1** reviews the whole change. In `1` and `final`, `recense-opus-reviewer` always runs, and
+  `recense-performance-reviewer` runs when the change touches one of its paths in the manager's
+  file. In every other round, each of the two runs only for its own earlier findings.
 - The orchestrator fixes the manager's `fix` list in one batch, routing its `ui` fixes to
   `recense-ui-finisher` and `code` fixes to Codex, checking each finisher pass as `/e-work` step 2
   says. Commit code fixes first so each pass starts from a clean tree. Leave preferences as they

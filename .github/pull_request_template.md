@@ -8,8 +8,7 @@
 
 ## Evidence
 
-<!-- pnpm verify result. Tests added or changed. Reviewer verdicts: recense-reviewer, Codex review,
-     and recense-security-reviewer when triggered. -->
+<!-- pnpm verify result. Tests added or changed. The verdict of every reviewer that ran. -->
 
 ## Sync
 

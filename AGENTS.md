@@ -158,17 +158,16 @@ Each line prevents a real failure. "Before you touch" names the rule file with t
   scope.
 - **Codex unavailable** (sandbox, MCP, timeout, any error): a Sonnet sub-agent writes instead.
   Report that the fallback ran and why.
-- **Before "done":** `recense-review-manager` (Opus) runs every review. It picks the reviewers:
-  `recense-reviewer` (Sonnet) and a fresh read-only Codex review through `codex-agent` always;
-  `recense-security-reviewer` (Opus) when the change touches
-  auth, tokens, pairing or attach, owner isolation, rendering of agent content, the content
-  frames, hand-off, wait, take or claim, the MCP endpoint, CLI file or git access, a hook or rule
-  (`.claude/hooks/`, `.codex/`, CI, `.box.conf`, `bin/box`), a skill an agent follows from a link
-  (`docs/skills/`), the review guide (`.recense/review.md`) or dependencies;
-  `recense-react-reviewer` (Sonnet) when `apps/web/src` changed; `recense-architecture-reviewer` (Opus) when the structure moves. It checks
-  and confirms the findings, records bugs the change did not cause, and returns one list to fix.
-  Rounds with a fixed budget:
-  `.claude/rules/review-rounds.md`.
+- **Before "done":** `recense-review-manager` (Opus) runs every review and picks: `recense-reviewer`
+  (Sonnet) and a fresh read-only Codex review through `codex-agent` always; for a whole change
+  `recense-opus-reviewer` (Opus), and `recense-performance-reviewer` (Opus) when it touches the
+  database, server, core, web app or CLI code that reads diffs; `recense-security-reviewer` (Opus)
+  when the change touches auth, tokens, pairing or attach, owner isolation, rendering of agent
+  content, the content frames, hand-off, wait, take or claim, the MCP endpoint, CLI file or git
+  access, a hook or rule (`.claude/hooks/`, `.codex/`, CI, `.box.conf`, `bin/box`), a skill an agent
+  follows from a link (`docs/skills/`), the review guide (`.recense/review.md`) or dependencies;
+  `recense-react-reviewer` (Sonnet) when `apps/web/src` changed; `recense-architecture-reviewer`
+  (Opus) when the structure moves. Rounds: `.claude/rules/review-rounds.md`.
 - Every sub-agent dispatch names its model. `.claude/hooks/enforce-subagent-model.sh` blocks a
   mismatch.
 - The owner approves each new dependency.

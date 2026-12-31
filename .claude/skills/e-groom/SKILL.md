@@ -40,7 +40,7 @@ description: Walk the code a few files per pass and record confirmed findings lo
    wrong docs or comments, missing tests on risky logic, dead code, and breaches of `docs/react.md`
    (and `docs/ui.md` once it exists). It returns one JSON array of
    `{path, line, kind, title, detail, why}`. The registry kinds are `bug`, `defect`, `test`, `docs`,
-   `ux`, `react-perf`, `react-style`, `architecture` and `security`.
+   `ux`, `performance`, `react-perf`, `react-style`, `architecture` and `security`.
    When Codex cannot run, dispatch `recense-reviewer` with `model: "sonnet"`, read-only, with the
    same commission as a stand-in. Say that the stand-in ran and why in the report.
 6. Write the returned array, unchanged, with the Write tool to a new file in the temporary

@@ -65,6 +65,24 @@ For a full round, or `owner-check` over the owner's fix range only, pick:
   `git diff --name-status <range>`. Very large means more than 2,000 changed lines outside tests,
   fixtures, lockfiles and `docs/vendor/`. Far past the usual size means a non-test source file
   that ends above 800 lines or grows by more than 300 lines in the range.
+- `recense-opus-reviewer` in every full round.
+- `recense-performance-reviewer` in a full round when the range changes a file of one of these
+  paths:
+  - database: `apps/recense/src/db/`, `apps/recense/drizzle/`
+  - server: `apps/recense/src/server/`, `apps/recense/src/store/`, `apps/recense/src/mcp/`,
+    `packages/contract/src/`
+  - core: `packages/core/src/`
+  - web app: `apps/web/`
+  - CLI code that reads diffs: `apps/recense/src/cli/git.ts`, `apps/recense/src/cli/publish/`,
+    `apps/recense/src/cli/direct/`, `apps/recense/src/cli/attach/`,
+    `apps/recense/src/cli/commands/prepare.ts`, `apps/recense/src/cli/commands/publish.ts`,
+    `apps/recense/src/cli/commands/opinion.ts`
+
+  Tests, fixtures and `apps/web/bundle-budget.json` do not count.
+
+For these two, only `1` and `final` are full rounds. In `check-1` and `extra-<n>`, run each only
+when one of its own earlier findings is under check, and only for those findings, also when the
+range holds other changes. `owner-check` runs neither.
 
 For `check-1` and `extra-<n>`, pick the `reviewers` of the earlier findings under
 check in `.wt/review-findings.json` only when the range holds just fixes for those findings,
@@ -73,11 +91,13 @@ or PR-thread fixes), or no earlier finding is under check, pick as for a full ro
 range only. `owner-check` reviews the owner's fixes, not earlier manager findings. The `codex`
 reviewer uses `codex-agent`.
 
-Dispatch only `recense-reviewer`, `recense-security-reviewer`, `recense-react-reviewer`,
-`recense-architecture-reviewer` and `codex-agent`. Never dispatch another agent type.
+Dispatch only `recense-reviewer`, `recense-opus-reviewer`, `recense-performance-reviewer`,
+`recense-security-reviewer`, `recense-react-reviewer`, `recense-architecture-reviewer` and
+`codex-agent`. Never dispatch another agent type.
 Dispatch the picked reviewers in parallel, in one message. Name the model on every dispatch:
 `sonnet` for `recense-reviewer`, `recense-react-reviewer` and `codex-agent`; `opus` for
-`recense-security-reviewer` and `recense-architecture-reviewer`. The model hook blocks a missing pin.
+`recense-opus-reviewer`, `recense-performance-reviewer`, `recense-security-reviewer` and
+`recense-architecture-reviewer`. The model hook blocks a missing pin.
 Give each the task, range and round. They read `git diff <range>` and the files themselves.
 Never pass the author's summary or a description of a fix. Use `codex-agent`'s review shape for
 Codex. In a check of earlier findings, give each reviewer every instance of each finding under check
@@ -89,7 +109,8 @@ in a second wave before judging.
 Whatever the round's name, check every reviewer picked as for a full round, including the Codex
 stand-in. The `Rules checked:` line must name `AGENTS.md` and every `.claude/rules/` file whose
 `paths:` match a changed file that reviewer covers. `recense-react-reviewer` covers only
-`apps/web/src`. If the line is missing or incomplete, dispatch that reviewer once more to apply
+`apps/web/src`, and `recense-performance-reviewer` only the paths listed for it above. If the line
+is missing or incomplete, dispatch that reviewer once more to apply
 only the rules it missed. A missing line counts as missing all required files. Name each missed
 file. Tell the reviewer to read files gone from the checkout with `git show origin/main:<file>`.
 If the retry fails or the two lines together still omit a required file, list the reviewer in
@@ -123,7 +144,7 @@ refutes or drops a Claude finding.
    "Done when" counts as caused. A reviewer's "in-change yes" or "in-change no" is a hint; you decide.
 3. Confirm every blocking finding with the other vendor. A Codex finding goes to a fresh
    `recense-reviewer` dispatch (`model: "sonnet"`) in its confirm form. A Claude finding, from any
-   of the four reviewers, goes to a fresh read-only Codex thread through `codex-agent`
+   Claude reviewer, goes to a fresh read-only Codex thread through `codex-agent`
    (`model: "sonnet"`) in its review-confirm shape. Confirm a defect when unsure. Drop and count
    findings confirmed false; a reviewer that cannot run is not a failed confirmation.
 4. Classify what the change caused as blocking, defect or preference, as `review-rounds.md`
@@ -136,6 +157,11 @@ refutes or drops a Claude finding.
    (one a reviewer calls a security issue, or any from `recense-security-reviewer`) is never a preference
    and is recorded with kind `security`. A UI or UX defect the change did not cause is recorded with
    kind `ux`.
+   A performance problem is at least a defect when its reviewer names the evidence: a query plan, a
+   count, a size or a measured time. Without evidence, it is a preference, unless it is a bug or a
+   security finding. A breach of `docs/react.md` needs no measurement. A performance problem the
+   change did not cause is recorded with kind `performance`, and a breach of a performance rule in
+   `docs/react.md` with kind `react-perf`.
    Every `recense-security-reviewer` finding is at least a defect. For what the change did not cause,
    record a bug or defect below, list an idea as a follow-up for the PR body, and drop code style or
    cleanup that no written rule asks for. A security finding (kind `security` or any finding from
@@ -207,8 +233,8 @@ are written as `\n`, never raw. Never put finding text anywhere else on a comman
 - `title`: one line, at most 120 characters.
 - `detail`: required, 1 to 4000 characters; newlines allowed, encoded as `\n`.
 - `path`: repository-relative and tracked at HEAD; `line`: the line of the finding.
-- `kind`: `bug`, `defect`, `test`, `docs`, `ux`, `react-perf`, `react-style`, `architecture` or
-  `security`.
+- `kind`: `bug`, `defect`, `test`, `docs`, `ux`, `performance`, `react-perf`, `react-style`,
+  `architecture` or `security`.
 - `rule`: optional, lowercase letters, digits and dashes, at most 80 characters, such as a
   `docs/react.md` id.
 - `severity`: `high`, `medium` or `low`.

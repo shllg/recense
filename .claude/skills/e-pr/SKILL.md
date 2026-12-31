@@ -93,9 +93,8 @@ A findings bundle PR has no `Closes` line or closing reference anywhere in its t
   "Follow-ups", one line each. They become issues only through the owner.
 - Not changed: findings left as they are under `.claude/rules/review-rounds.md`, listed under
   the Summary as "Not changed", one line each with the reason.
-- Evidence: the `pnpm gate` result, the tests added or changed, the reviewer verdicts
-  (`recense-reviewer`, the Codex review, and `recense-security-reviewer` when it ran), and the review
-  rounds used.
+- Evidence: the `pnpm gate` result, the tests added or changed, the verdict of every reviewer that
+  ran, and the review rounds used.
 - Sync: the `Sync:` trailers of the branch's commits, or "No shared surface touched."
 
 Collect the trailers with `git log origin/main..HEAD --format=%B` and keep each distinct one.

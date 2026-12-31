@@ -87,6 +87,8 @@ test("each agent uses its assigned model", () => {
   for (const [name, model] of Object.entries({
     "recense-review-manager": "opus",
     "recense-reviewer": "sonnet",
+    "recense-opus-reviewer": "opus",
+    "recense-performance-reviewer": "opus",
     "recense-ui-finisher": "sonnet",
     "recense-security-reviewer": "opus",
     "recense-react-reviewer": "sonnet",
@@ -199,6 +201,8 @@ test("rule files list every path the AGENTS.md table names for them", () => {
 const reviewAgents = [
   "recense-review-manager",
   "recense-reviewer",
+  "recense-opus-reviewer",
+  "recense-performance-reviewer",
   "recense-security-reviewer",
   "recense-react-reviewer",
   "recense-architecture-reviewer",
@@ -213,6 +217,79 @@ test("agents use the exact git grep pattern for rule paths", () => {
       `${name} must use git grep with ${pattern}`,
     );
   }
+});
+
+function agentWords(name: string) {
+  const agent = agents.get(name);
+  assert.ok(agent, `${name} must exist`);
+  return agent.body.replace(/\s+/g, " ");
+}
+
+const reviewRounds = readFileSync(path.join(root, ".claude", "rules", "review-rounds.md"), "utf8")
+  .replace(/\s+/g, " ");
+
+test("every reviewer is named where the manager and AGENTS.md pick it", () => {
+  const beforeDone = readFileSync(path.join(root, "AGENTS.md"), "utf8")
+    .match(/^- \*\*Before "done":\*\*.*(?:\r?\n +.+)*/m)?.[0]
+    .replace(/\s+/g, " ");
+  assert.ok(beforeDone, 'AGENTS.md must have a Before "done" bullet');
+  const manager = agentWords("recense-review-manager");
+  const dispatch = manager.match(/Dispatch only [^.]+\. Never dispatch another agent type\./)?.[0];
+  const models = manager.match(/Name the model on every dispatch: ([^.]+)\./)?.[1];
+  assert.ok(dispatch, "the manager must list the allowed agents");
+  assert.ok(models, "the manager must assign models");
+  const groups = models.split("; ");
+  for (const [name, { fields }] of agents) {
+    if (!name.endsWith("-reviewer")) continue;
+    const reviewer = `\`${name}\``;
+    assert.ok(beforeDone.includes(reviewer), `AGENTS.md must name ${name}`);
+    assert.ok(dispatch.includes(reviewer), `the manager must allow ${name}`);
+    const model = fields.get("model")?.[0];
+    assert.ok(
+      groups.some((group) => group.startsWith(`\`${model}\` for `) && group.includes(reviewer)),
+      `the manager must use ${model} for ${name}`,
+    );
+  }
+});
+
+test("the Opus and the performance reviewer run in whole-change rounds only", () => {
+  const manager = agentWords("recense-review-manager");
+  assert.ok(manager.includes("`recense-opus-reviewer` in every full round."));
+  assert.ok(manager.includes("For these two, only `1` and `final` are full rounds."));
+  assert.ok(reviewRounds.includes("each of the two runs only for its own earlier findings"));
+});
+
+test("every path that starts the performance reviewer exists", () => {
+  const bullet = agents.get("recense-review-manager")?.body
+    .match(/^- `recense-performance-reviewer` .*(?:\n +.+)*/m)?.[0]
+    .replace(/\s+/g, " ");
+  assert.ok(bullet, "the manager must list performance review paths");
+  const paths = (bullet.match(/`(?:apps|packages)\/[^`]+`/g) ?? []).map((s) => s.slice(1, -1));
+  assert.ok(paths.length >= 10, `checked only ${paths.length} performance review paths`);
+  for (const file of paths) {
+    const entry = statSync(path.join(root, file), { throwIfNoEntry: false });
+    assert.ok(file.endsWith("/") ? entry?.isDirectory() : entry?.isFile(), file);
+  }
+});
+
+test("a performance finding without evidence is a preference", () => {
+  const reviewer = agentWords("recense-performance-reviewer");
+  for (const evidence of ["a query plan", "a count", "a size", "a measured time"]) {
+    assert.ok(reviewer.includes(`- ${evidence}:`), evidence);
+  }
+  assert.ok(reviewer.includes("call the finding a preference, unless it is a bug"));
+  const manager = agentWords("recense-review-manager");
+  assert.ok(
+    manager.includes(
+      "Without evidence, it is a preference, unless it is a bug or a security finding.",
+    ),
+  );
+  assert.ok(manager.includes("recorded with kind `performance`"));
+  assert.ok(
+    reviewRounds.includes(
+      "a performance problem shown with a query plan, a count, a size or a measured time",
+    ),
+  );
 });
 
 test("the review manager reads its policies from origin/main", () => {
@@ -269,6 +346,8 @@ test("the outside reader and its checklist count both paths of a rename", () => 
 test("reviewers cannot edit files or dispatch agents", () => {
   for (const name of [
     "recense-reviewer",
+    "recense-opus-reviewer",
+    "recense-performance-reviewer",
     "recense-security-reviewer",
     "recense-react-reviewer",
     "recense-architecture-reviewer",
@@ -320,6 +399,8 @@ test("reviewers and the outside reader have exactly their assigned tools", () =>
   const local = ["Read", "Grep", "Glob", "Bash"];
   for (const [name, expected] of Object.entries({
     "recense-reviewer": local,
+    "recense-opus-reviewer": local,
+    "recense-performance-reviewer": local,
     "recense-react-reviewer": local,
     "recense-architecture-reviewer": local,
     "recense-security-reviewer": [
