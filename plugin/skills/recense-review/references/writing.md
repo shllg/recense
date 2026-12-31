@@ -331,10 +331,16 @@ and after, plus a few sample rows.
 
 Write one line per item in `needsYou`, at most four:
 
-- Decide (`decide`): a choice only the reviewer can make.
+- Decide (`decide`): a choice only the reviewer can make, written as the option you propose.
 - Accept (`accept`): a risk or trade-off the reviewer takes on knowingly.
 - Confirm drift (`confirm-drift`): a departure from the request that needs a yes.
-- Answer (`answer`): a question the work waits on.
+- Answer (`answer`): a question the work waits on that accept or decline cannot settle.
+
+The reviewer answers in the row: Accept or Decline on the first three kinds, written text on an
+Answer. So make each of the three one proposal that stands alone, such as "Run it in the nightly
+window.", not "In the nightly window, or now?". Name the alternative in `decisions`.
+In a later revision, carry a row that is still open over word for word: an unsent answer stays
+only while the text is the same.
 
 Name the topic slug when the item belongs to one. Use `[]` when nothing needs the reviewer.
 Write it only with first-hand intent, alongside `decisions`; with `decisions: null`, leave it out.
@@ -395,7 +401,7 @@ These cases are synthetic. Each shows a topic, the brief's lines and its proof.
   summing to 48,113,902.17. After: the same rows, summing to 4,811,390,217 cents. Five sample
   rows match to the cent.
 - `notChecked`: the run time on the live table under load; a long lock could block new invoices.
-- `needsYou`: `[{ "kind": "decide", "text": "Run it in the nightly window, or now with a short lock?" }]`
+- `needsYou`: `[{ "kind": "decide", "text": "Run it in the nightly window, not now with a short lock." }]`
 
 ## Intent reviews
 

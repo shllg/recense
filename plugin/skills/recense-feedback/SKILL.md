@@ -27,7 +27,7 @@ Run:
 find "<folder>" -maxdepth 0 -type d -user "$(id -u)" -perm 700
 ```
 
-Reuse it only when this command prints the folder path. GNU and BSD `find` check its owner and exact mode 0700.
+Reuse it only when this command prints the folder path.
 The `-type d` check excludes symlinks. Keep `review.json`, saved wait output and reply body files in that verified folder.
 If the check fails or prints nothing, tell the user its literal path and that its saved results were not read.
 Then create a new folder with the command below.
@@ -43,7 +43,7 @@ review_dir=$(mktemp -d "${TMPDIR:-/tmp}/recense-review.XXXXXX")
 printf '%s\n' "$review_dir"
 ```
 
-This POSIX command creates a unique mode-0700 folder with GNU and BSD `mktemp`. On Windows,
+This creates a unique mode-0700 folder. On Windows,
 use an equivalent private, unique folder in the user's temporary directory.
 Report the literal folder path with the review id; shell variables do not survive between tool calls.
 Replace `<review-folder>` below with that literal path. Never read or write a manifest, hand-off
@@ -52,10 +52,9 @@ publish themselves under Other changes. Check the folder again before reusing it
 
 Use a review folder from one session at a time.
 A second session on the same review creates its own folder only after the first has stopped.
-Nothing enforces this rule.
 Any session may read saved wait output after the folder passes the check.
 Before reading saved results and before every `recense wait` or `recense feedback`, run this GNU or BSD `find` check.
-Write the literal path without a trailing slash; a trailing slash makes `find` follow a symlink.
+Write the literal path without a trailing slash, as above.
 
 ```sh
 find "<review-folder>" -mindepth 1 -maxdepth 1 \( ! -user "$(id -u)" -o ! -type f \)
@@ -63,7 +62,6 @@ find "<review-folder>" -mindepth 1 -maxdepth 1 \( ! -user "$(id -u)" -o ! -type 
 
 It prints every entry this user does not own and every entry that is not a regular file.
 If it prints anything, tell the user each name, take no new hand-off in this folder, and stop.
-The folder is no longer private.
 Otherwise, list saved results and the handled record with GNU or BSD `find`, again without a trailing slash:
 
 ```sh
@@ -79,7 +77,7 @@ find "<review-folder>" -maxdepth 1 -type f -user "$(id -u)" -name wait.json
 ```
 
 Use the literal path without a trailing slash here too. Read legacy `wait.json` only if this command prints it.
-Otherwise, if it exists, do not read it and tell the user its name.
+If it exists unprinted, tell the user its name.
 Never delete a saved file you did not see fail.
 When listing, skip a `wait-*.json` that is empty or not complete JSON.
 A wait may still be writing it, in this session or another.
@@ -87,10 +85,10 @@ Do not read or delete it; list it again later.
 Tell the user its name if it stays empty after the waits you started have finished.
 Apply the same rule to legacy `wait.json`.
 Before running `recense wait` or `recense feedback`, handle every saved `go` whose `deliveryId` is absent from `handled.txt`.
-Handle them oldest first: legacy `wait.json` first, then timestamped names in plain `ls` order (text order is time order).
+Handle them oldest first: legacy `wait.json` first, then timestamped names in plain `ls` order.
 If `handled.txt` is absent, no deliveries are recorded as handled.
 Check comment ids and earlier outcomes; repeat a reply rather than skip one when resuming partly handled feedback.
-The CLI confirms receipt only after the full JSON is written; a confirmed hand-off will not be offered again.
+A confirmed hand-off is not offered again.
 
 Save each new `recense wait` or `recense feedback` result with `--save "<review-folder>"`.
 recense writes it as `wait-<UTC time>.json` in that folder, with mode 0600, and never replaces an existing file.
@@ -114,7 +112,7 @@ After reading a `pending` result, delete that file; only `go`, `approve` and `cl
 `pending` means no hand-off is waiting now; wait again while the session can stay active.
 If the session must end, tell the user the review id and literal folder path.
 The recense-feedback skill continues from them.
-For a new or saved `approve`, report the approved revision, append its `deliveryId` to `handled.txt` as below, and stop.
+For a new or saved `approve`, report the approved revision and its `answers`, append its `deliveryId` to `handled.txt` as below, and stop.
 
 `closed` means the reviewer retired or snoozed the review. Save and confirm it like `approve`, record its `deliveryId` as below, and never start another wait after it.
 
@@ -168,12 +166,12 @@ recense reply <comment-id> --status fixed --body "The retry now stops when its b
 recense reply <comment-id> --status explained --body-file "<review-folder>/reply.md"
 ```
 
-A `not_found` from `recense reply` usually means a thread id was passed. Use the comment's `id` from the hand-off.
+`not_found` usually means a thread id was passed; use the comment's `id`.
 
 Write reply body files as `.md` files only in that folder, or use `--body-file -` to read the reply from stdin.
-Replies render as Markdown: lists, `code`, fenced code and links work. Write Markdown, not HTML, because most HTML is removed.
+Replies render as Markdown: lists, `code`, fenced code and links work. Most HTML is removed.
 When you name an issue or pull request, write its full URL, or `#123` when the review has a
-repository address, so the reviewer can open it.
+repository address.
 
 Write replies and writeup text as [the writing reference](../recense-review/references/writing.md)
 says. Give a short summary in the conversation too, grouped by outcome. If a request says "explain
@@ -207,6 +205,13 @@ For `one`, `many` or `yes-no`, a note with no choices means none of the options 
 the question changed or went away after the reviewer answered. Read the answer against its own
 `prompt` and labels. If the question changed or a choice was dropped, confirm the answer in
 the next round before acting on it.
+
+An answer with `needsYou` is for a Needs you row; `prompt` is the row's text.
+`yes` (Accept): go ahead as proposed. `no` (Decline): do not, and follow the `note`.
+On a row, a note alone is a comment, not a decision. An `answer` row has only the `note`.
+An `approve` may list `answers`: rows accepted with the approval. They take no reply.
+In the next revision, drop settled rows from `needsYou` and put each outcome in `decisions`.
+Keep an open row's text word for word, or its unsent answer is set aside.
 
 An Ask uses `fix-clear`. Reply to each answer by comment `id`. Use `fixed` if acted on, `held` for follow-ups.
 For a review or pub, follow its requested mode.
@@ -264,7 +269,7 @@ recense publish --manifest "<review-folder>/review.json" --review <review-id>
 ```
 
 Report the new revision and URL, plus any docs that failed to render. With no changes, including
-`explain` mode, the replies suffice; do not publish an identical revision.
+`explain` mode, do not publish an identical revision.
 After the last reply of a `go` and any new revision, append its `deliveryId` as one line to the handled record.
 After reporting an `approve` or `closed`, append its `deliveryId` the same way before stopping.
 Replace `<deliveryId>` with that result's field. Use the verified `handled.txt`, or create it if absent:
@@ -273,7 +278,7 @@ Replace `<deliveryId>` with that result's field. Use the verified `handled.txt`,
 (set +C; umask 077; printf '%s\n' '<deliveryId>' >> "<review-folder>/handled.txt")
 ```
 
-The subshell lets zsh append to a missing `handled.txt` and gives a new record mode 0600.
+Keep the subshell: it gives a new record mode 0600.
 A saved result whose `deliveryId` is listed there is handled. Keep the original JSON intact.
 Before waiting again, repeat the folder-entry check and ownership listing above, then handle every remaining saved `go` oldest first.
 Save the next result with:
@@ -299,8 +304,7 @@ When the command ends, read its output first: the exit code, any error line and 
 
 On success, repeat the folder-entry check and ownership listing, then read the file you just wrote before acting. Repeat on `go`.
 On `pending`, delete that file, then wait again while the session can stay active.
-If the session must end, tell the user the review id and literal folder path.
-The recense-feedback skill continues from them.
+If the session must end, tell the user the review id and folder path as above.
 On `approve`, report the approved revision and outcomes, record its `deliveryId` as above, and stop.
 On `closed`, record its `deliveryId` as above, tell the user as the `closed` rules above say, and stop.
 On a non-zero exit, report the error line and stop the loop.
