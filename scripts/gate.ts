@@ -409,28 +409,32 @@ export function boxSkipReason(cwd = process.cwd()): string | undefined {
   }
 }
 
-type Route = { remote: boolean } | { refused: string; code: number };
+type Route = { remote: true } | { remote: false; why: string } | { refused: string; code: number };
 
-// Tests run on a box wherever this device has one set up. They run here only when box itself would:
-// without a recense box config or an AWS profile. RECENSE_GATE_LOCAL=1 is the owner's switch.
+// Tests run on a box wherever this device has one set up. They run here only without a recense box
+// config or an AWS profile, and RECENSE_GATE_LOCAL=1 is the owner's switch.
 function boxRoute(): Route {
-  if (process.env.RECENSE_GATE_LOCAL === "1") {
-    console.log("gate: RECENSE_GATE_LOCAL=1; running the tests here");
-    return { remote: false };
-  }
+  if (process.env.RECENSE_GATE_LOCAL === "1") return { remote: false, why: "RECENSE_GATE_LOCAL=1" };
   const refused = (reason: string, code = 69) => ({ refused: reason, code });
   const check = run(boxCheck);
   if (check === 1) {
     const config = join(process.env.XDG_CONFIG_HOME || join(process.env.HOME ?? "", ".config"), "box", "recense.conf");
-    if (entry(config) === "missing") return { remote: false };
+    if (entry(config) === "missing") return { remote: false, why: "this device has no recense box config" };
     return refused(process.env.RECENSE_BOX === "0" ? "RECENSE_BOX=0 turns the box off; unset it"
       : "box is not on PATH; add it and rerun");
   }
   if (check !== 0) return refused("bin/box --check failed", check);
-  const status = spawnSync("bin/box", ["status"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-  const [, route, why] = /^routing:\s+(\w+)(?: \((.*)\))?/m.exec(status.stdout ?? "") ?? [];
+  const status = spawnSync("bin/box", ["status"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).stdout ?? "";
+  const [, route, why] = /^routing:\s+(\w+)(?: \((.*)\))?/m.exec(status) ?? [];
   if (route === "REMOTE") return { remote: true };
-  if (route === "LOCAL" && why?.startsWith("no AWS profile ")) return { remote: false };
+  // box reports whether it is enabled before it looks for the profile, so read the profile line too.
+  // BLOCKED is the device forbidding local runs.
+  const profile = /^profile:\s+(\S+) \(missing\)$/m.exec(status)?.[1];
+  if (route === "LOCAL" && profile !== undefined) {
+    // box also calls the profile missing when it cannot run aws at all.
+    if (spawnSync("aws", ["--version"], { stdio: "ignore" }).error) return refused("the aws command is not on PATH; add it and rerun");
+    return { remote: false, why: `this device has no AWS profile ${profile}` };
+  }
   return refused(`box would not use a box: ${why ?? "box status named no routing"}; fix that (see box status)`);
 }
 
@@ -670,7 +674,10 @@ async function main(options: Options): Promise<number> {
           console.error(`gate: ${route.refused}; no tests run here`);
           return failed(red(step, route.code));
         }
-        if (!route.remote) continue;
+        if (!route.remote) {
+          console.log(`gate: running the tests here: ${route.why}`);
+          continue;
+        }
         const skip = boxSkipReason() ?? (head ? undefined : "HEAD has no commit");
         if (skip || !head) {
           console.error(`gate: the box cannot take this tree: ${skip}; ${skipFix(skip ?? "")}. No tests run here`);

@@ -481,7 +481,9 @@ function dispatcherFixture(t: TestContext, boxRecipe = recipe) {
   symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(source.cwd, "scripts"), "dir");
   writeFileSync(join(source.cwd, "bin/box"), `#!/bin/sh
 if [ "$1" = --check ]; then echo probe >> steps; exit "\${PROBE:-0}"; fi
-if [ "$1" = status ]; then echo "routing:  \${ROUTING:-REMOTE (AWS box leased per run)}"; exit 0; fi
+if [ "$1" = status ]; then
+  echo "profile:  boxes (\${PROFILE:-present})"; echo "routing:  \${ROUTING:-REMOTE (AWS box leased per run)}"; exit 0
+fi
 for arg do
   case "$arg" in RECENSE_GATE_NONCE=*) nonce=\${arg#*=};; esac
 done
@@ -716,17 +718,45 @@ test("a device with a box set up never runs the tests here, unless the owner's s
   writeFileSync(join(gate.cwd, "new-file"), "local change\n");
   const owner = gate.run(["--force"], { ...config, RECENSE_GATE_LOCAL: "1", ROUTING: "BLOCKED (rsync missing)" });
   assert.equal(owner.status, 0, owner.stderr);
-  assert(owner.stdout.includes("gate: RECENSE_GATE_LOCAL=1; running the tests here\n"));
+  assert(owner.stdout.includes("gate: running the tests here: RECENSE_GATE_LOCAL=1\n"));
   assert.match(dispatched(gate).join("\n"), /^local \S+$/);
 });
 
-test("a device without a box config or without an AWS profile runs the tests here", (t) => {
-  for (const env of [{ PROBE: "1" }, { ROUTING: "LOCAL (no AWS profile boxes)" }]) {
+test("a device without a box config or without an AWS profile runs the tests here and says why", (t) => {
+  const noProfile = "this device has no AWS profile boxes";
+  for (const [env, why] of [
+    [{ PROBE: "1" }, "this device has no recense box config"],
+    [{ PROFILE: "missing", ROUTING: "LOCAL (no AWS profile boxes)" }, noProfile],
+    [{ PROFILE: "missing", ROUTING: "LOCAL (recense not enabled on this machine (run box up))" }, noProfile],
+  ] as const) {
     const gate = dispatcherFixture(t);
+    writeFileSync(join(gate.cwd, "bin/aws"), "#!/bin/sh\n", { mode: 0o755 });
     const result = gate.run([], env);
     assert.equal(result.status, 0, result.stderr);
+    assert(result.stdout.includes(`gate: running the tests here: ${why}\n`), result.stdout);
     assert.match(dispatched(gate).join("\n"), /^local \S+$/);
     assert(!existsSync(join(gate.cwd, ".gate")));
+  }
+});
+
+test("a missing aws command or a device that forbids local runs is not read as no AWS profile", (t) => {
+  const gate = dispatcherFixture(t);
+  // Only the tools the gate needs before the refusal, and no aws.
+  const tools = mkdtempSync(join(tmpdir(), "recense-gate-tools-"));
+  t.after(() => rmSync(tools, { recursive: true, force: true }));
+  for (const tool of ["git", "sh"]) {
+    symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(tools, tool));
+  }
+  for (const [env, reason] of [
+    [{ PATH: [join(gate.cwd, "bin"), tools].join(delimiter), PROFILE: "missing", ROUTING: "LOCAL (no AWS profile boxes)" },
+      "the aws command is not on PATH; add it and rerun"],
+    [{ PROFILE: "missing", ROUTING: "BLOCKED (no AWS profile boxes; BOX_NO_LOCAL)" },
+      "box would not use a box: no AWS profile boxes; BOX_NO_LOCAL; fix that (see box status)"],
+  ] as const) {
+    const result = gate.run(["--force"], env);
+    assert.equal(result.status, 69, result.stderr);
+    assert(result.stderr.includes(`gate: ${reason}; no tests run here\n`), result.stderr);
+    assert.deepEqual(dispatched(gate), []);
   }
 });
 
