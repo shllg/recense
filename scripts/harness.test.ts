@@ -281,6 +281,7 @@ test("product paths and their tooling exceptions are relative to the root", () =
 const always = ["bin/lib/wt/hygiene.test.ts", "scripts/polling-waits.test.ts"];
 const web = ["scripts/screenshots.test.ts", "scripts/check-bundle.test.ts"];
 const demo = "scripts/ui-demo.test.ts";
+const agentFiles = "scripts/agent-files.test.ts";
 const base = "abcdef0123";
 const select = (paths: string[]) => selectHarness({ RECENSE_HARNESS: "auto" }, { base, paths });
 
@@ -288,13 +289,13 @@ test("product changes run only checks that read those paths", () => {
   assert.deepEqual(select([]), { harness: always,
     line: `harness: 2 of ${harnessFiles.length} files (product changes only since abcdef0; RECENSE_HARNESS=all runs every file)` });
   assert.deepEqual(select(["docs/file.md", "README.md", "sync/new"]).harness, always);
-  assert.deepEqual(select(["apps/recense/cli.ts"]).harness, [...always, demo]);
-  assert.deepEqual(select(["packages/core/file.ts"]).harness, [...always, demo, "scripts/screenshots.test.ts"]);
-  assert.deepEqual(select(["packages/contract/src/file.ts"]).harness, [...always, demo, "scripts/screenshots.test.ts"]);
-  assert.deepEqual(select(["apps/recense/src/state/paths.ts"]).harness, [...always, demo, "scripts/screenshots.test.ts"]);
-  assert.deepEqual(select(["apps/web/src/view.tsx"]).harness, [...always, ...web]);
+  assert.deepEqual(select(["apps/recense/cli.ts"]).harness, [...always, demo, agentFiles]);
+  assert.deepEqual(select(["packages/core/file.ts"]).harness, [...always, demo, "scripts/screenshots.test.ts", agentFiles]);
+  assert.deepEqual(select(["packages/contract/src/file.ts"]).harness, [...always, demo, "scripts/screenshots.test.ts", agentFiles]);
+  assert.deepEqual(select(["apps/recense/src/state/paths.ts"]).harness, [...always, demo, "scripts/screenshots.test.ts", agentFiles]);
+  assert.deepEqual(select(["apps/web/src/view.tsx"]).harness, [...always, ...web, agentFiles]);
   assert.deepEqual(select(["packages/core/file.ts", "apps/web/src/fonts/file"]).harness,
-    [...always, demo, ...web, "scripts/check-public.test.ts"]);
+    [...always, demo, ...web, "scripts/check-public.test.ts", agentFiles]);
 });
 
 test("tooling and failed git lookups select every file with a reason", () => {
