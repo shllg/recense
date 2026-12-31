@@ -24,6 +24,14 @@ sources to workspace consumers. Vite builds the browser app first; esbuild bundl
 as Node 24 ESM, then copies the browser output into `apps/recense/dist/web`. The runtime requires
 Node >=24.18.0; SQLite warning behavior has been verified on Node 24.18.0 and 26.12.0.
 
+`@recense/contract/rules` is the contract's entry without zod. It exports the plain functions and
+constants behind some of the schemas, such as the path, color and frame message rules. The script
+recense adds to HTML docs (the bridge, `apps/recense/src/server/content/bridge/`) checks messages
+with them, so both sides apply the same rules. Bridge code imports values from the contract only
+through this entry; types may come from `@recense/contract`. No module that `rules.ts` exports may
+import zod: the bridge build fails when anything from `node_modules` enters the script. Core and
+the web app also use this entry when they need a rule without its schema.
+
 ## The main checkout's `.wt` folder
 
 `.wt/` is gitignored. Each worktree's own `.wt` holds that worktree's state, which `bin/wt setup`

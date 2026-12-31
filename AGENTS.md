@@ -30,7 +30,8 @@ the plan; do not invent work.
 - `docs/skills/`: skills an agent reads from a link (the theme skill); never installed, and neither
   the plugin nor the npm package ships them.
 - `packages/contract`: zod schemas for the API, the review manifest, file roles and capabilities,
-  and the pure rules both apps apply to them, such as item search and view matching.
+  and the pure rules both apps apply to them, such as item search and view matching. The HTML doc
+  bridge imports contract values only from the zod-free entry, `@recense/contract/rules`.
 - `packages/core`: pure logic (Markdown to safe blocks, block ids, placing comments, topics). No
   Node-only and no browser-only API; WebCrypto is fine.
 - `bin/`: `bin/wt`, the worktree and pull-request lifecycle CLI (node only, no dependencies, tests
