@@ -199,7 +199,7 @@ function checkSentCommits(cwd: string, head: string): void {
   const known = spawnSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd, stdio: "ignore" }).status === 0;
   const { hits } = checkPublic({ cwd, root: repo.mainRoot, requireTerms: true,
     commits: known ? `${ref}..${head}` : `${head}^!`, identities: true });
-  if (hits.length) throw new Error(`${hits.join("\n")}\ngate: check:public refuses commits that would go to a box; fix them`);
+  if (hits.length) throw new Error(`check:public refuses commits that would go to a box:\n${hits.join("\n")}`);
 }
 
 /** Writes .gate/head.pack and returns the base it packed with HEAD, if any. */
@@ -447,8 +447,7 @@ function boxRoute(): Route {
   if (check === 1) {
     const config = join(process.env.XDG_CONFIG_HOME || join(process.env.HOME ?? "", ".config"), "box", "recense.conf");
     if (entry(config) === "missing") return { remote: false, why: "this device has no recense box config" };
-    return refused(process.env.RECENSE_BOX === "0" ? "RECENSE_BOX=0 turns the box off; unset it"
-      : "box is not on PATH; add it and rerun");
+    return refused(process.env.RECENSE_BOX === "0" ? "RECENSE_BOX=0 turns the box off" : "box is not on PATH");
   }
   if (check !== 0) return refused("bin/box --check failed", check);
   const status = spawnSync("bin/box", ["status"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).stdout ?? "";
@@ -460,39 +459,37 @@ function boxRoute(): Route {
   if (route === "LOCAL" && profile !== undefined) {
     // box also calls the profile missing when aws cannot run or cannot read it, so ask aws itself.
     const aws = spawnSync("aws", ["configure", "list-profiles"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-    if (aws.error) return refused("the aws command is not on PATH; add it and rerun");
-    if (aws.status !== 0) return refused("the aws command fails; fix it and rerun");
-    if (aws.stdout.split("\n").includes(profile)) return refused(`box cannot read the AWS profile ${profile}; fix it and rerun`);
+    if (aws.error) return refused("the aws command is not on PATH");
+    if (aws.status !== 0) return refused("the aws command fails");
+    if (aws.stdout.split("\n").includes(profile)) return refused(`box cannot read the AWS profile ${profile}`);
     return { remote: false, why: `this device has no AWS profile ${profile}` };
   }
-  return refused(`box would not use a box: ${why ?? "box status named no routing"}; fix that (see box status)`);
+  return refused(`box would not use a box: ${why ?? "box status named no routing"}`);
 }
 
-// Where a fix could destroy someone else's work or setup, the owner decides.
+// A refusal names the owner step unless it is listed here as a step an agent can do without touching
+// anyone else's work or setup. So a new refusal is the owner's until someone decides otherwise.
 const ownerStep = "run <main>/bin/wt notify blocked and report this reason";
-const ownFilesOnly = `only if you made it, else ${ownerStep}`;
 
-// What to do about a tree the box cannot take.
-function skipFix(reason: string): string {
+export function refusalStep(reason: string): string {
   if (reason === "HEAD moved during the run") return "rerun the gate at the new head";
-  if (reason === "the tree has uncommitted changes") return "commit or stash them";
-  if (reason.startsWith("a tracked file has an index flag")) return "clear it with git update-index --no-assume-unchanged or --no-skip-worktree";
-  if (reason.includes(".env files")) return ownerStep;
-  if (reason.includes("under plugin/")) return `remove it ${ownFilesOnly}`;
-  if (reason.endsWith("is ignored here but would be copied")) return `add the path to BOX_SYNC_EXCLUDE in .box.conf, or remove it ${ownFilesOnly}`;
-  if (reason.includes("not valid UTF-8")) return `rename or remove it ${ownFilesOnly}`;
-  return "fix .box.conf or the checkout";
+  if (reason === "the tree has uncommitted changes") return `commit your own changes; for any other, ${ownerStep}`;
+  if (reason.includes("under plugin/") || reason.endsWith("is ignored here but would be copied") || reason.includes("not valid UTF-8")) {
+    return `remove it only if you made it, else ${ownerStep}`;
+  }
+  if (reason === "the box refused this run" || reason === "the box gave no result twice") {
+    return `rerun the gate once later; if it happens again, ${ownerStep}`;
+  }
+  if (reason.startsWith("install failed")) return `fix what your own change broke, else ${ownerStep}`;
+  if (reason.endsWith("head.pack must be a regular file")) {
+    return `${ownerStep}, with the note that the device's recense.conf may lack BOX_SYNC_KEEP_IGNORED=".gate/head.pack"`;
+  }
+  return ownerStep;
 }
 
-// What to do about a box that could not set up its copy.
-function setupFix(reason: string): string {
-  if (reason.endsWith("head.pack must be a regular file")) {
-    return 'set BOX_SYNC_KEEP_IGNORED=".gate/head.pack" in ~/.config/box/recense.conf';
-  }
-  if (reason.includes("refusing to replace .git")) return ownerStep;
-  if (reason.includes("box ran the command in this checkout")) return "see box status";
-  if (reason === "pnpm missing") return ownerStep;
-  return "fix the error above and rerun";
+// Every red line of a run that no box took, or that must not go to one.
+function refuse(reason: string, shown = reason): void {
+  console.error(`gate: ${shown}; ${refusalStep(reason)}. No tests run here`);
 }
 
 function run(command: Command): number {
@@ -595,7 +592,7 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
       const refusal = /^not running locally \(BOX_NO_LOCAL\): (.+)$|^(.+); not running locally$/.exec(text);
       // A usage error ends with the usage text, which is not the reason.
       if (from === "box-aws") said.aws = text.startsWith("usage: ") ? said.aws : text;
-      else if (refusal) said.refusal = refusal[1] ?? refusal[2];
+      else if (refusal) said.refusal = refusal[1]?.replace(/; (?:add|fix|install|set|clear|start) [^;]*$/, "") ?? refusal[2];
       else if (!text.startsWith("routing to ")) said.box = text;
     });
   }
@@ -640,21 +637,21 @@ async function checkedHeavy(command: Command, local: boolean, head?: string, mai
   if (!local && lost(attempt)) {
     const changed = currentHead() === head ? boxSkipReason() : "HEAD moved during the run";
     if (changed) {
-      console.error(`gate: the box gave no result (exit ${attempt.code}) and ${changed}; ${skipFix(changed)}. No tests run here`);
+      refuse(changed, `the box gave no result (exit ${attempt.code}) and ${changed}`);
       return red("bin/box", attempt.code || 1);
     }
     console.log(`gate: the box gave no result (exit ${attempt.code}); running once more on a box`);
     attempt = await dispatch(sent, local);
     if (lost(attempt)) {
-      console.error(`gate: the box gave no result twice (exit ${attempt.code}: ${attempt.refusal ?? "no reason given"}); no tests run here, rerun later`);
+      refuse("the box gave no result twice", `the box gave no result twice (exit ${attempt.code}: ${attempt.refusal ?? "no reason given"})`);
       return red("bin/box", attempt.code || 1);
     }
   }
   if (attempt.result?.kind === "green" && attempt.code === 0) return;
   if (!local && (!attempt.result || attempt.result.kind === "unavailable")) {
     const said = attempt.refusal ?? "no reason given";
-    console.error(!attempt.result ? `gate: the box refused this run (${said}); no tests run here, rerun later`
-      : `gate: the box could not set up its copy (${attempt.result.reason}); no tests run here, ${setupFix(attempt.result.reason)}`);
+    if (!attempt.result) refuse("the box refused this run", `the box refused this run (${said})`);
+    else refuse(attempt.result.reason, `the box could not set up its copy (${attempt.result.reason})`);
     return red("bin/box", attempt.code || 1);
   }
   if (attempt.result?.kind === "unavailable" && attempt.result.reason.startsWith("prepare: ")) return red("prepare", attempt.code || 1);
@@ -712,7 +709,7 @@ async function main(options: Options): Promise<number> {
       if (command === boxCheck) {
         const route = boxRoute();
         if ("refused" in route) {
-          console.error(`gate: ${route.refused}; no tests run here`);
+          refuse(route.refused);
           return failed(red(step, route.code));
         }
         if (!route.remote) {
@@ -721,7 +718,7 @@ async function main(options: Options): Promise<number> {
         }
         const skip = boxSkipReason() ?? (!head ? "HEAD has no commit" : currentHead() === head ? undefined : "HEAD moved during the run");
         if (skip || !head) {
-          console.error(`gate: the box cannot take this tree: ${skip}; ${skipFix(skip ?? "")}. No tests run here`);
+          refuse(skip ?? "", `the box cannot take this tree: ${skip}`);
           return failed(red(step, 1));
         }
         // A quick gate's box needs the base its Vitest selection compares with.
@@ -736,13 +733,12 @@ async function main(options: Options): Promise<number> {
         }
         try {
           checkSentCommits(process.cwd(), head);
+          main = writeHeadPack(process.cwd(), head, main);
         } catch (error) {
-          let reason = (error as Error).message.replace(/\.$/, "");
-          if (reason.startsWith("a git identity with")) reason += ". Keep user.name and user.email in the global git config only";
-          console.error(`gate: ${reason}. No tests run here`);
+          // bin/wt's own messages go on to say what to remove. Keep what they found.
+          refuse((error as Error).message.replace(/\. (?:bin\/wt does not|Remove).*$/s, "").replace(/\.$/, ""));
           return failed(red(step, 1));
         }
-        main = writeHeadPack(process.cwd(), head, main);
         local = false;
       } else if (step === "bin/box") {
         const failure = await checkedHeavy(command, local, local ? undefined : head, main);

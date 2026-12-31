@@ -6,7 +6,7 @@ import { basename, delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { mainMergeBase } from "./check-bundle.ts";
-import { boxExcludes, boxSkipReason, canRecord, classifyCheckout, commandPlan, covers, parseArgs, validSha, writeHeadPack } from "./gate.ts";
+import { boxExcludes, boxSkipReason, canRecord, classifyCheckout, commandPlan, covers, parseArgs, validSha, refusalStep, writeHeadPack } from "./gate.ts";
 
 test("gate arguments default to full and distinguish the public and internal modes", () => {
   assert.deepEqual(parseArgs([]), { mode: "full", force: false, help: false });
@@ -406,7 +406,8 @@ test("nothing is packed for commits that a push would refuse", (t) => {
     assert(result.stderr.includes(reason), result.stderr);
     assert(result.stderr.includes("No tests run here"), result.stderr);
     assert(!result.stderr.includes(".."), result.stderr);
-    if (reason.startsWith("a git identity")) assert(result.stderr.includes("in the global git config only"), result.stderr);
+    assert(result.stderr.includes("; run <main>/bin/wt notify blocked and report this reason. No tests run here\n"), result.stderr);
+    assert.doesNotMatch(result.stderr, /Remove |remove |global git config/);
     assert.deepEqual(dispatched(gate), []);
     assert(!existsSync(join(gate.cwd, ".gate/head.pack")));
   }
@@ -657,7 +658,7 @@ test("a box that refuses the run makes both gates red with its reason and runs n
       const gate = dispatcherFixture(t);
       const result = gate.run(args, { REPLY: reply });
       assert.equal(result.status, 69, result.stderr);
-      assert(result.stderr.includes(`gate: the box refused this run (${reason}); no tests run here, rerun later\n`), result.stderr);
+      assert(result.stderr.includes(`gate: the box refused this run (${reason}); rerun the gate once later; if it happens again, run <main>/bin/wt notify blocked and report this reason. No tests run here\n`), result.stderr);
       assert.match(result.stderr, /gate: red (full|quick) at bin\/box \(exit 69\)/);
       assert(result.stderr.includes("; not running locally\n"), "the box's own lines still show");
       assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\n$/);
@@ -688,7 +689,7 @@ for (const [reply, exit, status] of [["missing", 0, 1], ["forged", 0, 1], ["dupl
       assert.equal(result.status, status, result.stderr);
       assert(result.stdout.includes(`gate: the box gave no result (exit ${exit}); running once more on a box\n`), result.stdout);
       assert(result.stderr.includes(`gate: the box gave no result twice (exit ${exit}: `), result.stderr);
-      assert(result.stderr.includes("); no tests run here, rerun later\n"));
+      assert(result.stderr.includes("); rerun the gate once later; if it happens again, run <main>/bin/wt notify blocked and report this reason. No tests run here\n"));
       const attempts = dispatched(gate);
       assert.equal(attempts.length, 2);
       assert(attempts.every((row) => row.startsWith("remote ")));
@@ -703,7 +704,7 @@ test("a refusal after an earlier result line is a refusal, unless the line's own
     const gate = dispatcherFixture(t);
     const result = gate.run(["--force"], { REPLY: reply });
     assert.equal(result.status, 69, result.stderr);
-    assert(result.stderr.includes("gate: the box refused this run (the account is at its box limit); no tests run here, rerun later\n"), result.stderr);
+    assert(result.stderr.includes("gate: the box refused this run (the account is at its box limit); rerun the gate once later; if it happens again, run <main>/bin/wt notify blocked and report this reason. No tests run here\n"), result.stderr);
     assert.match(result.stderr, /gate: red full at bin\/box \(exit 69\)/);
     assert.equal(dispatched(gate).length, 1);
     assert(!existsSync(gate.receiptPath));
@@ -725,7 +726,7 @@ test("a tree that changes during the first run is not sent a second time", (t) =
   const gate = dispatcherFixture(t);
   const result = gate.run(["--force"], { REPLY: "missing", DIRTY: "1" });
   assert.equal(result.status, 1, result.stderr);
-  assert(result.stderr.includes("gate: the box gave no result (exit 0) and the tree has uncommitted changes; commit or stash them. No tests run here\n"), result.stderr);
+  assert(result.stderr.includes("gate: the box gave no result (exit 0) and the tree has uncommitted changes; commit your own changes; for any other, run <main>/bin/wt notify blocked and report this reason. No tests run here\n"), result.stderr);
   assert.equal(dispatched(gate).length, 1);
   assertNoTests(gate);
 });
@@ -752,7 +753,7 @@ test("a box that cannot set up its copy makes both gates red with its reason", (
     const gate = dispatcherFixture(t);
     const result = gate.run(args, { REPLY: "unavailable" });
     assert.equal(result.status, 1, result.stderr);
-    assert(result.stderr.includes("gate: the box could not set up its copy (install failed); no tests run here, fix the error above and rerun\n"), result.stderr);
+    assert(result.stderr.includes("gate: the box could not set up its copy (install failed); fix what your own change broke, else run <main>/bin/wt notify blocked and report this reason. No tests run here\n"), result.stderr);
     assert.equal(dispatched(gate).length, 1);
     assertNoTests(gate);
   }
@@ -772,23 +773,23 @@ test("a box copy without the pack names the device setting that sends it", (t) =
   gate.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "stub");
   const result = gate.run(["--force"], { BOX_COPY: copy.cwd });
   assert.equal(result.status, 1, result.stderr);
-  assert(result.stderr.includes('.gate/head.pack must be a regular file); no tests run here, set BOX_SYNC_KEEP_IGNORED=".gate/head.pack" in ~/.config/box/recense.conf\n'), result.stderr);
+  assert(result.stderr.includes('.gate/head.pack must be a regular file); run <main>/bin/wt notify blocked and report this reason, with the note that the device\'s recense.conf may lack BOX_SYNC_KEEP_IGNORED=".gate/head.pack". No tests run here\n'), result.stderr);
 });
 
 test("a device with a box set up never runs the tests here, unless the owner's switch says so", (t) => {
   const gate = dispatcherFixture(t);
   const config = boxConfig(t);
   for (const [env, reason] of [
-    [{ PROBE: "1", RECENSE_BOX: "0" }, "RECENSE_BOX=0 turns the box off; unset it"],
-    [{ PROBE: "1" }, "box is not on PATH; add it and rerun"],
+    [{ PROBE: "1", RECENSE_BOX: "0" }, "RECENSE_BOX=0 turns the box off"],
+    [{ PROBE: "1" }, "box is not on PATH"],
     [{ ROUTING: "LOCAL (recense not enabled on this machine (run box up))" },
-      "box would not use a box: recense not enabled on this machine (run box up); fix that (see box status)"],
-    [{ ROUTING: "BLOCKED (rsync missing)" }, "box would not use a box: rsync missing; fix that (see box status)"],
+      "box would not use a box: recense not enabled on this machine (run box up)"],
+    [{ ROUTING: "BLOCKED (rsync missing)" }, "box would not use a box: rsync missing"],
   ] as const) {
     for (const args of [["--force"], ["--quick", "--force"]]) {
       const result = gate.run(args, { ...config, ...env });
       assert.equal(result.status, 69, result.stderr);
-      assert(result.stderr.includes(`gate: ${reason}; no tests run here\n`), result.stderr);
+      assert(result.stderr.includes(`gate: ${reason}; run <main>/bin/wt notify blocked and report this reason. No tests run here\n`), result.stderr);
       assert.deepEqual(dispatched(gate), []);
       assertNoTests(gate);
     }
@@ -831,16 +832,16 @@ test("a missing aws command or a device that forbids local runs is not read as n
   const withAws = { PATH: [broken, join(gate.cwd, "bin"), process.env.PATH].join(delimiter), PROFILE: "missing",
     ROUTING: "LOCAL (no AWS profile boxes)" };
   for (const [env, reason] of [
-    [{ ...withAws, AWS_REPLY: "fails" }, "the aws command fails; fix it and rerun"],
-    [withAws, "box cannot read the AWS profile boxes; fix it and rerun"],
+    [{ ...withAws, AWS_REPLY: "fails" }, "the aws command fails"],
+    [withAws, "box cannot read the AWS profile boxes"],
     [{ PATH: [join(gate.cwd, "bin"), tools].join(delimiter), PROFILE: "missing", ROUTING: "LOCAL (no AWS profile boxes)" },
-      "the aws command is not on PATH; add it and rerun"],
+      "the aws command is not on PATH"],
     [{ PROFILE: "missing", ROUTING: "BLOCKED (no AWS profile boxes; BOX_NO_LOCAL)" },
-      "box would not use a box: no AWS profile boxes; BOX_NO_LOCAL; fix that (see box status)"],
+      "box would not use a box: no AWS profile boxes; BOX_NO_LOCAL"],
   ] as const) {
     const result = gate.run(["--force"], env);
     assert.equal(result.status, 69, result.stderr);
-    assert(result.stderr.includes(`gate: ${reason}; no tests run here\n`), result.stderr);
+    assert(result.stderr.includes(`gate: ${reason}; run <main>/bin/wt notify blocked and report this reason. No tests run here\n`), result.stderr);
     assert.deepEqual(dispatched(gate), []);
   }
 });
@@ -901,7 +902,7 @@ test("a missing, non-empty or reassigned BOX_UPLOAD makes a clean gate red", (t)
     ["BOX_UPLOAD=''", '.box.conf line 1 is not a comment or a NAME="literal" line'],
   ] as const) {
     const gate = dispatcherFixture(t, recipe.replace('BOX_UPLOAD=""', upload));
-    assertRefusesTree(gate, `cannot verify box sync excludes (${reason})`, "fix .box.conf or the checkout");
+    assertRefusesTree(gate, `cannot verify box sync excludes (${reason})`, "run <main>/bin/wt notify blocked and report this reason");
   }
 });
 
@@ -910,7 +911,7 @@ test("modified, untracked and staged files each make the gate red", (t) => {
     const gate = dispatcherFixture(t);
     writeFileSync(join(gate.cwd, change === "modified" ? "nested/file" : "new-file"), "local change\n");
     if (change === "staged") gate.git("add", "new-file");
-    assertRefusesTree(gate, "the tree has uncommitted changes", "commit or stash them");
+    assertRefusesTree(gate, "the tree has uncommitted changes", "commit your own changes; for any other, run <main>/bin/wt notify blocked and report this reason");
   }
 });
 
@@ -930,7 +931,7 @@ for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
     rmSync(join(gate.cwd, ".gate"), { recursive: true });
     rmSync(join(gate.cwd, ".wt/dispatch"));
     assertRefusesTree(gate, "a tracked file has an index flag (assume-unchanged or skip-worktree)",
-      "clear it with git update-index --no-assume-unchanged or --no-skip-worktree");
+      "run <main>/bin/wt notify blocked and report this reason");
     assert(!existsSync(gate.receiptPath));
   });
 }
@@ -959,7 +960,7 @@ for (const collision of [false, true]) {
       assert(entries.includes(Buffer.concat([neighborName, Buffer.from("/node_modules/\0")])));
       assert(gate.gitBytes("ls-files", "-z").includes(Buffer.concat([neighborName, Buffer.from("/tracked\0")])));
     }
-    assertRefusesTree(gate, "an ignored path name is not valid UTF-8", "rename or remove it only if you made it, else run <main>/bin/wt notify blocked and report this reason");
+    assertRefusesTree(gate, "an ignored path name is not valid UTF-8", "remove it only if you made it, else run <main>/bin/wt notify blocked and report this reason");
   });
 }
 
@@ -1016,7 +1017,7 @@ test("covered ignored components and the HEAD pack can be synced, uncovered igno
   writeFileSync(join(gate.cwd, "nested/file.local-only"), "ignored\n");
   const result = gate.run([]);
   assert.equal(result.status, 1, result.stderr);
-  assert(result.stderr.includes("gate: the box cannot take this tree: nested/file.local-only is ignored here but would be copied; add the path to BOX_SYNC_EXCLUDE in .box.conf, or remove it only if you made it, else run <main>/bin/wt notify blocked and report this reason. No tests run here"));
+  assert(result.stderr.includes("gate: the box cannot take this tree: nested/file.local-only is ignored here but would be copied; remove it only if you made it, else run <main>/bin/wt notify blocked and report this reason. No tests run here"));
   assert.equal(readFileSync(join(gate.cwd, ".gate/head.pack"), "utf8"), "previous pack\n");
   assert.deepEqual(dispatched(gate), []);
 });
@@ -1080,7 +1081,7 @@ test("a refused box snapshot is preserved and makes the full gate red", (t) => {
   const reason = "prepare: refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD";
   assert.equal(result.status, 1, result.stderr);
   assert(result.stdout.split("\n").some((line) => /^gate-heavy: \S+ unavailable /.test(line) && line.endsWith(reason)));
-  assert(result.stderr.includes(`gate: the box could not set up its copy (${reason}); no tests run here, run <main>/bin/wt notify blocked and report this reason`));
+  assert(result.stderr.includes(`gate: the box could not set up its copy (${reason}); run <main>/bin/wt notify blocked and report this reason. No tests run here`));
   assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\n$/);
   assert.deepEqual(gate.steps().map((step) => step.split(" ")[0]), ["verify:static", "probe"]);
   assert.deepEqual(copy.steps(), previousSteps);
@@ -1128,4 +1129,46 @@ test("a marked snapshot with a branch or an additional commit is retained", (t) 
   copy.git("update-ref", "--no-deref", "HEAD", id);
   refuse();
   assert.equal(copy.git("cat-file", "-t", second.trim()), "commit\n");
+});
+
+test("every refusal names the owner step, unless the step is harmless and the agent's own", () => {
+  const owner = "run <main>/bin/wt notify blocked and report this reason";
+  const mine = `remove it only if you made it, else ${owner}`;
+  const again = `rerun the gate once later; if it happens again, ${owner}`;
+  for (const [reason, step] of [
+    ["HEAD moved during the run", "rerun the gate at the new head"],
+    ["the tree has uncommitted changes", `commit your own changes; for any other, ${owner}`],
+    ["plugin/x is ignored under plugin/ and the build checks untracked plugin files", mine],
+    ["x.local is ignored here but would be copied", mine],
+    ["an ignored path name is not valid UTF-8", mine],
+    ["the box refused this run", again],
+    ["the box gave no result twice", again],
+    ["install failed", `fix what your own change broke, else ${owner}`],
+    ["prepare: .gate/head.pack must be a regular file",
+      `${owner}, with the note that the device's recense.conf may lack BOX_SYNC_KEEP_IGNORED=".gate/head.pack"`],
+    ["prepare: refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD", owner],
+    ["prepare: expected a box copy, but box ran the command in this checkout", owner],
+    ["pnpm missing", owner],
+    ["HEAD has no commit", owner],
+    ["the box dispatcher uploads the main checkout's .env files", owner],
+    ["a tracked file has an index flag (assume-unchanged or skip-worktree)", owner],
+    ["cannot locate the main checkout", owner],
+    ["cannot read the box sync excludes", owner],
+    ["cannot verify box sync excludes (.box.conf line 1 is not a comment)", owner],
+    ["RECENSE_BOX=0 turns the box off", owner],
+    ["box is not on PATH", owner],
+    ["bin/box --check failed", owner],
+    ["the aws command is not on PATH", owner],
+    ["the aws command fails", owner],
+    ["box cannot read the AWS profile boxes", owner],
+    ["box would not use a box: recense not enabled on this machine (run box up)", owner],
+    ["a git identity with local scope is set; bin/wt checks only global and system identities", owner],
+    ["Found replace refs", owner],
+    ["Found a graft file", owner],
+    ["check:public: private terms list required", owner],
+    ["check:public refuses commits that would go to a box:\ncommit 1111111 author email:1:1: email address", owner],
+    [".gate must be a directory in the checkout", owner],
+  ] as const) {
+    assert.equal(refusalStep(reason), step, reason);
+  }
 });
