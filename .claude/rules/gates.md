@@ -41,7 +41,8 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 - What leaves this machine: the worktree's files minus `BOX_SYNC_EXCLUDE` in `.box.conf`, and
   `.gate/head.pack`: HEAD's commit and tree, plus a base commit's whole tree and the commits from it
   to HEAD and their parents, with their messages and author and committer names and emails.
-  `check:public` in `verify:static` checks the files, messages and identities before dispatch. The
+  `check:public` in `verify:static` checks the files and messages before dispatch. It does not check the
+  names and emails; the push does. The
   full gate's base is the merge base with `origin/main` (or `main`); the quick gate's comes from
   `harness.mergeBase`, which takes the newer of the two and honours `RECENSE_GATE_BASE`. A base that
   HEAD does not build on, or that `origin/main` (without it, `main`) does not hold, is not sent, and
