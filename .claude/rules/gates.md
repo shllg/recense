@@ -54,7 +54,7 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
   goes) and env files
   with `BOX_UPLOAD_ENV=1`. It must hold `BOX_SYNC_KEEP_IGNORED=".gate/head.pack"`. The gate is red
   and sends nothing when the tree has uncommitted changes, a tracked file is marked assume-unchanged
-  or skip-worktree, an ignored file would go along, sits under `plugin/` or has a name that is not
+  or skip-worktree, an ignored file would go along, sits under `plugin/` (not an excluded `.cc-writes` path) or has a name that is not
   valid UTF-8, the main checkout has a `.env` or `.env.local`, which a device with `BOX_UPLOAD_ENV=1` uploads, or
   `.box.conf` holds more than comments and `NAME="literal"` lines for its five names. `box status`
   must say runs go to a box, so `box up` once per device. These tree checks hold at dispatch only: `box`

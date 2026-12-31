@@ -417,7 +417,8 @@ export function boxSkipReason(cwd = process.cwd()): string | undefined {
     for (const [index, path] of paths.entries()) {
       // --directory also lists untracked parent directories before their ignored descendants.
       if (path.endsWith("/") && paths[index + 1]?.startsWith(path)) continue;
-      // Claude Code's write logs appear in any folder, plugin/ too, and no check reads them.
+      // Claude Code's write logs appear in any folder, plugin/ too. They are not sent, so the checks that list
+      // every untracked plugin file see them here and not on the box.
       if (path.split("/").includes(".cc-writes") && boxExcludesPath(excludes, path)) continue;
       if (path.startsWith("plugin/")) return `${path} is ignored under plugin/ and the build checks untracked plugin files`;
       if (boxExcludesPath(excludes, path)) continue;
