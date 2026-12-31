@@ -193,6 +193,30 @@ test("the review manager reads its policies from origin/main", () => {
   }
 });
 
+test("the review manager sends back a review that skipped its rules", () => {
+  const manager = agents.get("recense-review-manager");
+  assert.ok(manager, "recense-review-manager must exist");
+  const words = manager.body.replace(/\s+/g, " ");
+  for (const phrase of [
+    "every reviewer picked as for a full round",
+    "`Rules checked:` line",
+    "dispatch that reviewer once more",
+    "Name each missed file",
+    "gone from the checkout with `git show origin/main:<file>`",
+    "`rules: stand-in recense-reviewer`",
+  ]) assert.ok(words.includes(phrase), phrase);
+});
+
+test("the outside reader and its checklist count both paths of a rename", () => {
+  const reader = agents.get("e-outside-reader");
+  assert.ok(reader, "e-outside-reader must exist");
+  const checklist = path.join(root, ".claude", "skills", "e-outside", "checklist.md");
+  for (const body of [reader.body, readFileSync(checklist, "utf8")]) {
+    const words = body.replace(/\s+/g, " ");
+    assert.ok(words.includes("`files.txt` or on a `rename from` line in `diff.patch`"));
+  }
+});
+
 test("reviewers cannot edit files or dispatch agents", () => {
   for (const name of [
     "recense-reviewer",
