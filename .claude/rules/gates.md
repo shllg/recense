@@ -18,14 +18,14 @@ defaults and always runs everything.
 
 - `pnpm gate --quick`: `verify:static`, `check:budget`, the Vitest tests the change can reach and
   the harness files the change can affect. No build. `verify:static` and `check:budget` run here; the
-  Vitest and harness tests run through `bin/box`, like the full gate's heavy checks. Vitest runs
+  Vitest and harness tests run through `bin/box`, like the full gate's heavy checks, so commit first. Vitest runs
   `vitest run --changed` against the merge base with main: the tests that import a changed file, and the whole suite
   when a file matched by `forceRerunTriggers` in `vitest.config.ts` changed (CSS, HTML, Markdown,
   JSON, SQL and some folders). A test that reads TypeScript source as text runs only when it
   imports the change; the full gate runs it.
 - `pnpm gate`: everything `pnpm verify` checks, in the same order. `verify:static` runs here; the
   tests, the build and the harness run through `bin/box`, so an optional remote box takes them
-  when one is set up, and this machine runs them otherwise.
+  when one is set up, and this machine runs them only where none is ("The box").
 
 `pnpm verify` and `pnpm test:harness` run every harness file. The gate picks harness files from
 the paths changed since main: a change to anything but product code and docs runs every file, a
@@ -34,7 +34,10 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 ## The box
 
 - `bin/box --check` exits 0 only when `box` is on PATH and `~/.config/box/recense.conf` exists.
-  `RECENSE_BOX=0` turns the box off.
+  `RECENSE_BOX=0` turns the box off, which makes a gate red where that file exists.
+- Tests run on this machine only without that file or without the box's AWS profile. Anything else
+  that keeps them off a box makes the gate red with the reason and the fix. `RECENSE_GATE_LOCAL=1`
+  forces a local run: an owner-only switch, which agents never set.
 - What leaves this machine: the worktree's files minus `BOX_SYNC_EXCLUDE` in `.box.conf`, and
   `.gate/head.pack`: HEAD's commit and tree, plus a base commit's whole tree and the commits from it
   to HEAD and their parents, with their messages and author and committer names and emails.
@@ -42,16 +45,16 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
   full gate's base is the merge base with `origin/main` (or `main`); the quick gate's comes from
   `harness.mergeBase`, which takes the newer of the two and honours `RECENSE_GATE_BASE`. A base that
   HEAD does not build on, or that `origin/main` (without it, `main`) does not hold, is not sent, and
-  the box runs every Vitest file. `.box.conf` empties `BOX_UPLOAD`. The gate runs
-  here instead when the tree has uncommitted changes, a tracked file is marked assume-unchanged or
-  skip-worktree, an ignored file would go along, sits under `plugin/` or has a name that is not
+  the box runs every Vitest file. `.box.conf` empties `BOX_UPLOAD`. The gate is red
+  and sends nothing when the tree has uncommitted changes, a tracked file is marked assume-unchanged
+  or skip-worktree, an ignored file would go along, sits under `plugin/` or has a name that is not
   valid UTF-8, the main checkout has a `.env` or `.env.local`, which the dispatcher uploads, or
-  `.box.conf` holds more than comments and `NAME="literal"` lines for its four names.
+  `.box.conf` holds more than comments and `NAME="literal"` lines for its four names. `box status`
+  must say runs go to a box, so `box up` once per device.
 - Green needs the result line of the gate's own heavy run and a zero exit; the dispatcher's exit
-  status alone never counts. No result line, or a box that cannot set up its copy: the gate runs
-  the heavy checks here and prints why. The exception is a refusal: `bin/box` exits `69` (for example
-  at the box limit or with the budget stop on), and both gates are red with its reason. Rerun later.
-  A device without the box's AWS profile never gets there: `box` runs the command locally.
+  status alone never counts. A refusal (`bin/box` exits `69`, for example at the box limit or with
+  the budget stop on) and a box that cannot set up its copy are red at once. No result line for
+  another reason (a lost SSH session, a final spot reclaim) gets one more run on a box, then is red.
 
 ## When
 
@@ -76,7 +79,7 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 
 - The box refused the run (the red step names its reason): wait about five minutes and run the gate
   once more. Still refused: run `<main>/bin/wt notify blocked` with the reason. It is no test
-  failure, so do not debug it, and never run the tests here instead.
+  failure, so do not debug it, and never run the tests here instead, with `RECENSE_GATE_LOCAL=1` or otherwise.
 - Fix a failure in what the change touches at its root cause.
 - A timeout in a file the change does not touch: run that file alone
   (`pnpm exec vitest run <file>`, or `node --test <file>` for a harness file under `scripts/` or

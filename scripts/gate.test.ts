@@ -163,7 +163,7 @@ if [ "\${RECENSE_GATE_NONCE+x}" = x ]; then exit 56; fi
     ...(realGit ? {
       PATH: [bin, process.env.PATH].join(delimiter), HOME: cwd,
       GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_CEILING_DIRECTORIES: tmpdir(),
-    } : { PATH: bin }),
+    } : { PATH: bin, HOME: cwd }),
     ...(process.env.NODE_COMPILE_CACHE === undefined ? {} : { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE }),
   };
   const gitBytes = (...args: string[]) => execFileSync("git", args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -481,6 +481,7 @@ function dispatcherFixture(t: TestContext, boxRecipe = recipe) {
   symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(source.cwd, "scripts"), "dir");
   writeFileSync(join(source.cwd, "bin/box"), `#!/bin/sh
 if [ "$1" = --check ]; then echo probe >> steps; exit "\${PROBE:-0}"; fi
+if [ "$1" = status ]; then echo "routing:  \${ROUTING:-REMOTE (AWS box leased per run)}"; exit 0; fi
 for arg do
   case "$arg" in RECENSE_GATE_NONCE=*) nonce=\${arg#*=};; esac
 done
@@ -492,6 +493,8 @@ if [ "$RECENSE_BOX" = 0 ]; then
 fi
 echo "remote $nonce" >> .wt/dispatch
 printf '%s\\n' "$@" > .wt/box-argv
+if [ -n "$ONCE" ] && [ -f .wt/once ]; then REPLY=; fi
+if [ -n "$ONCE" ]; then : > .wt/once; fi
 case "$REPLY" in
   refused) echo "box-aws: the account is at its box limit" >&2
     echo "box: no AWS box (box-aws exit 69); not running locally" >&2; exit 69;;
@@ -559,13 +562,22 @@ test("the quick gate sends its tests to the box with the base they compare with,
   assert(!failed.stdout.includes("running the heavy checks here"));
 });
 
-test("a quick gate whose box gives no result runs its tests here, as the full gate does", (t) => {
-  const gate = dispatcherFixture(t);
-  const result = gate.run(["--quick"], { REPLY: "missing" });
-  assert.equal(result.status, 0, result.stderr);
-  assert(result.stdout.includes("gate: the box gave no result (exit 0); running the heavy checks here"));
-  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\nlocal \S+\n$/);
-});
+const dispatched = (gate: { cwd: string }) => existsSync(join(gate.cwd, ".wt/dispatch"))
+  ? readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8").trim().split("\n") : [];
+
+function assertNoTests(gate: ReturnType<typeof dispatcherFixture>) {
+  assert(!gate.steps().some((step) => /^(verify:test|verify:build|verify:harness|exec vitest)/.test(step)));
+  assert(!existsSync(gate.receiptPath));
+}
+
+// A device whose box is set up has this file; the fixtures' own HOME has none.
+function boxConfig(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "recense-gate-config-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "box"));
+  writeFileSync(join(dir, "box/recense.conf"), "");
+  return { XDG_CONFIG_HOME: dir };
+}
 
 test("a box that refuses the run makes both gates red with its reason and runs no tests here", (t) => {
   for (const args of [["--force"], ["--quick", "--force"]]) {
@@ -583,15 +595,6 @@ test("a box that refuses the run makes both gates red with its reason and runs n
   }
 });
 
-test("a spot reclaim that box could not rerun keeps the local fallback in both gates", (t) => {
-  for (const args of [[], ["--quick"]]) {
-    const gate = dispatcherFixture(t);
-    const result = gate.run(args, { REPLY: "reclaimed" });
-    assert.equal(result.status, 0, result.stderr);
-    assert(result.stdout.includes("gate: the box gave no result (exit 75); running the heavy checks here"));
-  }
-});
-
 test("a dispatcher swallowing a real failing stage's exit still gives a red gate and invalidates the receipt", (t) => {
   const gate = dispatcherFixture(t);
   assert.equal(gate.run([]).status, 0);
@@ -604,21 +607,77 @@ test("a dispatcher swallowing a real failing stage's exit still gives a red gate
   assert(!existsSync(gate.receiptPath));
 });
 
-for (const reply of ["missing", "forged", "duplicate", "unavailable"]) {
-  test(`${reply} box result reruns heavy locally with a fresh nonce`, (t) => {
-    const gate = dispatcherFixture(t);
-    const result = gate.run([], { REPLY: reply });
-    assert.equal(result.status, 0, result.stderr);
-    const reason = reply === "unavailable" ? "install failed" : "exit 0";
-    assert(result.stdout.includes(`gate: the box gave no result (${reason}); running the heavy checks here`));
-    const attempts = readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8").trim().split("\n");
-    assert.equal(attempts.length, 2);
-    assert.match(attempts[0]!, /^remote [a-f0-9-]+$/);
-    assert.match(attempts[1]!, /^local [a-f0-9-]+$/);
-    assert.notEqual(attempts[0]!.split(" ")[1], attempts[1]!.split(" ")[1]);
-    assert(existsSync(gate.receiptPath));
+for (const [reply, exit, status] of [["missing", 0, 1], ["forged", 0, 1], ["duplicate", 0, 1], ["reclaimed", 75, 75]] as const) {
+  test(`${reply} box result runs once more on a box, then is red in both gates`, (t) => {
+    for (const args of [["--force"], ["--quick", "--force"]]) {
+      const gate = dispatcherFixture(t);
+      const result = gate.run(args, { REPLY: reply });
+      assert.equal(result.status, status, result.stderr);
+      assert(result.stdout.includes(`gate: the box gave no result (exit ${exit}); running once more on a box\n`), result.stdout);
+      assert(result.stderr.includes(`gate: the box gave no result twice (exit ${exit}: `), result.stderr);
+      assert(result.stderr.includes("); no tests run here, rerun later\n"));
+      const attempts = dispatched(gate);
+      assert.equal(attempts.length, 2);
+      assert(attempts.every((row) => row.startsWith("remote ")));
+      assert.notEqual(attempts[0], attempts[1]);
+      assertNoTests(gate);
+    }
   });
 }
+
+test("a second run on a box that gives its result counts", (t) => {
+  const gate = dispatcherFixture(t);
+  const result = gate.run([], { REPLY: "reclaimed", ONCE: "1" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(dispatched(gate).length, 2);
+  assert(existsSync(gate.receiptPath));
+});
+
+test("a box that cannot set up its copy makes both gates red with its reason", (t) => {
+  for (const args of [["--force"], ["--quick", "--force"]]) {
+    const gate = dispatcherFixture(t);
+    const result = gate.run(args, { REPLY: "unavailable" });
+    assert.equal(result.status, 1, result.stderr);
+    assert(result.stderr.includes("gate: the box could not set up its copy (install failed); no tests run here, fix that or rerun later\n"), result.stderr);
+    assert.equal(dispatched(gate).length, 1);
+    assertNoTests(gate);
+  }
+});
+
+test("a device with a box set up never runs the tests here, unless the owner's switch says so", (t) => {
+  const gate = dispatcherFixture(t);
+  const config = boxConfig(t);
+  for (const [env, reason] of [
+    [{ PROBE: "1", RECENSE_BOX: "0" }, "RECENSE_BOX=0 turns the box off; unset it"],
+    [{ PROBE: "1" }, "box is not on PATH; add it and rerun"],
+    [{ ROUTING: "LOCAL (recense not enabled on this machine (run box up))" },
+      "box would not use a box: recense not enabled on this machine (run box up); fix that (see box status)"],
+    [{ ROUTING: "BLOCKED (rsync missing)" }, "box would not use a box: rsync missing; fix that (see box status)"],
+  ] as const) {
+    for (const args of [["--force"], ["--quick", "--force"]]) {
+      const result = gate.run(args, { ...config, ...env });
+      assert.equal(result.status, 69, result.stderr);
+      assert(result.stderr.includes(`gate: ${reason}; no tests run here\n`), result.stderr);
+      assert.deepEqual(dispatched(gate), []);
+      assertNoTests(gate);
+    }
+  }
+  writeFileSync(join(gate.cwd, "new-file"), "local change\n");
+  const owner = gate.run(["--force"], { ...config, RECENSE_GATE_LOCAL: "1", ROUTING: "BLOCKED (rsync missing)" });
+  assert.equal(owner.status, 0, owner.stderr);
+  assert(owner.stdout.includes("gate: RECENSE_GATE_LOCAL=1; running the tests here\n"));
+  assert.match(dispatched(gate).join("\n"), /^local \S+$/);
+});
+
+test("a device without a box config or without an AWS profile runs the tests here", (t) => {
+  for (const env of [{ PROBE: "1" }, { ROUTING: "LOCAL (no AWS profile boxes)" }]) {
+    const gate = dispatcherFixture(t);
+    const result = gate.run([], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(dispatched(gate).join("\n"), /^local \S+$/);
+    assert(!existsSync(join(gate.cwd, ".gate")));
+  }
+});
 
 test("green requires a matching result and zero exit, including on the local path", (t) => {
   const gate = dispatcherFixture(t);
@@ -657,15 +716,16 @@ test("every non-comment recipe line must be a unique literal assignment to an al
   assert.throws(() => boxExcludes(recipe.replaceAll("\n", "\r\n")), /\.box\.conf line 1 /);
 });
 
-function assertRunsHere(gate: ReturnType<typeof dispatcherFixture>, reason: string) {
+function assertRefusesTree(gate: ReturnType<typeof dispatcherFixture>, reason: string, fix: string) {
   const result = gate.run(["--force"]);
-  assert.equal(result.status, 0, result.stderr);
-  assert(result.stdout.includes(`gate: box skipped: ${reason}; running here`), result.stdout);
-  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^local \S+\n$/);
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes(`gate: the box cannot take this tree: ${reason}; ${fix}. No tests run here\n`), result.stderr);
+  assert.deepEqual(dispatched(gate), []);
   assert(!existsSync(join(gate.cwd, ".gate/head.pack")));
+  assert(!existsSync(gate.receiptPath));
 }
 
-test("a missing, non-empty or reassigned BOX_UPLOAD keeps a clean gate local", (t) => {
+test("a missing, non-empty or reassigned BOX_UPLOAD makes a clean gate red", (t) => {
   for (const [upload, reason] of [
     ["", 'missing BOX_UPLOAD=""'],
     ['BOX_UPLOAD="extra"', '.box.conf line 1 must set BOX_UPLOAD=""'],
@@ -673,21 +733,21 @@ test("a missing, non-empty or reassigned BOX_UPLOAD keeps a clean gate local", (
     ["BOX_UPLOAD=''", '.box.conf line 1 is not a comment or a NAME="literal" line'],
   ] as const) {
     const gate = dispatcherFixture(t, recipe.replace('BOX_UPLOAD=""', upload));
-    assertRunsHere(gate, `cannot verify box sync excludes (${reason})`);
+    assertRefusesTree(gate, `cannot verify box sync excludes (${reason})`, "fix .box.conf or the checkout");
   }
 });
 
-test("modified, untracked and staged files each keep the heavy checks on the local tree", (t) => {
+test("modified, untracked and staged files each make the gate red", (t) => {
   for (const change of ["modified", "untracked", "staged"]) {
     const gate = dispatcherFixture(t);
     writeFileSync(join(gate.cwd, change === "modified" ? "nested/file" : "new-file"), "local change\n");
     if (change === "staged") gate.git("add", "new-file");
-    assertRunsHere(gate, "the tree has uncommitted changes");
+    assertRefusesTree(gate, "the tree has uncommitted changes", "commit or stash them");
   }
 });
 
 for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
-  test(`an edited ${flag} file keeps the gate local and prevents receipt reuse`, (t) => {
+  test(`an edited ${flag} file makes the gate red and prevents receipt reuse`, (t) => {
     const gate = dispatcherFixture(t);
     assert.equal(gate.run(["--quick"]).status, 0);
     assert(existsSync(gate.receiptPath));
@@ -695,20 +755,21 @@ for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
     writeFileSync(join(gate.cwd, "nested/file"), "hidden edit\n");
     assert.equal(gate.git("status", "--porcelain", "--untracked-files=all"), "");
     const quick = gate.run(["--quick"]);
-    assert.equal(quick.status, 0, quick.stderr);
+    assert.equal(quick.status, 1, quick.stderr);
     assert(!quick.stdout.includes("green on record"));
     assert(!existsSync(gate.receiptPath));
     // Drop what the first, clean quick run sent, so only this run's dispatch counts.
     rmSync(join(gate.cwd, ".gate"), { recursive: true });
     rmSync(join(gate.cwd, ".wt/dispatch"));
-    assertRunsHere(gate, "a tracked file has an index flag (assume-unchanged or skip-worktree)");
+    assertRefusesTree(gate, "a tracked file has an index flag (assume-unchanged or skip-worktree)",
+      "clear it with git update-index --no-assume-unchanged or --no-skip-worktree");
     assert(!existsSync(gate.receiptPath));
   });
 }
 
 for (const collision of [false, true]) {
   const scenario = collision ? "next to a different invalid name with a tracked file" : "on its own";
-  test(`an ignored directory with invalid UTF-8 ${scenario} keeps the gate local`, { skip: process.platform !== "linux" }, (t) => {
+  test(`an ignored directory with invalid UTF-8 ${scenario} makes the gate red`, { skip: process.platform !== "linux" }, (t) => {
     const gate = dispatcherFixture(t);
     const ignoredName = Buffer.from([0x61, 0xfe]);
     const neighborName = Buffer.from([0x61, 0xff]);
@@ -730,15 +791,15 @@ for (const collision of [false, true]) {
       assert(entries.includes(Buffer.concat([neighborName, Buffer.from("/node_modules/\0")])));
       assert(gate.gitBytes("ls-files", "-z").includes(Buffer.concat([neighborName, Buffer.from("/tracked\0")])));
     }
-    assertRunsHere(gate, "an ignored path name is not valid UTF-8");
+    assertRefusesTree(gate, "an ignored path name is not valid UTF-8", "rename or remove it");
   });
 }
 
-test("an ignored entry under plugin keeps the gate local even when rsync would exclude it", (t) => {
+test("an ignored entry under plugin makes the gate red even when rsync would exclude it", (t) => {
   const gate = dispatcherFixture(t);
   mkdirSync(join(gate.cwd, "plugin/skills/dist"), { recursive: true });
   writeFileSync(join(gate.cwd, "plugin/skills/dist/output"), "ignored\n");
-  assertRunsHere(gate, "plugin/skills/dist/ is ignored under plugin/ and the build checks untracked plugin files");
+  assertRefusesTree(gate, "plugin/skills/dist/ is ignored under plugin/ and the build checks untracked plugin files", "remove it");
 });
 
 test("ignored descendants of untracked directories are checked against the anchored transfer path", (t) => {
@@ -773,7 +834,7 @@ test("the committed recipe lets Claude Code state and local folders of a main ch
   assert.equal(boxSkipReason(gate.cwd), undefined);
 });
 
-test("covered ignored components and the HEAD pack can be synced, uncovered ignored files force local execution", (t) => {
+test("covered ignored components and the HEAD pack can be synced, uncovered ignored files make the gate red", (t) => {
   const gate = dispatcherFixture(t);
   mkdirSync(join(gate.cwd, "nested/dist"), { recursive: true });
   writeFileSync(join(gate.cwd, "nested/dist/output"), "ignored\n");
@@ -786,10 +847,10 @@ test("covered ignored components and the HEAD pack can be synced, uncovered igno
   rmSync(join(gate.cwd, ".gate/extra"));
   writeFileSync(join(gate.cwd, "nested/file.local-only"), "ignored\n");
   const result = gate.run([]);
-  assert.equal(result.status, 0, result.stderr);
-  assert(result.stdout.includes("gate: box skipped: nested/file.local-only is ignored here but would be copied; running here"));
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes("gate: the box cannot take this tree: nested/file.local-only is ignored here but would be copied; add the path to BOX_SYNC_EXCLUDE in .box.conf or remove it. No tests run here"));
   assert.equal(readFileSync(join(gate.cwd, ".gate/head.pack"), "utf8"), "previous pack\n");
-  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^local \S+\n$/);
+  assert.deepEqual(dispatched(gate), []);
 });
 
 test("both dispatcher env files in either the main checkout or worktree make the box ineligible", (t) => {
@@ -839,7 +900,7 @@ function copiedFixture(t: TestContext) {
   return { copy, env: { RECENSE_GATE_HEAD: id, RECENSE_GATE_NONCE: "fixture-nonce" }, id };
 }
 
-test("a refused box snapshot is preserved and the full gate uses the local verdict", (t) => {
+test("a refused box snapshot is preserved and makes the full gate red", (t) => {
   const gate = dispatcherFixture(t);
   const { copy, env, id } = copiedFixture(t);
   assert.equal(copy.run(["--heavy"], env).status, 0);
@@ -849,15 +910,14 @@ test("a refused box snapshot is preserved and the full gate uses the local verdi
 
   const result = gate.run([], { BOX_COPY: copy.cwd });
   const reason = "prepare: refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD";
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 1, result.stderr);
   assert(result.stdout.split("\n").some((line) => /^gate-heavy: \S+ unavailable /.test(line) && line.endsWith(reason)));
-  assert(result.stdout.includes(`gate: the box gave no result (${reason}); running the heavy checks here`));
-  assert.match(result.stdout.trimEnd(), /gate: green full \w+ in \d+m\d+s$/);
-  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\nlocal \S+\n$/);
-  assert.deepEqual(gate.steps().map((step) => step.split(" ")[0]), ["verify:static", "probe", "verify:test", "verify:build", "verify:harness"]);
+  assert(result.stderr.includes(`gate: the box could not set up its copy (${reason}); no tests run here, fix that or rerun later`));
+  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\n$/);
+  assert.deepEqual(gate.steps().map((step) => step.split(" ")[0]), ["verify:static", "probe"]);
   assert.deepEqual(copy.steps(), previousSteps);
   assert.equal(copy.git("rev-parse", "keep").trim(), id);
-  assert(existsSync(gate.receiptPath));
+  assert(!existsSync(gate.receiptPath));
 });
 
 test("a box copy reports unavailable for a failed install or missing pnpm", (t) => {

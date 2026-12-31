@@ -409,6 +409,42 @@ export function boxSkipReason(cwd = process.cwd()): string | undefined {
   }
 }
 
+type Route = { remote: boolean } | { refused: string; code: number };
+
+// Tests run on a box wherever this device has one set up. They run here only when box itself would:
+// without a recense box config or an AWS profile. RECENSE_GATE_LOCAL=1 is the owner's switch.
+function boxRoute(): Route {
+  if (process.env.RECENSE_GATE_LOCAL === "1") {
+    console.log("gate: RECENSE_GATE_LOCAL=1; running the tests here");
+    return { remote: false };
+  }
+  const refused = (reason: string, code = 69) => ({ refused: reason, code });
+  const check = run(boxCheck);
+  if (check === 1) {
+    const config = join(process.env.XDG_CONFIG_HOME || join(process.env.HOME ?? "", ".config"), "box", "recense.conf");
+    if (entry(config) === "missing") return { remote: false };
+    return refused(process.env.RECENSE_BOX === "0" ? "RECENSE_BOX=0 turns the box off; unset it"
+      : "box is not on PATH; add it and rerun");
+  }
+  if (check !== 0) return refused("bin/box --check failed", check);
+  const status = spawnSync("bin/box", ["status"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  const [, route, why] = /^routing:\s+(\w+)(?: \((.*)\))?/m.exec(status.stdout ?? "") ?? [];
+  if (route === "REMOTE") return { remote: true };
+  if (route === "LOCAL" && why?.startsWith("no AWS profile ")) return { remote: false };
+  return refused(`box would not use a box: ${why ?? "box status named no routing"}; fix that (see box status)`);
+}
+
+// What to do about a tree the box cannot take.
+function skipFix(reason: string): string {
+  if (reason === "the tree has uncommitted changes") return "commit or stash them";
+  if (reason.startsWith("a tracked file has an index flag")) return "clear it with git update-index --no-assume-unchanged or --no-skip-worktree";
+  if (reason.includes(".env files")) return "move .env and .env.local out of the checkout";
+  if (reason.includes("under plugin/")) return "remove it";
+  if (reason.endsWith("is ignored here but would be copied")) return "add the path to BOX_SYNC_EXCLUDE in .box.conf or remove it";
+  if (reason.includes("not valid UTF-8")) return "rename or remove it";
+  return "fix .box.conf or the checkout";
+}
+
 function run(command: Command): number {
   const [program, ...args] = command.argv;
   const env = { ...process.env, ...command.env };
@@ -523,19 +559,23 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
 }
 
 async function checkedHeavy(command: Command, local: boolean, head?: string, main?: string): Promise<Red | undefined> {
-  let attempt = await dispatch(withBoxHead(command, head, main), local);
-  // Exit 69 without a result is the box refusing the run. Tests then wait for a box.
-  if (!local && !attempt.result && attempt.code === 69) {
-    console.error(`gate: the box refused this run (${attempt.refusal ?? "no reason given"}); no tests run here, rerun later`);
-    return red("bin/box", 69);
-  }
-  if (!local && (!attempt.result || attempt.result.kind === "unavailable")) {
-    const reason = attempt.result?.reason ?? `exit ${attempt.code}`;
-    console.log(`gate: the box gave no result (${reason}); running the heavy checks here`);
-    local = true;
-    attempt = await dispatch(command, local);
+  const sent = local ? command : withBoxHead(command, head, main);
+  let attempt = await dispatch(sent, local);
+  // Exit 69 without a result is the box refusing the run. Anything else without one (a lost SSH
+  // session, a final spot reclaim) gets one more run, for which box leases again.
+  if (!local && !attempt.result && attempt.code !== 69) {
+    console.log(`gate: the box gave no result (exit ${attempt.code}); running once more on a box`);
+    attempt = await dispatch(sent, local);
   }
   if (attempt.result?.kind === "green" && attempt.code === 0) return;
+  if (!local && (!attempt.result || attempt.result.kind === "unavailable")) {
+    const said = attempt.refusal ?? "no reason given";
+    console.error(!attempt.result
+      ? attempt.code === 69 ? `gate: the box refused this run (${said}); no tests run here, rerun later`
+        : `gate: the box gave no result twice (exit ${attempt.code}: ${said}); no tests run here, rerun later`
+      : `gate: the box could not set up its copy (${attempt.result.reason}); no tests run here, fix that or rerun later`);
+    return red("bin/box", attempt.code || 1);
+  }
   if (attempt.result?.kind === "unavailable" && attempt.result.reason.startsWith("prepare: ")) return red("prepare", attempt.code || 1);
   if (attempt.result?.kind === "red") {
     if (!local || attempt.result.code === attempt.code) return attempt.result;
@@ -589,24 +629,28 @@ async function main(options: Options): Promise<number> {
     for (const command of commandPlan(mode, { base: changes.base, harness, workers: env.RECENSE_TEST_WORKERS })) {
       step = command.step;
       if (command === boxCheck) {
-        const code = run(command);
-        if (code === 1) continue;
-        if (code !== 0) return failed(red(step, code));
-        const skip = boxSkipReason();
-        if (skip) console.log(`gate: box skipped: ${skip}; running here`);
-        else if (head) {
-          // A quick gate's box needs the base its Vitest selection compares with.
-          if (mode === "quick") main = changes.base;
-          else {
-            try {
-              main = mainMergeBase(process.cwd());
-            } catch {
-              // Without a merge base here, check:bundle fails on the box with the same message.
-            }
-          }
-          main = writeHeadPack(process.cwd(), head, main);
-          local = false;
+        const route = boxRoute();
+        if ("refused" in route) {
+          console.error(`gate: ${route.refused}; no tests run here`);
+          return failed(red(step, route.code));
         }
+        if (!route.remote) continue;
+        const skip = boxSkipReason() ?? (head ? undefined : "HEAD has no commit");
+        if (skip || !head) {
+          console.error(`gate: the box cannot take this tree: ${skip}; ${skipFix(skip ?? "")}. No tests run here`);
+          return failed(red(step, 1));
+        }
+        // A quick gate's box needs the base its Vitest selection compares with.
+        if (mode === "quick") main = changes.base;
+        else {
+          try {
+            main = mainMergeBase(process.cwd());
+          } catch {
+            // Without a merge base here, check:bundle fails on the box with the same message.
+          }
+        }
+        main = writeHeadPack(process.cwd(), head, main);
+        local = false;
       } else if (step === "bin/box") {
         const failure = await checkedHeavy(command, local, local ? undefined : head, main);
         if (failure) return failed(failure);
