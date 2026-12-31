@@ -41,6 +41,16 @@ test("heavy installs before the verify steps on both fresh and previously indexe
   }
 });
 
+test("heavy uses every core on a box copy unless the caller chose, and keeps the default elsewhere", () => {
+  const workers = (checkout: "worktree" | "plain" | "snapshot", chosen?: string) =>
+    commandPlan("heavy", { checkout, workers: chosen }).filter((step) => step.argv[1] !== "install").map((step) => step.env);
+  for (const checkout of ["plain", "snapshot"] as const) {
+    assert.deepEqual(workers(checkout), Array(3).fill({ RECENSE_TEST_WORKERS: "100%" }));
+    assert.deepEqual(workers(checkout, "3"), Array(3).fill(undefined));
+  }
+  assert.deepEqual(workers("worktree"), Array(3).fill(undefined));
+});
+
 test("heavy classifies plain directories, real repositories, gitfiles and gate-owned snapshots", () => {
   const localGitDir = "/copy/.git";
   const plain = { localGitDir, dotGit: "missing", marker: "missing" } as const;

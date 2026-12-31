@@ -34,8 +34,10 @@ export function commandPlan(mode: Options["mode"], options: {
   if (mode === "heavy") {
     const install: Command = { step: "install", argv: ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"] };
     const stages = ["verify:test", "verify:build", "verify:harness"].map(verify);
-    if (options.checkout === "plain" || options.checkout === "snapshot") stages.unshift(install);
-    return stages;
+    if (options.checkout !== "plain" && options.checkout !== "snapshot") return stages;
+    // Only a box runs a copy, and one run has the box to itself: use every core unless the caller chose.
+    const env = options.workers === undefined ? { RECENSE_TEST_WORKERS: "100%" } : undefined;
+    return [install, ...stages.map((stage) => ({ ...stage, env }))];
   }
   const harness = options.harness ?? "all";
   const selection = harness === "all" ? harness : harness.join(",");
@@ -419,7 +421,7 @@ function heavy(): number {
   let result = "green";
   try {
     const checkout = prepareCheckout();
-    for (const command of commandPlan("heavy", { checkout })) {
+    for (const command of commandPlan("heavy", { checkout, workers: process.env.RECENSE_TEST_WORKERS })) {
       step = command.step;
       code = run(command);
       if (code !== 0) {

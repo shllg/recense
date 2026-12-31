@@ -12,8 +12,9 @@ paths:
 
 Two commands check a change. Both size their local test runs so that three gates fit on one
 machine at once: Vitest and the harness use a quarter of the cores each, and
-`RECENSE_TEST_WORKERS` (a count such as `3`, or a share such as `40%`) changes that. CI keeps the
-tools' defaults and always runs everything.
+`RECENSE_TEST_WORKERS` (a count such as `3`, or a share such as `40%`) changes that. A box runs one
+gate, so its heavy checks use `100%` unless the caller set the variable. CI keeps the tools'
+defaults and always runs everything.
 
 - `pnpm gate --quick`: `verify:static`, `check:budget`, the Vitest tests the change can reach and
   the harness files the change can affect. No build. It always runs on this machine. Vitest runs
