@@ -460,6 +460,10 @@ fi
 echo "remote $nonce" >> .wt/dispatch
 printf '%s\\n' "$@" > .wt/box-argv
 case "$REPLY" in
+  refused) echo "box-aws: the account is at its box limit" >&2
+    echo "box: no AWS box (box-aws exit 69); not running locally" >&2; exit 69;;
+  blocked) echo "box: invalid config/recipe: synthetic; not running locally" >&2; exit 69;;
+  reclaimed) echo "box: spot box was reclaimed, run again" >&2; exit 75;;
   missing) exit 0;;
   forged) echo "gate-heavy: wrong-nonce green"; exit 0;;
   duplicate) echo "gate-heavy: $nonce green"; echo "gate-heavy: $nonce green"; exit 0;;
@@ -528,6 +532,31 @@ test("a quick gate whose box gives no result runs its tests here, as the full ga
   assert.equal(result.status, 0, result.stderr);
   assert(result.stdout.includes("gate: the box gave no result (exit 0); running the heavy checks here"));
   assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\nlocal \S+\n$/);
+});
+
+test("a box that refuses the run makes both gates red with its reason and runs no tests here", (t) => {
+  for (const args of [["--force"], ["--quick", "--force"]]) {
+    for (const [reply, reason] of [["refused", "the account is at its box limit"], ["blocked", "invalid config/recipe: synthetic"]] as const) {
+      const gate = dispatcherFixture(t);
+      const result = gate.run(args, { REPLY: reply });
+      assert.equal(result.status, 69, result.stderr);
+      assert(result.stderr.includes(`gate: the box refused this run (${reason}); no tests run here, rerun later\n`), result.stderr);
+      assert.match(result.stderr, /gate: red (full|quick) at bin\/box \(exit 69\)/);
+      assert(result.stderr.includes("; not running locally\n"), "the box's own lines still show");
+      assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\n$/);
+      assert(!gate.steps().some((step) => /^(verify:test|verify:build|verify:harness|exec vitest)/.test(step)));
+      assert(!existsSync(gate.receiptPath));
+    }
+  }
+});
+
+test("a spot reclaim that box could not rerun keeps the local fallback in both gates", (t) => {
+  for (const args of [[], ["--quick"]]) {
+    const gate = dispatcherFixture(t);
+    const result = gate.run(args, { REPLY: "reclaimed" });
+    assert.equal(result.status, 0, result.stderr);
+    assert(result.stdout.includes("gate: the box gave no result (exit 75); running the heavy checks here"));
+  }
 });
 
 test("a dispatcher swallowing a real failing stage's exit still gives a red gate and invalidates the receipt", (t) => {

@@ -45,7 +45,9 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
   `.box.conf` holds more than comments and `NAME="literal"` lines for its four names.
 - Green needs the result line of the gate's own heavy run and a zero exit; the dispatcher's exit
   status alone never counts. No result line, or a box that cannot set up its copy: the gate runs
-  the heavy checks here and prints why.
+  the heavy checks here and prints why. The exception is a refusal: `bin/box` exits `69` (for example
+  at the box limit or with the budget stop on), and both gates are red with its reason. Rerun later.
+  A device without the box's AWS profile never gets there: `box` runs the command locally.
 
 ## When
 

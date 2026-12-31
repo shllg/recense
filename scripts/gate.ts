@@ -463,7 +463,7 @@ function parseHeavyResult(line: string): HeavyResult | undefined {
 }
 
 // Forward the original bytes. Decode lines separately to authenticate exactly one heavy result.
-async function dispatch(command: Command, local: boolean): Promise<{ code: number; result?: HeavyResult }> {
+async function dispatch(command: Command, local: boolean): Promise<{ code: number; result?: HeavyResult; refusal?: string }> {
   const nonce = randomUUID();
   const prefix = `gate-heavy: ${nonce} `;
   const env = { ...process.env };
@@ -473,12 +473,22 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
   delete env.RECENSE_GATE_NONCE;
   if (local) env.RECENSE_BOX = "0";
   const child = spawn("bin/box", ["env", `RECENSE_GATE_NONCE=${nonce}`, ...command.argv.slice(2)], {
-    stdio: ["inherit", "pipe", "inherit"], env,
+    stdio: ["inherit", "pipe", local ? "inherit" : "pipe"], env,
   });
+  // The box says why on stderr: box-aws names the cause, and box's own line is the fallback.
+  const said: { "box-aws"?: string; box?: string } = {};
+  if (child.stderr) {
+    child.stderr.pipe(process.stderr, { end: false });
+    createInterface({ input: child.stderr, crlfDelay: Infinity }).on("line", (line) => {
+      const match = /^(box-aws|box): (.+?)(?:; not running locally)?$/.exec(line.replace(/\p{Cc}/gu, ""));
+      if (match) said[match[1] as keyof typeof said] = match[2];
+    });
+  }
   let count = 0;
   let result: HeavyResult | undefined;
-  child.stdout.pipe(process.stdout, { end: false });
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const stdout = child.stdout!; // Always a pipe; a conditional stdio entry widens the type.
+  stdout.pipe(process.stdout, { end: false });
+  const lines = createInterface({ input: stdout, crlfDelay: Infinity });
   lines.on("line", (line) => {
     if (line.startsWith(prefix)) {
       count++;
@@ -492,11 +502,16 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
     });
     child.once("close", (status, signal) => resolve(status ?? (signal ? 128 + constants.signals[signal] : 1)));
   });
-  return { code, result: count === 1 ? result : undefined };
+  return { code, result: count === 1 ? result : undefined, refusal: said["box-aws"] ?? said.box };
 }
 
 async function checkedHeavy(command: Command, local: boolean, head?: string, main?: string): Promise<Red | undefined> {
   let attempt = await dispatch(withBoxHead(command, head, main), local);
+  // Exit 69 without a result is the box refusing the run. Tests then wait for a box.
+  if (!local && !attempt.result && attempt.code === 69) {
+    console.error(`gate: the box refused this run (${attempt.refusal ?? "no reason given"}); no tests run here, rerun later`);
+    return red("bin/box", 69);
+  }
   if (!local && (!attempt.result || attempt.result.kind === "unavailable")) {
     const reason = attempt.result?.reason ?? `exit ${attempt.code}`;
     console.log(`gate: the box gave no result (${reason}); running the heavy checks here`);
