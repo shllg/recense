@@ -42,9 +42,9 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 - What leaves this machine: the worktree's files minus `BOX_SYNC_EXCLUDE` in `.box.conf`, and
   `.gate/head.pack`: HEAD's commit and tree, plus a base commit's whole tree and the commits from it
   to HEAD and their parents, with their messages and author and committer names and emails.
-  `check:public` in `verify:static` checks the files and messages before dispatch. The names and
-  emails of the sent commits that main does not hold are checked as a push does, before the pack is
-  written. The full gate's base is the merge base with `origin/main` (or `main`); the quick gate's comes from
+  `check:public` in `verify:static` checks the files and messages before dispatch. The sent
+  commits that main does not hold also pass a push's checks before the pack is written: their names and
+  emails, no history overrides, only a global or system git identity, and the private terms list. The full gate's base is the merge base with `origin/main` (or `main`); the quick gate's comes from
   `harness.mergeBase`, which takes the newer of the two and honours `RECENSE_GATE_BASE`. A base that
   HEAD does not build on, or that `origin/main` (without it, `main`) does not hold, is not sent, and
   the box runs every Vitest file. The device's

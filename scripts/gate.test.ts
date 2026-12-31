@@ -150,6 +150,7 @@ echo "$* $RECENSE_HARNESS" >> steps
 if [ "$1" = "$FAIL" ]; then printf '%s' "$PARTIAL_OUTPUT"; exit 41; fi
 if [ "$1" = "$DIRTY_STEP" ]; then : > dirty; fi
 if [ "$1" = "$MOVE_STEP" ]; then : > moved; fi
+if [ "$1" = "$COMMIT_STEP" ]; then git -c user.name=Fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit -q --allow-empty -m moved; fi
 if [ "$1" = "$TREE_STEP" ]; then : > changed-tree; fi
 if [ "\${RECENSE_GATE_NONCE+x}" = x ]; then exit 56; fi
 `, { mode: 0o755 });
@@ -385,18 +386,36 @@ test("the pack takes a base only when HEAD builds on it and main already holds i
   assert.equal(writeHeadPack(gate.cwd, head, head), undefined, "only local main holds it");
 });
 
-test("the pack is not written for a commit identity that check:public refuses", (t) => {
-  const gate = dispatcherFixture(t);
-  gate.git("update-ref", "refs/heads/main", "HEAD");
-  const base = gate.git("rev-parse", "HEAD").trim();
+test("nothing is packed for commits that a push would refuse", (t) => {
   const email = ["someone", "private.invalid-host.io"].join("@");
-  const head = gate.git("-c", "user.name=Someone", "-c", `user.email=${email}`, "-c", "commit.gpgsign=false",
-    "commit-tree", "-p", base, "-m", "other", `${base}^{tree}`).trim();
-  assert.throws(() => writeHeadPack(gate.cwd, head, base), /author email[\s\S]*No tests run here/);
-  assert(!existsSync(join(gate.cwd, ".gate/head.pack")));
-  // What main holds is public already, so the same commit goes once it is there.
-  gate.git("update-ref", "refs/heads/main", head);
-  assert.equal(writeHeadPack(gate.cwd, head, base), base);
+  const commit = (gate: ReturnType<typeof dispatcherFixture>) => gate.git("-c", "user.name=Someone", "-c", `user.email=${email}`,
+    "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "other");
+  for (const [spoil, reason] of [
+    [commit, "author email"],
+    // The repository's own identity would exempt the same address from the check.
+    [(gate) => { commit(gate); gate.git("config", "user.email", email); }, "a git identity with local scope is set"],
+    [(gate) => { gate.git("replace", "HEAD~1", "HEAD~2"); }, "Found replace refs"],
+    [(gate) => { rmSync(join(gate.cwd, ".private-terms")); }, "private terms list required"],
+  ] as [(gate: ReturnType<typeof dispatcherFixture>) => void, string][]) {
+    const gate = dispatcherFixture(t);
+    gate.git("update-ref", "refs/heads/main", "HEAD");
+    gate.git("checkout", "-qb", "topic");
+    spoil(gate);
+    const result = gate.run(["--force"]);
+    assert.equal(result.status, 1, `${reason}: ${result.stderr}`);
+    assert(result.stderr.includes(reason), result.stderr);
+    assert(result.stderr.includes("No tests run here"), result.stderr);
+    assert.deepEqual(dispatched(gate), []);
+    assert(!existsSync(join(gate.cwd, ".gate/head.pack")));
+  }
+});
+
+test("a HEAD that moves during the static checks is not sent", (t) => {
+  const gate = dispatcherFixture(t);
+  const result = gate.run(["--force"], { COMMIT_STEP: "verify:static" });
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes("gate: the box cannot take this tree: HEAD moved during the run; rerun the gate at the new head. No tests run here\n"), result.stderr);
+  assert.deepEqual(dispatched(gate), []);
 });
 
 test("a quick gate whose base main does not hold sends HEAD alone", (t) => {
@@ -491,7 +510,7 @@ test("help and invalid arguments have distinct channels and exit codes", (t) => 
   assert.match(invalid.stderr, /Usage:/);
 });
 
-const fixtureExcludes = "bin steps stdout stderr .git .wt scripts dist node_modules .env .env.local /.claude/settings.local.json /root-cache";
+const fixtureExcludes = "bin steps stdout stderr .git .wt scripts dist node_modules .env .env.local /.claude/settings.local.json .private-terms /root-cache";
 const recipe = `BOX_UPLOAD=""\nBOX_SYNC_EXCLUDE="${fixtureExcludes}"\n`;
 
 function dispatcherFixture(t: TestContext, boxRecipe = recipe) {
@@ -499,10 +518,12 @@ function dispatcherFixture(t: TestContext, boxRecipe = recipe) {
   source.git("restore", "nested/file");
   rmSync(join(source.cwd, "new"));
   writeFileSync(join(source.cwd, ".box.conf"), boxRecipe);
-  writeFileSync(join(source.cwd, ".gitignore"), "/.gate/\n/.wt/\nbin/\nscripts\nsteps\nstdout\nstderr\ndist/\n*.local-only\n.env\n.env.local\nsettings.local.json\n");
+  writeFileSync(join(source.cwd, ".gitignore"), "/.gate/\n/.wt/\nbin/\nscripts\nsteps\nstdout\nstderr\ndist/\n*.local-only\n.env\n.env.local\nsettings.local.json\n.private-terms\n");
   source.git("add", ".gitignore", ".box.conf");
   source.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "box recipe");
   mkdirSync(join(source.cwd, ".wt"));
+  // A dispatch needs the list a push needs. This one is the fixture's own.
+  writeFileSync(join(source.cwd, ".private-terms"), "synthetic-private-term\n");
   symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(source.cwd, "scripts"), "dir");
   writeFileSync(join(source.cwd, "bin/box"), `#!/bin/sh
 if [ "$1" = --check ]; then echo probe >> steps; exit "\${PROBE:-0}"; fi

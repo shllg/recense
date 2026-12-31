@@ -5,6 +5,7 @@ import { closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, m
 import { constants, devNull } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
+import { assertNoHistoryOverrides, requireGlobalIdentity, resolveRepo } from "../bin/lib/wt/repo.ts";
 import { mainMergeBase } from "./check-bundle.ts";
 import { checkPublic } from "./check-public.ts";
 import { changedPaths, git, harnessFiles, selectHarness, type HarnessSelection } from "./harness.ts";
@@ -188,17 +189,23 @@ function publishedBase(cwd: string, head: string, base: string): boolean {
   return run("merge-base", "--is-ancestor", base, head) === 0 && run("merge-base", "--is-ancestor", base, main) === 0;
 }
 
+// verify:static and CI leave identities to the push, and these commits leave the machine before it.
+// So they pass the push's checks: no history overrides, the owner's identity and the private terms list.
+function checkSentCommits(cwd: string, head: string): void {
+  const repo = resolveRepo(cwd);
+  assertNoHistoryOverrides(repo, "Nothing was sent to a box.");
+  requireGlobalIdentity(repo, cwd);
+  const ref = publicMain(cwd);
+  const known = spawnSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd, stdio: "ignore" }).status === 0;
+  const { hits } = checkPublic({ cwd, root: repo.mainRoot, requireTerms: true,
+    commits: known ? `${ref}..${head}` : `${head}^!`, identities: true });
+  if (hits.length) throw new Error(`${hits.join("\n")}\ngate: check:public refuses commits that would go to a box; fix them`);
+}
+
 /** Writes .gate/head.pack and returns the base it packed with HEAD, if any. */
 export function writeHeadPack(cwd: string, head: string, base?: string): string | undefined {
   if (!validSha(head) || (base !== undefined && !validSha(base))) throw new Error("packing HEAD requires a full Git commit id");
   const main = base !== undefined && publishedBase(cwd, head, base) ? base : undefined;
-  // verify:static and CI leave identities to the push. These commits leave the machine before it.
-  const ref = publicMain(cwd);
-  const known = spawnSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd, stdio: "ignore" }).status === 0;
-  const { hits } = checkPublic({ cwd, commits: known ? `${ref}..${head}` : `${head}^!`, identities: true });
-  if (hits.length) {
-    throw new Error(`${hits.join("\n")}\ngate: check:public refuses commits that would go to a box; fix them. No tests run here`);
-  }
   const dir = join(cwd, ".gate");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (entry(dir) !== "directory") throw new Error(".gate must be a directory in the checkout");
@@ -696,7 +703,7 @@ async function main(options: Options): Promise<number> {
           console.log(`gate: running the tests here: ${route.why}`);
           continue;
         }
-        const skip = boxSkipReason() ?? (head ? undefined : "HEAD has no commit");
+        const skip = boxSkipReason() ?? (!head ? "HEAD has no commit" : currentHead() === head ? undefined : "HEAD moved during the run");
         if (skip || !head) {
           console.error(`gate: the box cannot take this tree: ${skip}; ${skipFix(skip ?? "")}. No tests run here`);
           return failed(red(step, 1));
@@ -710,6 +717,12 @@ async function main(options: Options): Promise<number> {
             // check:bundle fails on the box then, so say here why it will.
             console.error(`gate: no merge base for check:bundle: ${(error as Error).message}`);
           }
+        }
+        try {
+          checkSentCommits(process.cwd(), head);
+        } catch (error) {
+          console.error(`gate: ${(error as Error).message}. No tests run here`);
+          return failed(red(step, 1));
         }
         main = writeHeadPack(process.cwd(), head, main);
         local = false;
