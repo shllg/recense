@@ -405,6 +405,8 @@ test("nothing is packed for commits that a push would refuse", (t) => {
     assert.equal(result.status, 1, `${reason}: ${result.stderr}`);
     assert(result.stderr.includes(reason), result.stderr);
     assert(result.stderr.includes("No tests run here"), result.stderr);
+    assert(!result.stderr.includes(".."), result.stderr);
+    if (reason.startsWith("a git identity")) assert(result.stderr.includes("in the global git config only"), result.stderr);
     assert.deepEqual(dispatched(gate), []);
     assert(!existsSync(join(gate.cwd, ".gate/head.pack")));
   }

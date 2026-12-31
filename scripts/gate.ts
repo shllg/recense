@@ -737,7 +737,9 @@ async function main(options: Options): Promise<number> {
         try {
           checkSentCommits(process.cwd(), head);
         } catch (error) {
-          console.error(`gate: ${(error as Error).message}. No tests run here`);
+          let reason = (error as Error).message.replace(/\.$/, "");
+          if (reason.startsWith("a git identity with")) reason += ". Keep user.name and user.email in the global git config only";
+          console.error(`gate: ${reason}. No tests run here`);
           return failed(red(step, 1));
         }
         main = writeHeadPack(process.cwd(), head, main);
