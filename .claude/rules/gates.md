@@ -42,9 +42,9 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 - What leaves this machine: the worktree's files minus `BOX_SYNC_EXCLUDE` in `.box.conf`, and
   `.gate/head.pack`: HEAD's commit and tree, plus a base commit's whole tree and the commits from it
   to HEAD and their parents, with their messages and author and committer names and emails.
-  `check:public` in `verify:static` checks the files and messages before dispatch. It does not check the
-  names and emails; the push does. The
-  full gate's base is the merge base with `origin/main` (or `main`); the quick gate's comes from
+  `check:public` in `verify:static` checks the files and messages before dispatch. The names and
+  emails of the sent commits that main does not hold are checked as a push does, before the pack is
+  written. The full gate's base is the merge base with `origin/main` (or `main`); the quick gate's comes from
   `harness.mergeBase`, which takes the newer of the two and honours `RECENSE_GATE_BASE`. A base that
   HEAD does not build on, or that `origin/main` (without it, `main`) does not hold, is not sent, and
   the box runs every Vitest file. The device's
@@ -55,7 +55,8 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
   or skip-worktree, an ignored file would go along, sits under `plugin/` or has a name that is not
   valid UTF-8, the main checkout has a `.env` or `.env.local`, which a device with `BOX_UPLOAD_ENV=1` uploads, or
   `.box.conf` holds more than comments and `NAME="literal"` lines for its four names. `box status`
-  must say runs go to a box, so `box up` once per device.
+  must say runs go to a box, so `box up` once per device. These tree checks hold at dispatch only:
+  `box`'s own on-demand rerun after a reclaim uploads the worktree again without them.
 - Green needs the result line of the gate's own heavy run and a zero exit; the dispatcher's exit
   status alone never counts. A refusal (`bin/box` exits `69`, for example at the box limit or with
   the budget stop on) and a box that cannot set up its copy are red at once. A lost SSH session or a
