@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -146,32 +146,67 @@ test("every agent file names what it reads first", () => {
   }
 });
 
+function rulePaths(file: string) {
+  const { header } = readMarkdown(root, file);
+  const start = header.indexOf("paths:");
+  assert.ok(start >= 0, `${file} must have paths: on its own line`);
+  const paths: string[] = [];
+  for (const line of header.slice(start + 1)) {
+    if (/^[\w-]+:/.test(line)) break;
+    const entry = /^  - "([^"]+)"$/.exec(line);
+    assert.ok(entry?.[1], `${file} has an invalid path entry: ${line}`);
+    paths.push(entry[1]);
+  }
+  assert.ok(paths.length > 0, `${file} must list at least one path`);
+  return paths;
+}
+
 test("every rule file lists its paths in the form the agents search for", () => {
-  const rules = path.join(root, ".claude", "rules");
-  for (const name of readdirSync(rules).filter((file) => file.endsWith(".md"))) {
-    const { header } = readMarkdown(rules, name);
-    const start = header.indexOf("paths:");
-    assert.ok(start >= 0, `${name} must have paths: on its own line`);
-    let count = 0;
-    for (const line of header.slice(start + 1)) {
-      if (/^[\w-]+:/.test(line)) break;
-      assert.match(line, /^  - "[^"]+"$/, `${name} has an invalid path entry: ${line}`);
-      count++;
-    }
-    assert.ok(count > 0, `${name} must list at least one path`);
+  for (const name of readdirSync(path.join(root, ".claude", "rules"))) {
+    if (name.endsWith(".md")) rulePaths(`.claude/rules/${name}`);
   }
 });
 
+test("rule files list every path the AGENTS.md table names for them", () => {
+  const table = readFileSync(path.join(root, "AGENTS.md"), "utf8")
+    .split(/^## Before you touch$/m)[1]
+    ?.split(/^## /m)[0];
+  assert.ok(table, "AGENTS.md must have a Before you touch section");
+  const spans = (column: string) => (column.match(/`[^`]+`/g) ?? []).map((s) => s.slice(1, -1));
+  const isPath = (file: string) =>
+    file.includes("/") ||
+    file.startsWith(".") ||
+    statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile();
+  let pairs = 0;
+  for (const row of table.split("\n")) {
+    const [, touch = "", first = ""] = row.split("|");
+    for (const rule of spans(first)) {
+      if (!path.matchesGlob(rule, ".claude/rules/*.md")) continue;
+      const paths = rulePaths(rule);
+      for (const file of spans(touch).filter(isPath)) {
+        const sample = file.replaceAll("*", "sample").replace(/\/$/, "/sample.ts");
+        assert.ok(
+          paths.some((glob) => path.matchesGlob(sample, glob)),
+          `${rule} must cover ${file}`,
+        );
+        pairs++;
+      }
+    }
+  }
+  assert.ok(pairs >= 10, `checked only ${pairs} path and rule pairs in AGENTS.md`);
+});
+
+const reviewAgents = [
+  "recense-review-manager",
+  "recense-reviewer",
+  "recense-security-reviewer",
+  "recense-react-reviewer",
+  "recense-architecture-reviewer",
+];
+
 test("agents use the exact git grep pattern for rule paths", () => {
   const pattern = `'^  - "'`;
-  for (const name of [
-    "recense-review-manager",
-    "recense-reviewer",
-    "recense-security-reviewer",
-    "recense-react-reviewer",
-    "recense-architecture-reviewer",
-    "recense-ui-finisher",
-  ]) {
+  for (const name of [...reviewAgents, "recense-ui-finisher"]) {
     const lines = agents.get(name)?.body.split("\n");
     assert.ok(
       lines?.some((line) => line.includes("git grep") && line.includes(pattern)),
@@ -207,14 +242,28 @@ test("the review manager sends back a review that skipped its rules", () => {
   ]) assert.ok(words.includes(phrase), phrase);
 });
 
+test("review agents count both paths of a rename", () => {
+  const instruction =
+    "Count a renamed file under both paths. `git diff --name-status <range>` lists them.";
+  for (const name of reviewAgents) {
+    const first = agents.get(name)?.body.split(/^## Read first$/m)[1]?.split(/^## /m)[0];
+    assert.ok(first?.includes(instruction), name);
+  }
+  const codex = agents.get("codex-agent")?.body;
+  assert.ok(codex?.includes("Have Codex count a renamed file under both paths"), "codex-agent");
+});
+
 test("the outside reader and its checklist count both paths of a rename", () => {
   const reader = agents.get("e-outside-reader");
   assert.ok(reader, "e-outside-reader must exist");
-  const checklist = path.join(root, ".claude", "skills", "e-outside", "checklist.md");
-  for (const body of [reader.body, readFileSync(checklist, "utf8")]) {
+  const folder = path.join(root, ".claude", "skills", "e-outside");
+  for (const body of [reader.body, readFileSync(path.join(folder, "checklist.md"), "utf8")]) {
     const words = body.replace(/\s+/g, " ");
     assert.ok(words.includes("`files.txt` or on a `rename from` line in `diff.patch`"));
   }
+  const skill = readFileSync(path.join(folder, "SKILL.md"), "utf8");
+  const patch = "git diff --no-ext-diff --no-textconv -U10 -M <base> <head> > '<dir>/diff.patch'";
+  assert.ok(skill.includes(patch), patch);
 });
 
 test("reviewers cannot edit files or dispatch agents", () => {

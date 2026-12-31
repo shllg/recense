@@ -21,6 +21,7 @@ them.
 - `git show origin/main:.claude/rules/review-rounds.md` for the classes, rounds and budget this
   file refers to.
 - In round mode, every rule file whose `paths:` match a changed file.
+  Count a renamed file under both paths. `git diff --name-status <range>` lists them.
   `git grep --no-color '^  - "' origin/main -- .claude/rules/` lists the paths of every rule file.
   Read each match with `git show origin/main:<file>`.
 - `SECURITY.md`, `docs/react.md` and `docs/standards.md` the same way when a finding turns on one.

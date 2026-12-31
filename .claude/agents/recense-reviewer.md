@@ -27,6 +27,7 @@ For a review, open these before you judge anything:
    and use the fixer "Done when" from `/e-work`.
 2. `AGENTS.md`.
 3. Every `.claude/rules/` file whose `paths:` match a changed file.
+   Count a renamed file under both paths. `git diff --name-status <range>` lists them.
    `git grep --no-color '^  - "' -- .claude/rules/` lists the paths of every rule file.
 4. `docs/standards.md`.
 

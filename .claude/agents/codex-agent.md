@@ -38,9 +38,9 @@ names).
 
 For reviews, start a fresh read-only session and point Codex at the working tree and the base the
 commission names (`origin/main` by default) instead of pasting a diff or the author's summary.
-Have Codex open every `.claude/rules/` file whose `paths:` match a changed file before it judges,
-and end its review with a `Rules checked:` line naming `AGENTS.md` and the rule files it read.
-Return that line too.
+Have Codex count a renamed file under both paths, open every `.claude/rules/` file whose `paths:`
+match a changed file before it judges, and end its review with a `Rules checked:` line naming
+`AGENTS.md` and the rule files it read. Return that line too.
 
 Codex's workspace-write sandbox can reach the harness files, so after every build run
 `git status --short -- .claude .codex .github scripts bin .box.conf` in the build's checkout, and

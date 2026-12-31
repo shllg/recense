@@ -24,6 +24,7 @@ Open these before you judge anything:
 1. The task the dispatch names and the change in the range it names.
 2. `AGENTS.md`.
 3. Every `.claude/rules/` file whose `paths:` match a changed file.
+   Count a renamed file under both paths. `git diff --name-status <range>` lists them.
    `git grep --no-color '^  - "' -- .claude/rules/` lists the paths of every rule file.
 4. Read `docs/react.md`; open a rule's file under `docs/vendor/vercel-agent-skills/` for its full
    text.

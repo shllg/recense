@@ -23,6 +23,7 @@ Open these before you judge anything:
 1. The task the dispatch names and the change in the range it names.
 2. `AGENTS.md`, especially "Layout".
 3. Every `.claude/rules/` file whose `paths:` match a changed file.
+   Count a renamed file under both paths. `git diff --name-status <range>` lists them.
    `git grep --no-color '^  - "' -- .claude/rules/` lists the paths of every rule file.
 4. `docs/architecture.md`.
 
