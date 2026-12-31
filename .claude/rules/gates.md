@@ -57,8 +57,9 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
   or skip-worktree, an ignored file would go along, sits under `plugin/` or has a name that is not
   valid UTF-8, the main checkout has a `.env` or `.env.local`, which a device with `BOX_UPLOAD_ENV=1` uploads, or
   `.box.conf` holds more than comments and `NAME="literal"` lines for its five names. `box status`
-  must say runs go to a box, so `box up` once per device. These tree checks hold at dispatch only:
-  `box`'s own on-demand rerun after a reclaim uploads the worktree again without them.
+  must say runs go to a box, so `box up` once per device. These tree checks hold at dispatch only: `box`
+  first uploads after it leased, so files can change in between, and its on-demand rerun after a reclaim
+  uploads again. Nothing may write in a worktree while its own gate runs.
 - Green needs the result line of the gate's own heavy run and a zero exit; the dispatcher's exit
   status alone never counts. A refusal (`bin/box` exits `69`, for example at the box limit or with
   the budget stop on) and a box that cannot set up its copy are red at once. A lost SSH session or a
