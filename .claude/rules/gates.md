@@ -85,7 +85,7 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 ## A red gate
 
 - The box refused the run (the red step names its reason): wait about five minutes and run the gate
-  once more. Still refused: run `<main>/bin/wt notify blocked` with the reason. It is no test
+  once more. Still refused: run `<main>/bin/wt notify blocked` and report this reason. It is no test
   failure, so do not debug it, and never run the tests here instead, with `RECENSE_GATE_LOCAL=1` or otherwise.
 - Fix a failure in what the change touches at its root cause.
 - A timeout or flaky failure in a file the change does not touch: run the gate once more. Never run the

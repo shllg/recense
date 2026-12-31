@@ -480,7 +480,7 @@ function skipFix(reason: string): string {
 }
 
 // Ending a box or rebuilding the shared image can hurt others, so the owner decides.
-const ownerStep = "run <main>/bin/wt notify blocked with this reason";
+const ownerStep = "run <main>/bin/wt notify blocked and report this reason";
 
 // What to do about a box that could not set up its copy.
 function setupFix(reason: string): string {
