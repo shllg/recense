@@ -288,6 +288,7 @@ export async function prepareImport(
       heads.keep([...media, ...previousMedia]);
       previousMedia = media;
       const result = await renderRevision(input, execute, read, heads.read, put, signal, onRendered, {
+        needsYouQuestions: revision.needsYouQuestions,
         htmlParts: htmlPartBudget,
         removedMedia,
         mediaPinSizes: source.mediaPinSizes,

@@ -172,7 +172,11 @@ test("an approval for an older revision is set aside without a delivery", async 
   await f.revision(2);
   await f.send({ revision: 2, kind: "approve" });
   await f.revision(3);
+  const events: unknown[] = [];
+  const stop = f.deps.events?.subscribe(f.ownerId, f.reviewId, (event) => events.push(event));
   expect(await f.take()).toMatchObject({ kind: "pending" });
+  stop?.();
+  expect(events).toEqual([{ type: "claimed", reviewId: f.reviewId, revision: 3 }]);
   expect(await f.review()).toMatchObject({ state: "open", approvedRevision: null });
   expect((await rows()).deliveries).toHaveLength(0);
   expect((await rows()).sends[0]?.setAsideAt).toBeTypeOf("number");

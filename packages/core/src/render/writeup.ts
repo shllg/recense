@@ -132,7 +132,7 @@ export async function renderWriteup(
         meta.effects,
         meta.mediaSizes,
         matcher,
-        pins,
+        key === "needsYou" ? { ...pins, needsYouIndex: index } : pins,
       );
       if ((key === "newInRevision" || key === "checked") && !rendered.length) continue;
       for (const block of rendered) {

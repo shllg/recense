@@ -42,12 +42,14 @@ import {
 
 async function reopen(ownerId: string, q: Queries, reviewId: string, now: number, approvedRevisions: string[]) {
   if (!approvedRevisions.length) return;
-  await q
+  return q
     .update(reviews)
     .set({ state: "open", approvedRevision: null, approvedAt: null, updatedAt: now })
     .where(
       and(eq(reviews.ownerId, ownerId), eq(reviews.id, reviewId), inArray(reviews.approvedRevision, approvedRevisions)),
-    );
+    )
+    .returning({ id: reviews.id })
+    .get();
 }
 
 /** Run after releasing expired leases on take, or before carrying drafts on publish. */
@@ -73,7 +75,7 @@ export async function releaseStaleApprovals(
     )
     .returning({ id: sends.id, revisionId: sends.revisionId });
   if (!stale.length) return { stale, released: false };
-  // Several approvals can answer the same row. Restore only the last answer and never replace a newer draft.
+  // Only restore the last user answer. A later Send or an existing draft supersedes the Accept.
   const released = await q
     .update(comments)
     .set({ sendId: null })
@@ -81,12 +83,11 @@ export async function releaseStaleApprovals(
       and(
         eq(comments.ownerId, ownerId),
         eq(comments.reviewId, reviewId),
-        sql`comments.rowid in (select max(c.rowid) from comments c
+        sql`comments.rowid in (select c.rowid from comments c
         where c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.author = 'user' and c.answer is not null
           and c.send_id in (select value from json_each(${JSON.stringify(stale.map((s) => s.id))}))
           and not exists (select 1 from comments d where d.owner_id = c.owner_id and d.review_id = c.review_id
-            and d.thread_id = c.thread_id and d.author = 'user' and d.send_id is null)
-        group by c.thread_id)`,
+            and d.thread_id = c.thread_id and d.author = 'user' and (d.send_id is null or d.rowid > c.rowid)))`,
       ),
     )
     .returning({ threadId: comments.threadId });
@@ -157,7 +158,7 @@ async function claimSends(
   accepts: readonly TakeAccept[],
   authorize?: (q: Queries) => Promise<void>,
   maxBytes: number = LIMITS.handoffBytes,
-): Promise<Exclude<WaitResult, { kind: "pending" }> | null> {
+): Promise<Exclude<WaitResult, { kind: "pending" }> | { kind: "pending"; revision: number } | null> {
   const ownerId = principal.ownerId;
   const byteLimit = Math.min(maxBytes, LIMITS.handoffBytes);
   // An empty poll reads committed state without waiting behind a publishing writer.
@@ -221,15 +222,15 @@ async function claimSends(
         );
       await pruneDraftChoices(ownerId, q, reviewId, current);
     }
-    if (stale.length)
-      await reopen(
-        ownerId,
-        q,
-        reviewId,
-        now,
-        stale.map((s) => s.revisionId),
-      );
-    if (!(await q.select({ id: sends.id }).from(sends).where(unclaimed).limit(1).get())) return null;
+    const reopened = await reopen(
+      ownerId,
+      q,
+      reviewId,
+      now,
+      stale.map((s) => s.revisionId),
+    );
+    const pending = released || reopened ? { kind: "pending" as const, revision: newest.seq } : null;
+    if (!(await q.select({ id: sends.id }).from(sends).where(unclaimed).limit(1).get())) return pending;
     // Both the compatibility check and the guarded UPDATE select the same FIFO
     // prefix of whole Sends. A page comment beyond this window can wait.
     const nextSends = sql`
@@ -290,7 +291,7 @@ async function claimSends(
       .orderBy(sql`+sends.rowid`);
     if (!claimed.length) {
       await q.delete(deliveries).where(and(eq(deliveries.ownerId, ownerId), eq(deliveries.id, deliveryId)));
-      return null;
+      return pending;
     }
     const go = claimed.filter((row) => row.send.kind === "go");
     const latest = go.at(-1);
@@ -445,13 +446,20 @@ export async function takeDelivery(
   authorize?: (q: Queries) => Promise<void>,
   maxBytes: number = LIMITS.handoffBytes,
   accepts: readonly TakeAccept[] = [],
+  onPendingChange?: (revision: number) => void,
 ): Promise<Exclude<WaitResult, { kind: "pending" }> | null> {
   const claimed = await claimSends(db, principal, reviewId, now, accepts, authorize, maxBytes);
-  if (claimed) return claimed;
+  if (claimed && claimed.kind !== "pending") return claimed;
   const review = await db.read((q) => requireReview(principal.ownerId, q, reviewId, principal));
-  if (!closing(review, now)) return null;
-  if (!accepts.includes("closed")) throw new ApiError("review_closed");
-  return closeDelivery(db, principal, reviewId, now, authorize);
+  const reason = closing(review, now);
+  const acceptsClosed = accepts.includes("closed");
+  if (reason && acceptsClosed) {
+    const closed = await closeDelivery(db, principal, reviewId, now, authorize);
+    if (closed) return closed;
+  }
+  if (claimed) onPendingChange?.(claimed.revision);
+  if (reason && !acceptsClosed) throw new ApiError("review_closed");
+  return null;
 }
 
 async function closeDelivery(

@@ -30,9 +30,9 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { snapshot } from "../../cli/attach/bundle.ts";
 import { blobs, comments, questionSets, revisionQuestions, sends, writeups } from "../../db/schema.ts";
-import { publishReview, takeClosed } from "../mailbox/lifecycle-support.ts";
+import { publishReview, takeAs, takeClosed } from "../mailbox/lifecycle-support.ts";
 import { answerReserve, commentReserve, envelopeBytes, jsonBytes } from "../mailbox/payload.ts";
-import { error, mailboxFixture, seedComments } from "../mailbox/test-support.ts";
+import { error, mailboxFixture, nextWaiting, seedComments } from "../mailbox/test-support.ts";
 import { executeWork } from "../publish/work.ts";
 import { importFixture, required } from "./import-test-support.ts";
 
@@ -345,20 +345,42 @@ test("matching row ids stay separate in each owner's counts, views and takes", a
   });
 });
 
-test("row ids suffix repeated exact text, ignore kind, and cannot collide with the file", async () => {
-  const duplicate = { ...decide, kind: "answer" } as const;
-  const id = await publishRows([decide, duplicate, decide, decide]);
-  const base = rowId(decide);
-  expect((await view(id, 1)).writeup.needsYou?.map((row) => row.question?.id)).toEqual([
-    base,
-    `${base}-2`,
-    `${base}-3`,
-    `${base}-4`,
+test.each([
+  ["Keep it <!-- hidden -->", "contains raw HTML"],
+  ["<!-- hidden -->", "contains raw HTML"],
+  ["Press **<kbd>Enter</kbd>**", "contains raw HTML"],
+  ["[sample]: https://example.com", "has no visible text"],
+  ["![](image.png)", "has no visible text"],
+  ["&#x200b;", "has no visible text"],
+  [decide.text, "repeats an earlier row"],
+])("publish names the invalid Needs you row for %s", async (text, reason) => {
+  const response = await requestPublish(questions, "set.json", false, "", [], "Overview", [
+    decide,
+    { ...written, text },
   ]);
-  const collision = [{ ...required(questions[0]), id: base }];
-  await error(await requestPublish(collision, "set.json", false, "", [], "", [decide]), 400, "invalid_request");
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({
+    error: { code: "invalid_request", message: `writeup.needsYou.1.text ${reason}.` },
+  });
+});
+
+test("row Markdown can show literal angle brackets in code or escaped text", async () => {
+  const items = [
+    { ...decide, text: "Use `<id>`." },
+    { ...written, text: "Use \\<id>." },
+  ];
+  const id = await publishRows(items);
+  expect((await view(id, 1)).writeup.needsYou?.map((row) => row.question?.id)).toEqual(items.map(rowId));
+});
+
+test("publish reserves the Needs you path and ids even without row questions", async () => {
+  const collision = [{ ...required(questions[0]), id: rowId(decide) }];
+  const response = await requestPublish(collision);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({
+    error: { code: "invalid_request", message: expect.stringContaining("questions.0.id") },
+  });
   await error(await requestPublish(questions, NEEDS_YOU_PATH), 400, "invalid_request");
-  expect(await inbox(id)).toMatchObject({ newestRevision: 1 });
 });
 
 test("a question file and rows count separately, and only file questions accept picks or appear in item status", async () => {
@@ -435,7 +457,7 @@ test("a question file and rows count separately, and only file questions accept 
 });
 
 test("downloads escape the original text of a removed row", async () => {
-  const row = { ...decide, text: "Keep <script>sample</script>?" };
+  const row = { ...decide, text: "Keep `<script>sample</script>`?" };
   const id = await publishRows([row]);
   await answerRow(id, row);
   expect((await approve(id)).status).toBe(201);
@@ -444,7 +466,7 @@ test("downloads escape the original text of a removed row", async () => {
   expect((await f.request(`/deliveries/${delivery.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
   await publishRows([]);
   const html = await (await f.request(`/reviews/${id}/revisions/2/download?comments=1`, "GET")).text();
-  expect(html).toContain("Needs you: Keep &#x3C;script>sample&#x3C;/script>?");
+  expect(html).toContain("Needs you: Keep `&#x3C;script>sample&#x3C;/script>`?");
   expect(html).not.toContain("<script>");
   expect(html).not.toContain(rowId(row));
 });
@@ -521,7 +543,7 @@ test.each([
   const current = await view(id, 2);
   const changedType = replacement[0]?.kind === "answer";
   expect(current.writeup.needsYou?.map((row) => row.question)).toEqual(
-    replacement.map((row) => ({ id: rowId(row), open: !changedType })),
+    replacement.map((row) => ({ id: rowId(row), open: true })),
   );
   expect(current.threads).toMatchObject([
     {
@@ -539,6 +561,25 @@ test.each([
   if (changedType) expect(current.threads[0]?.questionChanged).toBe(true);
   else expect(current.threads[0]).not.toHaveProperty("questionChanged");
   await expectApprovalRefused(id, 2, 1);
+});
+
+test("a set-aside Decline leaves an Answer row open until the reviewer writes text", async () => {
+  const id = await publishRows([decide]);
+  const { commentId } = await answerRow(id, decide, ["no"]);
+  await publishRows([{ ...decide, kind: "answer" }]);
+  async function check(open: boolean) {
+    const needsYouCount = open ? 1 : 0;
+    expect((await view(id, 2)).writeup.needsYou?.[0]?.question?.open).toBe(open);
+    expect(await inbox(id)).toMatchObject({ needsYouCount, unsentCount: 1 });
+    const query = await f.request("/items/query", "POST", { definition: { version: 1, sort: "updated", limit: null } });
+    expect(ItemQueryResult.parse(await query.json()).items.find((item) => item.id === id)).toMatchObject({
+      needsYouCount,
+    });
+  }
+  await check(true);
+  const edit = { revision: 2, body: "Group by date.", answer: { choices: [] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+  await check(false);
 });
 
 test("Approve refuses an otherwise plain Accept with a stale fingerprint", async () => {
@@ -658,6 +699,132 @@ test("a Go carries the plain Accepts of an approval set aside in the same delive
   });
 });
 
+test.each([LIMITS.commentsPerHandoff - 1, LIMITS.commentsPerHandoff])(
+  "Go with a queued Accept and %i more comments",
+  async (count) => {
+    const id = await publishRows([decide]);
+    const accepted = await answerRow(id, decide);
+    expect((await approve(id)).status).toBe(201);
+    const response = await f.request(`/reviews/${id}/threads`, "POST", {
+      revision: 1,
+      target: { kind: "review" },
+      body: "Check the labels.",
+    });
+    const { threadId } = ThreadCreated.parse(await response.json());
+    await seedComments(f, threadId, count - 1, { reviewId: id });
+    const send = await f.request(`/reviews/${id}/sends`, "POST", { revision: 1, kind: "go" });
+    if (count === LIMITS.commentsPerHandoff) {
+      await error(send, 413, "too_large");
+      expect(await inbox(id)).toMatchObject({ unsentCount: LIMITS.commentsPerHandoff });
+      return;
+    }
+    expect(send.status).toBe(201);
+    const go = await takeClosed(f, id);
+    if (go.kind !== "go") throw new Error("Missing feedback");
+    expect(go.comments).toHaveLength(LIMITS.commentsPerHandoff);
+    expect(go.comments[0]?.id).toBe(accepted.commentId);
+  },
+);
+
+test("Go reserves an unconfirmed approval's bytes even when set aside in a delivery", async () => {
+  const id = await publishRows([decide]);
+  await answerRow(id, decide);
+  expect((await approve(id)).status).toBe(201);
+  const send = () => f.request(`/reviews/${id}/sends`, "POST", { revision: 1, kind: "go", instruction: "Check." });
+  expect((await send()).status).toBe(201);
+  const go = await takeClosed(f, id);
+  if (go.kind !== "go" || !go.approvalSetAside) throw new Error("Missing set-aside approval");
+  const { handoffBytes } = LIMITS;
+  onTestFinished(() => {
+    Object.assign(LIMITS, { handoffBytes });
+  });
+  const target: Target = { kind: "question", path: NEEDS_YOU_PATH, questionId: rowId(decide) };
+  const answer = {
+    choices: [NEEDS_YOU_OPTIONS[0]],
+    fingerprint: await questionFingerprint(
+      { id: target.questionId, prompt: decide.text, type: "yes-no" },
+      NEEDS_YOU_OPTIONS,
+    ),
+  };
+  const exact = envelopeBytes + jsonBytes("Check.") + 1 + commentReserve(target, "") + answerReserve("", answer);
+  Object.assign(LIMITS, { handoffBytes: exact - 1 });
+  await error(await send(), 413, "too_large");
+  expect((await f.request(`/deliveries/${go.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
+  expect((await send()).status).toBe(201);
+});
+
+test.each([false, true])("a sent Decline keeps an overtaken Accept sent (leased %s)", async (leased) => {
+  const id = await publishRows([decide]);
+  const accepted = await answerRow(id, decide);
+  expect((await approve(id)).status).toBe(201);
+  if (leased) expect(await takeClosed(f, id)).toMatchObject({ kind: "approve" });
+  const response = await f.request(`/threads/${accepted.threadId}/comments`, "POST", {
+    revision: 1,
+    answer: { choices: ["no"] },
+    body: "",
+  });
+  const declined = CommentCreated.parse(await response.json());
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
+  await publishRows([decide]);
+  if (leased) f.advance(LEASE_SECONDS * 1000 + 1);
+  expect(await takeClosed(f, id)).toMatchObject({ kind: "go", comments: [{ id: declined.commentId }] });
+  expect((await view(id, 2)).threads[0]?.comments).toMatchObject([
+    { id: accepted.commentId, sent: true, sentOn: 1 },
+    { id: declined.commentId, sent: true, sentOn: 1 },
+  ]);
+  expect(await inbox(id)).toMatchObject({ unsentCount: 0 });
+  expect((await approve(id, 2)).status).toBe(201);
+  const next = await takeClosed(f, id);
+  expect(next.kind).toBe("approve");
+  expect(next).not.toHaveProperty("answers");
+});
+
+test.each([false, true])(
+  "a retired review reports the released Accept once (accepts closed %s)",
+  async (acceptsClosed) => {
+    const id = await publishRows([decide]);
+    const { commentId } = await answerRow(id, decide);
+    expect((await approve(id)).status).toBe(201);
+    expect(await takeClosed(f, id)).toMatchObject({ kind: "approve" });
+    await publishRows([decide]);
+    expect((await f.request(`/reviews/${id}/retire`, "POST", {})).status).toBe(204);
+    f.advance(LEASE_SECONDS * 1000 + 1);
+    const events: unknown[] = [];
+    const stop = f.deps.events?.subscribe(f.ownerId, id, (event) => events.push(event));
+    if (acceptsClosed) expect(await takeClosed(f, id)).toMatchObject({ kind: "closed", reason: "retired" });
+    else await error(await takeAs(f, id, undefined), 409, "review_closed");
+    stop?.();
+    expect((await view(id, 2)).threads[0]?.comments).toMatchObject([{ id: commentId, sent: false }]);
+    expect(events).toEqual([{ type: "claimed", reviewId: id, revision: 2 }]);
+  },
+);
+
+test.each([false, true])("a pending take reports the release once (after waiting %s)", async (wait) => {
+  const id = await publishRows([decide, accept]);
+  await answerRow(id, decide);
+  await answerRow(id, accept);
+  expect((await approve(id)).status).toBe(201);
+  expect(await takeClosed(f, id)).toMatchObject({ kind: "approve" });
+  await publishRows([decide, accept]);
+  // An independent reader must see both drafts as soon as the event arrives.
+  const reader = new DatabaseSync(f.file, { readOnly: true });
+  onTestFinished(() => reader.close());
+  const drafts = reader.prepare("select id from comments where owner_id = ? and review_id = ? and send_id is null");
+  const events: unknown[] = [];
+  const stop = f.deps.events?.subscribe(f.ownerId, id, (event) => {
+    if (event.type !== "waiting") events.push({ ...event, drafts: drafts.all(f.ownerId, id).length });
+  });
+  const waiting = wait ? nextWaiting(f.deps.events, f.ownerId, id) : undefined;
+  const pending = wait ? takeClosed(f, id, 1) : undefined;
+  if (waiting) await waiting;
+  f.advance(LEASE_SECONDS * 1000 + 1);
+  expect(await (pending ?? takeClosed(f, id))).toMatchObject({ kind: "pending" });
+  expect(await takeClosed(f, id)).toMatchObject({ kind: "pending" });
+  stop?.();
+  expect(events).toEqual([{ type: "claimed", reviewId: id, revision: 2, drafts: 2 }]);
+  expect(await inbox(id)).toMatchObject({ unsentCount: 2 });
+});
+
 test.each([false, true])(
   "overtaken approvals release only drafts without a replacement (leased %s)",
   async (leased) => {
@@ -716,7 +883,7 @@ test.each([false, true])(
       [unchanged.commentId]: null,
       [draft.commentId]: null,
     });
-    expect(await inbox(id)).toMatchObject({ state: "open", unsentCount: 3, needsYouCount: 0, pendingSend: false });
+    expect(await inbox(id)).toMatchObject({ state: "open", unsentCount: 3, needsYouCount: 1, pendingSend: false });
     expect((await view(id, 2)).threads).toMatchObject([
       {
         state: "open",
@@ -738,11 +905,15 @@ test("expiring an older approval releases its Accept without changing the new ap
   await answerRow(id, accept, ["yes"], "", 2);
   expect((await approve(id, 2)).status).toBe(201);
   f.advance(LEASE_SECONDS * 1000 + 1);
+  const events: unknown[] = [];
+  const stop = f.deps.events?.subscribe(f.ownerId, id, (event) => events.push(event));
   expect(await takeClosed(f, id)).toMatchObject({
     kind: "approve",
     revision: 2,
     answers: [{ questionId: rowId(accept), needsYou: accept.kind }],
   });
+  stop?.();
+  expect(events).toEqual([{ type: "claimed", reviewId: id, revision: 2 }]);
   expect(await inbox(id)).toMatchObject({ state: "approved", unsentCount: 1, needsYouCount: 0 });
   expect((await view(id, 2)).threads).toMatchObject([
     { state: "open", needsYou: decide, comments: [{ sent: false, answer: { choices: [NEEDS_YOU_OPTIONS[0]] } }] },
@@ -1100,8 +1271,46 @@ async function bundleForHub(id: string, needsYou = true) {
   return { hub, data };
 }
 
+test.each([
+  ["Keep it <!-- hidden -->", "contains raw HTML"],
+  ["[sample]: https://example.com", "has no visible text"],
+  [decide.text, "repeats an earlier row"],
+])("import checks %s only on revisions with row questions", async (text, reason) => {
+  const { hub, data } = await bundleForHub(await publishRows([decide, written]));
+  const source = {
+    overview: "Tray layout",
+    tldr: "",
+    decisions: null,
+    topics: {},
+    needsYou: [decide, { ...written, text }],
+  };
+  required(data.writeups[0]).sourceBlob = await hub.deps.blobs.put(
+    hub.ownerId,
+    Buffer.from(JSON.stringify(source)),
+    "application/json",
+  );
+  const response = await hub.importRequest("/import", data);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({
+    error: { code: "invalid_request", message: `writeup.needsYou.1.text ${reason}.` },
+  });
+  delete required(data.revisions[0]).needsYouQuestions;
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+});
+
+test("import refuses stored questions files with the reserved row path or id", async () => {
+  const { hub, data } = await bundleForHub(await publish());
+  const file = required(data.files[0]);
+  const withFile = (change: Partial<typeof file>) =>
+    hub.importRequest("/import", { ...data, files: [{ ...file, ...change }] });
+  await error(await withFile({ path: NEEDS_YOU_PATH }), 400, "invalid_request");
+  const source = { version: 1, questions: [{ ...questions[0], id: rowId(decide) }] };
+  const newBlob = await hub.deps.blobs.put(hub.ownerId, Buffer.from(JSON.stringify(source)), "application/json");
+  await error(await withFile({ newBlob }), 400, "invalid_request");
+});
+
 test("publish and import reserve the read-time row fields in the rendered byte limit", async () => {
-  const items = [decide, decide];
+  const items = [decide, accept];
   const id = await publish(questions, "set.json", false, "", [], "Overview", items);
   const { writeup, questionSet } = await view(id, 1);
   for (const row of required(writeup.needsYou)) required(row.question).open = false;
@@ -1272,8 +1481,8 @@ async function recommend(id: string, body: string, label = "Garden `beds` team",
   return required(ContributionResult.parse(await result.json()).posted[0]);
 }
 
-test("a file pick stays off a later row with the same id", async () => {
-  const questionId = rowId(decide);
+test("a file pick stays off a later row with a similar id", async () => {
+  const questionId = `${rowId(decide)}-2`;
   const id = await publish([{ ...required(questions[1]), id: questionId }]);
   const { commentId } = await recommend(id, "Use Alpha.", "Trays", "a", questionId);
   const send = { kind: "go", revision: 1, followPicks: [commentId] };
@@ -1284,7 +1493,7 @@ test("a file pick stays off a later row with the same id", async () => {
     placement: { status: "unplaced", reason: "block-gone" },
     comments: [{ pick: { followed: true, questionChanged: true } }],
   });
-  expect(current.writeup.needsYou?.[0]?.question).toEqual({ id: questionId, open: true });
+  expect(current.writeup.needsYou?.[0]?.question).toEqual({ id: rowId(decide), open: true });
   await answerRow(id, decide, ["yes"], "", 2);
   expect((await approve(id, 2)).status).toBe(201);
   expect((await view(id, 1)).threads[0]?.comments[0]?.pick).toMatchObject({ followed: true, stands: true });

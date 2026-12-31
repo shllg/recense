@@ -30,22 +30,17 @@ export function deliveryRoutes(app: Hono<AppEnv>, deps: AppDeps) {
         ? deps.events?.waitForSend(principal.ownerId, reviewId, waitSeconds, c.req.raw.signal)
         : undefined;
     let endWaiting: (() => void) | undefined;
+    // A take can change the review without returning a delivery. Refresh the same views in either case.
+    const refresh = (revision: number) => deps.events?.emit(principal.ownerId, { type: "claimed", reviewId, revision });
+    const take = () =>
+      takeDelivery(deps.db, principal, reviewId, deps.now(), wait ? authorize : undefined, maxBytes, accepts, refresh);
     try {
-      let result = await takeDelivery(
-        deps.db,
-        principal,
-        reviewId,
-        deps.now(),
-        wait ? authorize : undefined,
-        maxBytes,
-        accepts,
-      );
+      let result = await take();
       if (!result && wait && !c.req.raw.signal.aborted) {
         endWaiting = deps.events?.beginWaiting(principal.ownerId, reviewId, revision.seq);
         await wait.promise;
         await deps.db.read(authorize);
-        if (!c.req.raw.signal.aborted)
-          result = await takeDelivery(deps.db, principal, reviewId, deps.now(), authorize, maxBytes, accepts);
+        if (!c.req.raw.signal.aborted) result = await take();
       }
       if (wait) {
         try {
@@ -58,7 +53,7 @@ export function deliveryRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       if (result) {
         endWaiting?.();
         deps.events?.endGrace(principal.ownerId, reviewId);
-        deps.events?.emit(principal.ownerId, { type: "claimed", reviewId, revision: result.revision });
+        refresh(result.revision);
       }
       return c.json(result ?? { kind: "pending", reviewId, waitedSeconds: Math.max(0, (deps.now() - start) / 1000) });
     } finally {

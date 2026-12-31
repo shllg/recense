@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ItemKindKey } from "./items.ts";
 import { LIMITS } from "./limits.ts";
 import { WriteupInput } from "./manifest.ts";
+import { NEEDS_YOU_ID_PATTERN } from "./needs-you.ts";
 import { QuestionSlug, TopicSlug } from "./review.ts";
 import type { HandoffAnswer } from "./wait.ts";
 
@@ -58,6 +59,7 @@ export const QuestionFields = z
   });
 
 export const Question = QuestionFields.safeExtend({
+  id: QuestionSlug.refine((id) => !NEEDS_YOU_ID_PATTERN.test(id), "id is reserved for Needs you rows"),
   options: questionOptions(QuestionOption),
   context: WriteupInput.shape.overview.optional(),
 }).strict();

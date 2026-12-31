@@ -289,7 +289,9 @@ export async function checkBundleWriteups(
 
 function rowComment(prompt: string, comment: typeof comments.$inferSelect) {
   const choice = comment.answer?.choices[0]?.label;
-  const text = `Needs you: ${prompt}\n\n${[choice, comment.body].filter(Boolean).join("\n")}`;
+  const dropped = comment.answer?.dropped?.map(({ label }) => label).join(", ");
+  const lines = [choice, dropped && `Set aside: ${dropped}`, comment.body];
+  const text = `Needs you: ${prompt}\n\n${lines.filter(Boolean).join("\n")}`;
   return text.slice(0, LIMITS.commentBodyChars).replace(/[\uD800-\uDBFF]$/u, "");
 }
 

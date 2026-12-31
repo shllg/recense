@@ -362,7 +362,10 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     const padding = "a".repeat(LIMITS.commentBodyChars - prefix.length - 1);
     await answer(sent, 2, [], `${padding}🌱`);
     expect((await local.request(`/reviews/${sent}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
-    await answer(sent, 3, [], "Count again.");
+    await answer(sent, 3, ["no"], "Count again.");
+    manifest.writeup.needsYou[3].kind = "answer";
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    expect((await f.publish("sent")).result.revision).toBe(2);
     const fetcher = globalThis.fetch;
     const requests = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const response = await fetcher(input, init);
@@ -426,7 +429,7 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       ]);
       expect(draft).toMatchObject({
         needsYou: { kind: "confirm-drift" },
-        comments: [{ sent: false, body: "Count again.", answer: { choices: [] } }],
+        comments: [{ sent: false, body: "Count again.", answer: { choices: [NEEDS_YOU_OPTIONS[1]] } }],
       });
     } else {
       expect(go.comments.map((comment) => comment.body)).toEqual([
@@ -440,7 +443,7 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       }
       expect(draft).toMatchObject({
         target: { kind: "review" },
-        comments: [{ sent: false, body: "Needs you: Keep the new count?\n\nCount again." }],
+        comments: [{ sent: false, body: "Needs you: Keep the new count?\n\nSet aside: Decline\nCount again." }],
       });
       expect(draft?.comments[0]).not.toHaveProperty("answer");
     }

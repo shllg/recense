@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_MODE, isPlainAccept, LIMITS, NEEDS_YOU_PATH, type SendRequest } from "@recense/contract";
-import { and, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import type { Db } from "../../db/client.ts";
 import { revisionKind } from "../../db/repo/items.ts";
 import { picksToFollow } from "../../db/repo/picks.ts";
 import { newestRevision, requireReview } from "../../db/repo/thread-access.ts";
-import { comments, picks, reviews, revisionQuestions, revisions, sends, threads } from "../../db/schema.ts";
+import { comments, deliveries, picks, reviews, revisionQuestions, revisions, sends, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
 import { answerReserve, commentTargetReserve, envelopeBytes, jsonBytes, pickReserve } from "./payload.ts";
 
@@ -24,12 +24,12 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
         .get()
     )?.kind;
     if (kind === "ask" && request.kind === "approve") throw new ApiError("invalid_state");
-    const unsent = and(
+    const userComments = and(
       eq(comments.ownerId, ownerId),
       eq(comments.reviewId, reviewId),
       eq(comments.author, "user"),
-      isNull(comments.sendId),
     );
+    const unsent = and(userComments, isNull(comments.sendId));
     const total = (await q.select({ count: count() }).from(comments).where(unsent).get())?.count ?? 0;
     const commentThread = and(
       eq(threads.ownerId, ownerId),
@@ -80,11 +80,32 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
         for (const pick of following) bytes += pickReserve(pick);
         if (bytes > LIMITS.handoffBytes) throw new ApiError("too_large");
       }
+      // Leading approvals travel with the first Go. An unconfirmed lease can return them to the queue.
+      const approvals = q
+        .select({ id: sends.id })
+        .from(sends)
+        .leftJoin(
+          deliveries,
+          and(eq(deliveries.ownerId, ownerId), eq(deliveries.reviewId, reviewId), eq(deliveries.id, sends.deliveryId)),
+        )
+        .where(
+          and(
+            eq(sends.ownerId, ownerId),
+            eq(sends.reviewId, reviewId),
+            eq(sends.kind, "approve"),
+            or(
+              and(isNull(sends.deliveryId), isNull(sends.setAsideAt)),
+              and(isNotNull(deliveries.id), isNull(deliveries.confirmedAt)),
+            ),
+          ),
+        );
       const pending = await q
         .select({ threadId: threads.id, body: comments.body, answer: comments.answer, target: threads.target })
         .from(comments)
         .innerJoin(threads, commentThread)
-        .where(unsent);
+        .where(and(userComments, or(isNull(comments.sendId), inArray(comments.sendId, approvals))))
+        .limit(LIMITS.commentsPerHandoff + 1);
+      if (pending.length > LIMITS.commentsPerHandoff) throw new ApiError("too_large");
       const targetReserves = new Map<string, number>();
       for (const comment of pending) {
         let targetBytes = targetReserves.get(comment.threadId);

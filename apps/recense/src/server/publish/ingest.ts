@@ -348,7 +348,7 @@ async function computePublish(
       (bytes) => deps.blobs.put(ownerId, bytes, "application/json"),
       deps.signal,
       undefined,
-      { refuseUnlistedMedia: true, writeupSourceLimit },
+      { needsYouQuestions: true, refuseUnlistedMedia: true, writeupSourceLimit },
     );
     questionRender ??= renderQuestionSet(
       input,

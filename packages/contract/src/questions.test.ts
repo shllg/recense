@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
   AddCommentRequest,
@@ -68,6 +69,25 @@ test("a strict versioned set carries one to fifty questions with stable, unique 
   expect(repeated.error?.issues[0]?.path).toEqual(["questions", 3, "id"]);
   expect(Question.safeParse({ ...free, extra: true }).success).toBe(false);
   expect(Question.safeParse({ ...free, type: "number" }).success).toBe(false);
+});
+
+test("the API documents both Needs you reservations for import and attach", () => {
+  const api = readFileSync(new URL("../../../docs/api.md", import.meta.url), "utf8");
+  const reservation = api.split("\n\n").find((paragraph) => paragraph.includes("`NEEDS_YOU_PATH`"));
+  expect(reservation?.replace(/\s+/g, " ")).toMatch(/Import and attach refuse .*reserved path or a reserved id/);
+});
+
+test("file questions cannot use the exact Needs you id shape", () => {
+  const id = "needs-you-0123456789abcdef";
+  const input = (id: string) => ({ ...set, questions: [{ ...free, id }] });
+  expect(QuestionSet.safeParse(input(id)).error?.issues[0]).toMatchObject({
+    path: ["questions", 0, "id"],
+    message: "id is reserved for Needs you rows",
+  });
+  for (const other of [id.slice(0, -1), `${id}0`, `${id}-2`, "needs-you-0123456789abcdeg"])
+    expect(QuestionSet.safeParse(input(other)).success).toBe(true);
+  expect(QuestionOption.safeParse({ ...csv, id }).success).toBe(true);
+  expect(Target.safeParse({ ...target, path: NEEDS_YOU_PATH, questionId: id }).success).toBe(true);
 });
 
 test("prompts and labels are bounded single lines and preserve well-formed plain text", () => {

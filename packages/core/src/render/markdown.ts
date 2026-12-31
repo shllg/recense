@@ -27,7 +27,7 @@ import { blockHash } from "./hash.ts";
 import { HIGHLIGHT_LINE_CHARS, type HighlightBudget, limitHighlighting } from "./highlight.ts";
 import { sharedHighlighter } from "./highlighter.ts";
 import { linkIssueRefs } from "./issue-refs.ts";
-import { commentLineBreaks } from "./line-breaks.ts";
+import { commentLineBreaks, hasHtml } from "./line-breaks.ts";
 import type { PinOptions } from "./media-pins.ts";
 import { limitReferences } from "./reference-limit.ts";
 import {
@@ -46,6 +46,8 @@ import { markTerms } from "./terms.ts";
 export type RenderEffects = {
   docBaseUsed?: boolean;
   docPathUsed?: boolean;
+  /** The first row whose source or rendering cannot serve as a question. */
+  invalidNeedsYou?: { index: number; reason: "contains raw HTML" | "has no visible text" };
   /** Normalized local image paths without declared media, in first-seen order. */
   unlistedMedia?: Set<string>;
   droppedPins?: DroppedPin[];
@@ -240,7 +242,7 @@ export async function renderMarkdownWithBudget(
   effects?: RenderEffects,
   mediaSizes?: ReadonlyMap<string, MediaSize>,
   terms?: TermMatcher,
-  options?: PinOptions & { exampleRows?: boolean; docGlossary?: boolean },
+  options?: PinOptions & { exampleRows?: boolean; docGlossary?: boolean; needsYouIndex?: number },
 ): Promise<Block[]> {
   // Check even an empty document: every emitted id must satisfy the contract.
   BlockId.parse(`${section}-00000000`);
@@ -264,7 +266,11 @@ export async function renderMarkdownWithBudget(
     docBaseUsed: false,
     docPathUsed: false,
   };
-  const tree = await processor.run(processor.parse(source), {
+  const parsed = processor.parse(source);
+  const index = options?.needsYouIndex;
+  if (effects && index !== undefined && hasHtml(parsed))
+    effects.invalidNeedsYou ??= { index, reason: "contains raw HTML" };
+  const tree = await processor.run(parsed, {
     value: source,
     data,
   });
@@ -287,6 +293,12 @@ export async function renderMarkdownWithBudget(
     (node) => processor.stringify(node.type === "root" ? node : { type: "root", children: [node] }),
     itemIds,
   );
+  if (
+    effects &&
+    index !== undefined &&
+    !blocks.some(({ text }) => /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(text))
+  )
+    effects.invalidNeedsYou ??= { index, reason: "has no visible text" };
   if (effects && data.docGlossaryEntries) {
     // The marks carry the entry's number, so the list keeps every entry. An item always yields a block
     // (its text is nonblank); the first block is only a guard for that invariant.

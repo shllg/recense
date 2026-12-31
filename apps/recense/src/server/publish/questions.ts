@@ -25,14 +25,15 @@ export async function revisionQuestionRows(
   const paths = new Map<string, string>();
   if (set) for (const row of set.rows) paths.set(row.questionId, set.path);
   let viewBytes = renderedBytes + (set?.viewBytes ?? 0);
-  const occurrences = new Map<string, number>();
   const rows = [];
   for (const [position, { kind, text: prompt }] of items.entries()) {
-    const occurrence = (occurrences.get(prompt) ?? 0) + 1;
-    occurrences.set(prompt, occurrence);
-    const base = `needs-you-${createHash("sha256").update(prompt).digest("hex").slice(0, 16)}`;
-    const questionId = occurrence === 1 ? base : `${base}-${occurrence}`;
-    if (paths.has(questionId)) throw new ApiError("invalid_request");
+    const questionId = `needs-you-${createHash("sha256").update(prompt).digest("hex").slice(0, 16)}`;
+    if (paths.has(questionId))
+      throw new ApiError("invalid_request", {
+        kind: "needs_you_text",
+        index: position,
+        reason: "repeats an earlier row",
+      });
     paths.set(questionId, NEEDS_YOU_PATH);
     // The read adds this field to the stored rendering. A closed question needs one more byte.
     viewBytes += Buffer.byteLength(`,"question":${JSON.stringify({ id: questionId, open: false })}`);

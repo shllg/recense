@@ -1383,9 +1383,10 @@ Pubs and reviews can both include a question set.
 
 `openQuestions` counts only open questions from the newest revision's questions file, from 0 to 50.
 Without a set it is null or absent, even on a revision with Needs you rows. Older responses
-default to null. The two counts use the same rule. A question is open until its thread
-has a user answer in draft or a user answer sent on this revision. A carried draft counts as an
-answer. A question with only answers sent on earlier revisions opens again. Draft answers also
+default to null. A question is open until its thread has a user answer in draft or a user
+answer sent on this revision. A carried draft counts as an answer. For a Needs you row,
+the answer must include a chosen option or nonblank text. Set-aside choices alone leave the
+row open. A question with only answers sent on earlier revisions opens again. Draft answers also
 count in `unsentCount` and their threads follow the usual `openThreads` rule.
 
 `agentWaiting` is true for a server-held wait (including its 35-second grace
@@ -2893,8 +2894,9 @@ must name a Go. File questions and their feature requirements stay independent o
 
 Without `needs-you-answers`, attach still copies the review. In the copy, a row thread
 becomes a whole-review thread. Each user comment loses its structured answer and starts
-with `Needs you: <row text>`, a blank line, then the choice (Accept or Decline) if any and
-the note. When both are present the note starts on the next line. Attach clips the body
+with `Needs you: <row text>`, a blank line, then the choice (Accept or Decline), any
+set-aside choices (for example, `Set aside: Decline`) and the note. Each part present
+starts on its own line. Attach clips the body
 at a code point boundary within `commentBodyChars`. It keeps
 agent replies and omits plain Accepts bound to approvals, dropping a thread only if nothing
 remains. Attach reports conversions or omissions once per run. The local review stays intact.
@@ -3418,9 +3420,15 @@ and `decide`, `accept` and `confirm-drift` to `yes-no`. For these yes-no rows,
 `questionFingerprint(question, effectiveOptions?)` uses those explicit options for the
 row. Omitting the argument preserves the effective options and fingerprints of file questions.
 
+Each row must have distinct text within its revision. Its Markdown must render visible
+text and contain no raw HTML, including comments. Code spans and escaped angle brackets
+are allowed. Publish enforces these rules on every revision. Import enforces them only
+on revisions marked `needsYouQuestions: true`. A violation returns `400 invalid_request`
+with the offending `writeup.needsYou.<index>.text` and the reason. For repeated text
+the error names the later row.
+
 The id is `needs-you-` followed by the first 16 lowercase hex digits of SHA-256 over the
-exact UTF-8 row text. The second, third and fourth occurrences of the same text in a revision
-append `-2`, `-3` and `-4` respectively. Changing the kind or topic keeps the id. Changing the
+exact UTF-8 row text. Changing the kind or topic keeps the id. Changing the
 text gives the row a new id. The server stores the kind in `revision_questions.needs_you`
 and the zero-based row index in `position`. File questions have a null `needs_you`.
 Rows require no `question_sets` record and can coexist with a questions file.
@@ -3434,8 +3442,10 @@ empty writeup. Adding the set alongside a doc leaves that doc eligible for `main
 The manifest and publish request both declare the set in `files`. The server stores its path,
 source blob and rendered blob in one `question_sets` row per owner and revision.
 The path `recense:needs-you` (`NEEDS_YOU_PATH`) is reserved for row targets. Both publish
-schemas reject it on a file with role `questions`. A file question with the same id as a
-row in this revision also fails publish with `400 invalid_request`.
+schemas reject it on a file with role `questions`. File question ids matching `needs-you-`
+followed by exactly 16 lowercase hex digits are reserved even on revisions without rows.
+Import and attach refuse a stored review if its questions file uses the reserved path
+or a reserved id.
 
 ```json
 {
@@ -4514,7 +4524,8 @@ discriminator and the same fields as its SSE payload. The SSE `event` line suppl
 
 Review events contain ids and, except for `viewed`, `groups`, `pins`, `tags`, `views`, `themes` and `media`, a positive revision sequence only,
 never paths, text bodies or instructions. `themes` carries no fields and goes only to global streams.
-`claimed` follows a successful take; `confirmed` follows a successful
+`claimed` follows a take that returns a delivery, releases Accepts or reopens the review,
+including a take that stays pending after a change. `confirmed` follows a successful
 delivery confirmation. `viewed` follows a successful viewed-mark PUT and invalidates that
 review's revision queries. On `media`, discard inactive revision views and refresh active ones
 and the storage query.
@@ -4574,9 +4585,10 @@ On an Ask, Go records `fix-clear` for every requested mode and preserves the ins
 Open questions do not block Send. Approve on an Ask returns `409 invalid_state`. Only the
 reviewer can Retire and Reopen an Ask. Retire ends a waiting agent's wait with `closed` and
 reason `retired`. Pubs and reviews with questions keep their usual Approve rules.
-Creation returns 201 `SendCreated = { sendId }`. A Go that would bind more than
-`commentsPerHandoff` comments, or whose own content exceeds `handoffBytes` in serialized JSON,
-returns `413 too_large`, binding none. The byte check includes the response envelope, followed picks, comment
+Creation returns 201 `SendCreated = { sendId }`. A Go that would exceed `commentsPerHandoff`
+comments or `handoffBytes` in serialized JSON returns `413 too_large`, binding none.
+Both limits include comments on this review's queued approvals and approvals in unconfirmed deliveries.
+The byte check includes the response envelope, followed picks, comment
 metadata and space for placement and truncation metadata, so removing history always suffices
 to deliver an accepted Send. Blank instructions do not supply feedback.
 Comment bodies and Send instructions must be well-formed UTF-16. Lone surrogates are
@@ -4708,9 +4720,9 @@ A delivery lease lasts `LEASE_SECONDS = 120`. A take holds for at most
 an expired unconfirmed lease offers the same feedback again and re-evaluates its set-aside
 approvals. Publishing a new revision sets aside unclaimed approvals of older revisions
 before carrying drafts forward. A take also sets aside stale approvals, including those
-released by an expired lease. In either case, the newest affected Accept per thread becomes
-unsent and the thread reopens. If a thread already has another unsent user comment, the
-older Accept stays sent and the existing draft stays in place.
+released by an expired lease. In either case, an affected Accept becomes unsent and its thread
+reopens only if it is the last user comment in the thread and the thread has no draft.
+A later user comment, even one already sent, keeps the older Accept sent.
 A live lease keeps its answers. A stale approval clears review approval only if it names
 the approved revision. A newer approval remains intact.
 A merged Go and Approve delivers Go with `approvalSetAside: true`. The CLI prints one JSON object

@@ -736,15 +736,16 @@ test("preserves empty needsYou and omits missing needsYou without rendering a se
   expect(empty.sections.some((section) => section.key === "needsYou")).toBe(false);
 });
 
-test("needsYou repeats get unique ids and glossary marks through the Markdown pipeline", async () => {
+test("distinct needsYou rows with the same rendered text get unique block ids and glossary marks", async () => {
   const rendered = await renderWriteup(
     {
       ...writeup,
       glossary: [{ term: "Budget", definition: "Attempts allowed." }],
-      needsYou: (["decide", "accept", "answer"] as const).map((kind) => ({
-        kind,
-        text: "Budget budget.",
-      })),
+      needsYou: [
+        { kind: "decide", text: "Budget budget." },
+        { kind: "accept", text: "**Budget** budget." },
+        { kind: "answer", text: "Budget *budget*." },
+      ],
     },
     topics,
   );
@@ -763,7 +764,10 @@ test.each([
   'Before <svg onload="bad()"><circle /></svg> after',
   '<pre><code class="language-mermaid">graph TD; A--&gt;B; click A callback</code></pre>',
 ])("sanitizes hostile needsYou text %j", async (text) => {
-  const rendered = await renderWriteup({ ...writeup, needsYou: [{ kind: "answer", text }] }, []);
+  const effects: markdown.RenderEffects = {};
+  const rendered = await renderWriteup({ ...writeup, needsYou: [{ kind: "answer", text }] }, [], { effects });
+  if (text.startsWith("[Unsafe link]")) expect(effects.invalidNeedsYou).toBeUndefined();
+  else expect(effects.invalidNeedsYou).toEqual({ index: 0, reason: "contains raw HTML" });
   const blocks = rendered.sections.find((section) => section.key === "needsYou")?.blocks ?? [];
   expect(blocks.length).toBeGreaterThan(0);
   expect(blocks.map((block) => block.html).join("")).not.toMatch(

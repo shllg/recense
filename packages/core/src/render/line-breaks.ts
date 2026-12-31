@@ -24,7 +24,7 @@ function breakText(node: Node) {
   node.children = next;
 }
 
-const hasHtml = (node: Node): boolean => node.type === "html" || (node.children?.some(hasHtml) ?? false);
+export const hasHtml = (node: Node): boolean => node.type === "html" || (node.children?.some(hasHtml) ?? false);
 
 /**
  * Comments only: a single newline inside a paragraph is a line break, as in GitHub comments. A paragraph

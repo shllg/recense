@@ -63,6 +63,7 @@ export async function renderRevision(
   signal?: AbortSignal,
   onRendered?: (bytes: number) => void,
   options: {
+    needsYouQuestions?: boolean;
     refuseUnlistedMedia?: boolean;
     writeupSourceLimit?: number;
     htmlParts?: HtmlPartBudget;
@@ -277,6 +278,8 @@ export async function renderRevision(
     if (error instanceof WorkTimeout) throw new ApiError("too_large", "writeup_timeout");
     throw new ApiError("invalid_request", "writeup_failed");
   }
+  if (options.needsYouQuestions && rendered.invalidNeedsYou)
+    throw new ApiError("invalid_request", { kind: "needs_you_text", ...rendered.invalidNeedsYou });
   const unlistedMedia = rendered.unlistedMedia ?? [];
   const { newsIndexes = [], newsJumps = [] } = rendered;
   const docQuotes = newsIndexes.flatMap((index, entryIndex) => {
