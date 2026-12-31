@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   answerLine,
   DEFAULT_MODE,
+  type HandoffAnswer,
   type HandoffComment,
   LEASE_SECONDS,
   LIMITS,
@@ -12,10 +13,19 @@ import {
 } from "@recense/contract";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
-import { readHandoffAnswers } from "../../db/repo/questions.ts";
+import { pruneDraftChoices, publicAnswer, readHandoffAnswers, releaseStaleApprovals } from "../../db/repo/questions.ts";
 import { snoozeInEffect } from "../../db/repo/snooze.ts";
 import { commentOrder, newestRevision, requireReview } from "../../db/repo/thread-access.ts";
-import { comments, deliveries, placements, reviews, revisions, sends, threads } from "../../db/schema.ts";
+import {
+  comments,
+  deliveries,
+  placements,
+  reviews,
+  revisionQuestions,
+  revisions,
+  sends,
+  threads,
+} from "../../db/schema.ts";
 import type { Principal } from "../auth/principal.ts";
 import { ApiError } from "../http/errors.ts";
 import {
@@ -38,6 +48,51 @@ async function reopen(ownerId: string, q: Queries, reviewId: string, now: number
     .where(
       and(eq(reviews.ownerId, ownerId), eq(reviews.id, reviewId), inArray(reviews.approvedRevision, approvedRevisions)),
     );
+}
+
+async function approvalAnswers(ownerId: string, q: Queries, reviewId: string, deliveryId: string) {
+  const rows = await q
+    .select({
+      questionId: revisionQuestions.questionId,
+      needsYou: revisionQuestions.needsYou,
+      prompt: revisionQuestions.prompt,
+      type: revisionQuestions.type,
+      answer: comments.answer,
+      note: comments.body,
+    })
+    .from(sends)
+    .innerJoin(
+      comments,
+      and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId), eq(comments.sendId, sends.id)),
+    )
+    .innerJoin(
+      threads,
+      and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId), eq(threads.id, comments.threadId)),
+    )
+    .innerJoin(
+      revisionQuestions,
+      and(
+        eq(revisionQuestions.ownerId, ownerId),
+        eq(revisionQuestions.reviewId, reviewId),
+        eq(revisionQuestions.revisionId, sends.revisionId),
+        eq(revisionQuestions.questionId, threads.questionId),
+      ),
+    )
+    .where(
+      and(
+        eq(sends.ownerId, ownerId),
+        eq(sends.reviewId, reviewId),
+        eq(sends.deliveryId, deliveryId),
+        eq(sends.kind, "approve"),
+        eq(comments.author, "user"),
+      ),
+    )
+    .orderBy(revisionQuestions.position, commentOrder);
+  const answers = new Map<string, HandoffAnswer>();
+  for (const { questionId, needsYou, prompt, type, answer, note } of rows)
+    if (needsYou && answer)
+      answers.set(questionId, { questionId, needsYou, prompt, type, ...publicAnswer(answer), note });
+  return [...answers.values()];
 }
 
 async function claimSends(
@@ -98,11 +153,20 @@ async function claimSends(
       isNull(sends.deliveryId),
       isNull(sends.setAsideAt),
     );
-    const stale = await q
-      .update(sends)
-      .set({ setAsideAt: now })
-      .where(and(unclaimed, eq(sends.kind, "approve"), ne(sends.revisionId, newest.id)))
-      .returning({ revisionId: sends.revisionId });
+    const { stale, released } = await releaseStaleApprovals(ownerId, q, reviewId, newest.id, now);
+    if (released) {
+      const current = await q
+        .select()
+        .from(revisionQuestions)
+        .where(
+          and(
+            eq(revisionQuestions.ownerId, ownerId),
+            eq(revisionQuestions.reviewId, reviewId),
+            eq(revisionQuestions.revisionId, newest.id),
+          ),
+        );
+      await pruneDraftChoices(ownerId, q, reviewId, current);
+    }
     if (stale.length)
       await reopen(
         ownerId,
@@ -188,7 +252,8 @@ async function claimSends(
           .get()
       )
         throw new ApiError("too_large");
-      return { kind: "approve", reviewId, deliveryId, revision: newest.seq };
+      const answers = await approvalAnswers(ownerId, q, reviewId, deliveryId);
+      return { kind: "approve", reviewId, deliveryId, revision: newest.seq, ...(answers.length && { answers }) };
     }
     const approvalSetAside = claimed.some((row) => row.send.kind === "approve");
     if (approvalSetAside) {

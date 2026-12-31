@@ -1,4 +1,4 @@
-import { type LinesTarget, Placement } from "@recense/contract";
+import { type LinesTarget, NEEDS_YOU_PATH, Placement } from "@recense/contract";
 import { expect, test } from "vitest";
 import { renderDoc, renderMarkdown } from "../render/markdown.ts";
 import { type PlaceContext, placeThread } from "./place.ts";
@@ -7,6 +7,18 @@ import { makeSpan } from "./span.ts";
 function context(): PlaceContext {
   return { writeup: [], docs: new Map(), files: new Map(), renamedFrom: new Map(), topics: new Set(), last: null };
 }
+
+test("question threads follow file renames but never cross between a file and a row", () => {
+  const file = { kind: "question", path: "set.json", questionId: "sample" } as const;
+  const row = { ...file, path: NEEDS_YOU_PATH };
+  const ctx = context();
+  ctx.questions = new Map([[file.questionId, "renamed.json"]]);
+  expect(placeThread(file, ctx)).toEqual({ status: "placed", location: { ...file, path: "renamed.json" } });
+  expect(placeThread(row, ctx)).toEqual({ status: "unplaced", reason: "block-gone" });
+  ctx.questions = new Map([[row.questionId, NEEDS_YOU_PATH]]);
+  expect(placeThread(row, ctx)).toEqual({ status: "placed", location: row });
+  expect(placeThread(file, ctx)).toEqual({ status: "unplaced", reason: "block-gone" });
+});
 
 test("PDF pages stay at the original path and page while the page exists", () => {
   const target = { kind: "pdf-page", path: "plan.pdf", page: 3 } as const;

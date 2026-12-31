@@ -25,6 +25,7 @@ export type DownloadComment = {
 };
 export type DownloadThreadInput = {
   target: Target;
+  needsYouText?: string | null;
   placement: Placement;
   state: ThreadState;
   createdOn: number;
@@ -96,10 +97,10 @@ type Spot =
   | { kind: "lines"; path: string; side: "old" | "new"; start: number; end: number }
   | { kind: "file"; path: string };
 
-function whereLabel(spot: Spot, titles: Map<string, string>): string {
+function whereLabel(spot: Spot, titles: Map<string, string>, needsYouText?: string | null): string {
   switch (spot.kind) {
     case "question":
-      return `Question · ${spot.questionId}`;
+      return needsYouText ? `Needs you: ${needsYouText}` : `Question · ${spot.questionId}`;
     case "review":
       return "Whole review";
     case "topic":
@@ -168,7 +169,7 @@ export function routeDownloadThreads(input: {
     else if (target.kind === "lines" || target.kind === "source-lines") thread.lines = target.lines;
 
     if (placement.status === "unplaced") {
-      thread.where = whereLabel(target, titles);
+      thread.where = whereLabel(target, titles, item.needsYouText);
       const reason = hiddenTarget
         ? hiddenNote
         : item.addressedIn
@@ -179,7 +180,7 @@ export function routeDownloadThreads(input: {
       continue;
     }
     const location = placement.location;
-    thread.where = whereLabel(location, titles);
+    thread.where = whereLabel(location, titles, item.needsYouText);
     const writeupBase = input.base.kind === "writeup";
     switch (location.kind) {
       case "review":

@@ -7,6 +7,7 @@ import { LIMITS } from "./limits.ts";
 import { filledPublishMeta, type PublishMeta } from "./links.ts";
 import { hasMediaExtension, isBareRecordingPath } from "./manifest.ts";
 import type { MediaPinsEntry } from "./media-pins.ts";
+import { isPlainAccept, NEEDS_YOU_PATH } from "./needs-you.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
 import { PickChoices, QuestionSlug, StoredAnswer } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
@@ -22,6 +23,18 @@ const row = { id };
 const revisionRow = { ...row, revisionId: id };
 const reviewRow = { ...row, reviewId: id };
 const dates = { createdAt: time, updatedAt: time };
+
+export const ImportRevision = z.object({
+  ...reviewRow,
+  seq: z.int().positive(),
+  base: PublishRequest.shape.base,
+  head: PublishRequest.shape.head,
+  main: z.union([z.literal("writeup"), FilePath]).nullable(),
+  writeupEmpty: z.boolean(),
+  needsYouQuestions: z.literal(true).optional(),
+  createdAt: time,
+});
+export type ImportRevision = z.infer<typeof ImportRevision>;
 
 const ImportRows = z.object({
   review: z.object({
@@ -39,19 +52,7 @@ const ImportRows = z.object({
     ...dates,
   }),
   agentTags: PublishTags.optional(),
-  revisions: z
-    .array(
-      z.object({
-        ...reviewRow,
-        seq: z.int().positive(),
-        base: PublishRequest.shape.base,
-        head: PublishRequest.shape.head,
-        main: z.union([z.literal("writeup"), FilePath]).nullable(),
-        writeupEmpty: z.boolean(),
-        createdAt: time,
-      }),
-    )
-    .min(1),
+  revisions: z.array(ImportRevision).min(1),
   topics: z.array(TopicMeta.extend(revisionRow)),
   files: z.array(
     z
@@ -242,11 +243,15 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
   }
   if (pickCount !== picksByComment.size) issue("missing pick comment");
   const asked = new Set<string>();
+  const rowThreads = new Set<string>();
   for (const thread of bundle.threads) {
     const revision = revisions.get(thread.createdRevisionId);
     if (!revision) issue("missing thread creation revision");
     if (thread.target.kind === "question") {
-      if (!revision?.questionPaths.has(thread.target.path)) issue("missing thread questions file");
+      if (thread.target.path === NEEDS_YOU_PATH) {
+        if (!revision?.row.needsYouQuestions || pickThreads.has(thread.id)) issue("invalid Needs you thread");
+        rowThreads.add(thread.id);
+      } else if (!revision?.questionPaths.has(thread.target.path)) issue("missing thread questions file");
       if (pickThreads.has(thread.id)) continue;
       if (asked.has(thread.target.questionId)) issue("duplicate question thread");
       asked.add(thread.target.questionId);
@@ -259,7 +264,15 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
     if (!thread) issue("missing comment thread");
     else if ((thread.target.kind === "question" && c.author === "user") !== (c.answer !== undefined))
       issue("only user comments on question threads require answers");
-    if (c.sendId !== null && (!sends.has(c.sendId) || sends.get(c.sendId)?.kind !== "go")) issue("missing comment Go");
+    if (c.sendId !== null) {
+      const send = sends.get(c.sendId);
+      if (!send) issue("missing comment Send");
+      else if (
+        send.kind === "approve" &&
+        (!rowThreads.has(c.threadId) || !revisions.get(send.revisionId)?.row.needsYouQuestions || !isPlainAccept(c))
+      )
+        issue("only plain Accepts on Needs you rows can accompany an approval");
+    }
   }
   for (const s of bundle.sends) {
     if (s.deliveryId !== null && !deliveries.has(s.deliveryId)) issue("missing delivery");

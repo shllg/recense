@@ -13,6 +13,7 @@ import {
   PublishManifest,
   validateNewInRevisionTargets,
   validateQuestionFileCount,
+  validateQuestionFilePath,
   WriteupInput,
 } from "./manifest.ts";
 import { MediaPinsEntry } from "./media-pins.ts";
@@ -52,6 +53,7 @@ export const PublishFile = z
     image: DiffImage.optional(),
   })
   .superRefine(validateDocView)
+  .superRefine(validateQuestionFilePath)
   .superRefine((file, ctx) => {
     if (file.role !== "questions") return;
     for (const field of [

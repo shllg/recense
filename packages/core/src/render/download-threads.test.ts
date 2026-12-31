@@ -1,4 +1,4 @@
-import type { Placement, PlacementLocation, Target, TopicMeta } from "@recense/contract";
+import { NEEDS_YOU_PATH, type Placement, type PlacementLocation, type Target, type TopicMeta } from "@recense/contract";
 import { expect, test } from "vitest";
 import type { DownloadDiffFile } from "./download-diff.ts";
 import {
@@ -61,6 +61,21 @@ const docs: DownloadFile[] = [
   { kind: "html", path: "p.html" },
   { kind: "source", path: "s.ts" },
 ];
+
+test("placed and removed row threads use their text and file questions keep their id", () => {
+  const row = { kind: "question", path: NEEDS_YOU_PATH, questionId: "row" } as const;
+  const label = { needsYouText: "Keep both trays?" };
+  const { base } = route([
+    thread(row, row, label),
+    thread(row, null, label),
+    thread({ ...row, path: "set.json" }, null),
+  ]);
+  expect(base.end.map((t) => t.where)).toEqual([
+    "Needs you: Keep both trays?",
+    "Needs you: Keep both trays?",
+    "Question · row",
+  ]);
+});
 
 test("PDF comments go at the end with the path and page", () => {
   const target = { kind: "pdf-page", path: "plan.pdf", page: 3 } as const;

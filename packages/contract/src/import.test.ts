@@ -7,6 +7,8 @@ import {
   indexImportBundle,
   LIMITS,
   MachineRegistration,
+  NEEDS_YOU_OPTIONS,
+  NEEDS_YOU_PATH,
   type PublishMeta,
   PublishRequest,
 } from "./index.ts";
@@ -134,6 +136,73 @@ test("bundle contributor ids refer to a unique contributor of this review, witho
     { sendId: randomUUID() },
   ])
     expect(ImportBundle.shape.comments.safeParse([{ ...comment, ...patch }]).success).toBe(false);
+});
+
+test("an import revision marks Needs you questions with true or omits the flag", () => {
+  const input = bundle();
+  const revision = input.revisions[0];
+  const marked = { ...revision, needsYouQuestions: true };
+  expect(ImportBundle.parse(input).revisions).toEqual(input.revisions);
+  expect(ImportBundle.parse({ ...input, revisions: [marked] }).revisions).toEqual([marked]);
+  for (const needsYouQuestions of [false, 1, "true", null])
+    expect(ImportBundle.safeParse({ ...input, revisions: [{ ...revision, needsYouQuestions }] }).success).toBe(false);
+});
+
+test("only plain Accepts on flagged row threads can travel on an approval", () => {
+  const input = bundle();
+  const revision = input.revisions[0];
+  if (!revision) throw new Error("Missing revision");
+  const target = { kind: "question", questionId: "row", path: NEEDS_YOU_PATH };
+  const approval = {
+    id: randomUUID(),
+    reviewId: revision.reviewId,
+    revisionId: revision.id,
+    kind: "approve",
+    instruction: null,
+    mode: null,
+    setAsideAt: null,
+    deliveryId: null,
+    createdAt: revision.createdAt,
+  };
+  const answer = { fingerprint: "a".repeat(64), choices: [NEEDS_YOU_OPTIONS[0]] };
+  const comment = { ...input.comments[0], body: "", answer, sendId: approval.id };
+  const row = {
+    ...input,
+    revisions: [{ ...revision, needsYouQuestions: true }],
+    threads: [{ ...input.threads[0], target }],
+    comments: [comment],
+    sends: [approval],
+  };
+  expect(ImportBundle.parse(row).comments).toEqual([comment]);
+  const file = {
+    id: randomUUID(),
+    revisionId: revision.id,
+    ord: 0,
+    path: "set.json",
+    role: "questions",
+    newBlob: "c".repeat(64),
+    oldBlob: null,
+    oldPath: null,
+    parentDocId: null,
+    renderedBlob: null,
+    status: null,
+    topicSlug: null,
+    flag: null,
+  };
+  const fileThread = { ...row.threads[0], target: { ...target, path: file.path } };
+  const mixed = { ...row, files: [file], threads: [fileThread] };
+  expect(ImportBundle.safeParse({ ...mixed, comments: [{ ...comment, sendId: null }] }).success).toBe(true);
+  expect(ImportBundle.safeParse(mixed).success).toBe(false);
+  for (const patch of [
+    { revisions: input.revisions },
+    { revisions: input.revisions, comments: [{ ...comment, sendId: null }] },
+    { comments: [{ ...comment, body: "Check first." }] },
+    { comments: [{ ...comment, answer: { ...answer, choices: [NEEDS_YOU_OPTIONS[1]] } }] },
+    { comments: [{ ...comment, answer: { ...answer, dropped: [NEEDS_YOU_OPTIONS[1]] } }] },
+    { threads: input.threads, comments: [{ ...input.comments[0], sendId: approval.id }] },
+    { sends: [] },
+  ])
+    expect(ImportBundle.safeParse({ ...row, ...patch }).success).toBe(false);
 });
 
 test("attach carries question answers with their fingerprint and keeps questions out of the doc index", () => {

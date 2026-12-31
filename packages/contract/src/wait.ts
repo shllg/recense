@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LIMITS } from "./limits.ts";
+import { NeedsYouKind } from "./manifest.ts";
 import { Placement } from "./placement.ts";
 import { ANSWER_LINE_CHARS, AnswerView, PickChoices, Question, QuestionSlug } from "./questions.ts";
 import { Contributor } from "./second-opinion.ts";
@@ -37,6 +38,7 @@ export const HandoffAnswer = AnswerView.extend({
   questionId: QuestionSlug,
   prompt: Question.shape.prompt,
   type: Question.shape.type,
+  needsYou: NeedsYouKind.optional(),
   note: CommentText,
   questionChanged: z.literal(true).optional(),
   line: z.string().max(ANSWER_LINE_CHARS).optional().describe("Readable answer added by CLI and MCP clients"),
@@ -155,9 +157,15 @@ export const WaitResult = z.discriminatedUnion("kind", [
         ctx.addIssue({ code: "custom", path: ["sentOn"], message: "sentOn cannot be newer than revision" });
       }
     }),
-  z.object({ kind: z.literal("approve"), reviewId: z.uuid(), deliveryId: z.uuid(), revision: z.int().positive() }),
-  z.object({ kind: z.literal("pending"), reviewId: z.uuid(), waitedSeconds: z.number().nonnegative() }),
+  z.object({
+    kind: z.literal("approve"),
+    reviewId: z.uuid(),
+    deliveryId: z.uuid(),
+    revision: z.int().positive(),
+    answers: z.array(HandoffAnswer).max(LIMITS.needsYouItems).optional(),
+  }),
   // Keep pending third: callers read its shape through WaitResult.options[2].
+  z.object({ kind: z.literal("pending"), reviewId: z.uuid(), waitedSeconds: z.number().nonnegative() }),
   z
     .object({
       kind: z.literal("closed"),

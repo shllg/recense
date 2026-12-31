@@ -32,6 +32,7 @@ export * from "./link-read.ts";
 export * from "./links.ts";
 export * from "./manifest.ts";
 export * from "./media-pins.ts";
+export * from "./needs-you.ts";
 export * from "./picks.ts";
 export * from "./pins.ts";
 export * from "./placement.ts";

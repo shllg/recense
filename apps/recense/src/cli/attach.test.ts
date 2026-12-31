@@ -13,8 +13,12 @@ import {
   HISTORICAL_ANSWER_CHOICES_FEATURE,
   InboxList,
   LIMITS,
+  NEEDS_YOU_FEATURE,
+  NEEDS_YOU_OPTIONS,
+  NEEDS_YOU_PATH,
   PairingCreated,
   PublishResponse,
+  QUESTIONS_FEATURE,
   REMOVED_MEDIA_FEATURE,
   REVIEW_BIN_FEATURE,
   RevisionView,
@@ -317,6 +321,146 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     expect(html).toContain("The writeup no longer shows the text this comment is on.");
     expect(html).not.toContain(storedVerdictReason);
     expect(html).not.toContain("Read everything.");
+  });
+
+  test.each([true, false])("attach copies Needs you feedback according to hub support (%s)", async (supported) => {
+    const f = await fixture();
+    const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+    manifest.writeup.needsYou = [
+      { kind: "decide", text: "Group the seeds?" },
+      { kind: "accept", text: "Keep both trays?" },
+      { kind: "answer", text: "Which label?" },
+      { kind: "confirm-drift", text: "Keep the new count?" },
+    ];
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    const approved = (await f.publish("approved")).result.reviewId;
+    const sent = (await f.publish("sent")).result.reviewId;
+    const local = await f.reviewer();
+    const path = (id: string) => `/reviews/${id}/revisions/1`;
+    const view = RevisionView.parse(await (await local.request(path(approved))).json());
+    expect(view.writeup.needsYou?.map((row) => row.kind)).toEqual(["decide", "accept", "answer", "confirm-drift"]);
+    expect(view.writeup.needsYou?.map((row) => row.question?.open)).toEqual([true, true, true, true]);
+    async function answer(id: string, index: number, choices: string[], body = "") {
+      const questionId = view.writeup.needsYou?.[index]?.question?.id;
+      const response = await local.request(`/reviews/${id}/threads`, {
+        revision: 1,
+        target: { kind: "question", path: NEEDS_YOU_PATH, questionId },
+        answer: { choices },
+        body,
+      });
+      expect(response.status).toBe(201);
+      return ThreadCreated.parse(await response.json());
+    }
+    const first = await answer(approved, 0, ["yes"]);
+    await answer(approved, 1, ["yes"]);
+    expect((await local.request(`/reviews/${approved}/sends`, { revision: 1, kind: "approve" })).status).toBe(201);
+    const reply = await f.command(["reply", first.commentId, "--status", "explained", "--body", "Grouped."]);
+    expect(reply.code, reply.text).toBe(0);
+    await answer(sent, 0, ["no"], "Keep separate.");
+    await answer(sent, 1, ["yes"]);
+    const prefix = "Needs you: Which label?\n\n";
+    const padding = "a".repeat(LIMITS.commentBodyChars - prefix.length - 1);
+    await answer(sent, 2, [], `${padding}🌱`);
+    expect((await local.request(`/reviews/${sent}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
+    await answer(sent, 3, [], "Count again.");
+    const fetcher = globalThis.fetch;
+    const requests = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetcher(input, init);
+      if (supported || String(input) !== `${f.hub.url}/api/v1/capabilities`) return response;
+      const caps = Capabilities.parse(await response.json());
+      return Response.json({
+        ...caps,
+        features: caps.features.filter((name) => name !== NEEDS_YOU_FEATURE && name !== QUESTIONS_FEATURE),
+      });
+    });
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    expect(attached.text).toContain("copied 2 reviews, skipped 0.");
+    const notices = attached.stderr.filter((line) => line.includes("Needs you"));
+    expect(notices).toHaveLength(supported ? 0 : 1);
+    if (!supported)
+      expect(notices[0]).toContain("5 threads copied as whole-review comments, 2 Accepts on approvals left out.");
+    const copies = requests.mock.calls.filter(([url]) => String(url).endsWith("/import"));
+    expect(copies).toHaveLength(2);
+    for (const [, init] of copies) {
+      const json = String(init?.body);
+      expect(json.includes('"needsYouQuestions":true')).toBe(supported);
+      expect(json.includes(NEEDS_YOU_PATH)).toBe(supported);
+      expect(json.includes('"answer":')).toBe(supported);
+    }
+    const headers = await hubReviewerHeaders(f);
+    const read = async (id: string) =>
+      RevisionView.parse(await (await fetch(`${f.hub.url}/api/v1${path(id)}`, { headers })).json());
+    const copied = await read(approved);
+    expect(copied.threads).toHaveLength(supported ? 2 : 1);
+    expect(copied.writeup.needsYou?.map((row) => row.question?.open)).toEqual(
+      supported ? [false, false, true, true] : [undefined, undefined, undefined, undefined],
+    );
+    expect(copied.threads[0]?.id).toBe(first.threadId);
+    expect(copied.threads[0]?.comments.at(-1)).toMatchObject({ author: "agent", body: "Grouped." });
+    if (supported) {
+      expect(copied.threads[0]?.target).toMatchObject({ kind: "question", path: NEEDS_YOU_PATH });
+      expect(copied.threads[0]?.comments[0]).toMatchObject({
+        id: first.commentId,
+        sent: true,
+        answer: { choices: [NEEDS_YOU_OPTIONS[0]] },
+      });
+    } else {
+      expect(copied.threads[0]?.target).toEqual({ kind: "review" });
+      expect(copied.threads[0]?.comments).toHaveLength(1);
+    }
+    const feedback = async (id: string) =>
+      WaitResult.parse(JSON.parse((await f.command(["feedback", id])).stdout.join("")));
+    const approval = await feedback(approved);
+    expect(approval.kind).toBe("approve");
+    if (supported) expect(approval).toMatchObject({ answers: [{ needsYou: "decide" }, { needsYou: "accept" }] });
+    else expect(approval).not.toHaveProperty("answers");
+    const go = await feedback(sent);
+    if (go.kind !== "go") throw new Error("Missing feedback");
+    const draft = (await read(sent)).threads[3];
+    if (supported) {
+      expect(go.comments).toMatchObject([
+        { answer: { needsYou: "decide", choices: [NEEDS_YOU_OPTIONS[1]], note: "Keep separate." } },
+        { answer: { needsYou: "accept", choices: [NEEDS_YOU_OPTIONS[0]] } },
+        { answer: { needsYou: "answer", note: `${padding}🌱` } },
+      ]);
+      expect(draft).toMatchObject({
+        needsYou: { kind: "confirm-drift" },
+        comments: [{ sent: false, body: "Count again.", answer: { choices: [] } }],
+      });
+    } else {
+      expect(go.comments.map((comment) => comment.body)).toEqual([
+        "Needs you: Group the seeds?\n\nDecline\nKeep separate.",
+        "Needs you: Keep both trays?\n\nAccept",
+        prefix + padding,
+      ]);
+      for (const comment of go.comments) {
+        expect(comment.target).toEqual({ kind: "review" });
+        expect(comment).not.toHaveProperty("answer");
+      }
+      expect(draft).toMatchObject({
+        target: { kind: "review" },
+        comments: [{ sent: false, body: "Needs you: Keep the new count?\n\nCount again." }],
+      });
+      expect(draft?.comments[0]).not.toHaveProperty("answer");
+    }
+    const originals = await local.db.read((q) =>
+      q
+        .select()
+        .from(comments)
+        .where(and(eq(comments.ownerId, local.ownerId), eq(comments.reviewId, approved))),
+    );
+    expect(originals.filter((c) => c.answer)).toHaveLength(2);
+    const originalDraft = await local.db.read((q) =>
+      q
+        .select()
+        .from(comments)
+        .where(and(eq(comments.ownerId, local.ownerId), eq(comments.reviewId, sent))),
+    );
+    expect(originalDraft.find((row) => row.sendId === null)).toMatchObject({
+      body: "Count again.",
+      answer: { choices: [] },
+    });
   });
 
   test.each([false, true])(

@@ -7,6 +7,7 @@ import {
   HandoffComment,
   HandoffContributorComment,
   LIMITS,
+  NEEDS_YOU_OPTIONS,
   TakeAccept,
   TakeRequest,
   WaitResult,
@@ -84,6 +85,35 @@ const go = {
   approvalSetAside: false,
   comments: [],
 };
+
+test("Go and Approve keep the row kind and approvals carry at most one writeup's worth of answers", () => {
+  const answer = {
+    questionId: "needs-you-0123456789abcdef",
+    prompt: "Group the samples by size.",
+    type: "yes-no",
+    needsYou: "decide",
+    choices: [NEEDS_YOU_OPTIONS[0]],
+    note: "",
+  };
+  const target = { kind: "question", path: "recense:needs-you", questionId: answer.questionId };
+  const comment = {
+    id: go.reviewId,
+    threadId: go.deliveryId,
+    target,
+    placement: { status: "placed", location: target },
+    body: "",
+    answer,
+    history: [],
+  };
+  const sent = { ...go, comments: [comment] };
+  expect(WaitResult.parse(sent)).toEqual(sent);
+  const approve = { kind: "approve", reviewId: go.reviewId, deliveryId: go.deliveryId, revision: 1 };
+  const answers = Array.from({ length: LIMITS.needsYouItems }, (_, i) => ({ ...answer, questionId: `row-${i}` }));
+  expect(WaitResult.parse({ ...approve, answers })).toEqual({ ...approve, answers });
+  expect(WaitResult.safeParse({ ...approve, answers: [...answers, answer] }).success).toBe(false);
+  expect(WaitResult.safeParse({ ...approve, answers: [{ ...answer, needsYou: "unknown" }] }).success).toBe(false);
+  expect(WaitResult.options[2].shape.kind.value).toBe("pending");
+});
 
 test("Go bounds contributor context and accepts only true for its trim flag", () => {
   const entry = {

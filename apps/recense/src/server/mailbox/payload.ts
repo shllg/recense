@@ -158,7 +158,7 @@ export function sendSizes(ownerId: string, reviewId: string) {
     join contributors co on co.owner_id = ${ownerId} and co.review_id = ${reviewId} and co.id = pc.contributor_id
     join threads pt on pt.owner_id = ${ownerId} and pt.review_id = ${reviewId} and pt.id = pc.thread_id
     join revision_questions rq on rq.owner_id = ${ownerId} and rq.review_id = ${reviewId}
-      and rq.revision_id = pt.created_revision_id and rq.question_id = k.question_id
+      and rq.revision_id = pt.created_revision_id and rq.question_id = k.question_id and rq.needs_you is null
     where k.owner_id = ${ownerId} and k.review_id = ${reviewId} and k.send_id is not null
       and ps.delivery_id is null and ps.set_aside_at is null
   ) group by send_id`;

@@ -49,6 +49,7 @@ function parseFeedback(value: unknown, reviewId: string): WaitResult {
     throw new CliError("The recense server returned an invalid response.");
   if (parsed.data.kind === "go")
     for (const comment of parsed.data.comments) if (comment.answer) comment.answer.line = answerLine(comment.answer);
+  if (parsed.data.kind === "approve") for (const answer of parsed.data.answers ?? []) answer.line = answerLine(answer);
   return parsed.data;
 }
 

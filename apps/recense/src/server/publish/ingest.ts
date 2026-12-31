@@ -19,7 +19,7 @@ import { composeRenames, decodeText, type PlaceContext } from "@recense/core";
 import { and, desc, eq, isNull, ne } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import { writeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
-import { pruneDraftChoices } from "../../db/repo/questions.ts";
+import { pruneDraftChoices, releaseStaleApprovals } from "../../db/repo/questions.ts";
 import { DuplicateReviewKeyError } from "../../db/repo/reviews.ts";
 import {
   agentNotes,
@@ -47,7 +47,7 @@ import { abortable, checkPublishSignal, PublishAborted, publishSlots } from "./l
 import { checkPdfSignatures, checkRecordingSignatures, fileMediaType } from "./media.ts";
 import { ownerHead } from "./media-head.ts";
 import { resolveNoteRanges } from "./notes.ts";
-import { renderQuestionSet } from "./questions.ts";
+import { renderQuestionSet, revisionQuestionRows } from "./questions.ts";
 import { renderRevision, writeupSourceJson } from "./render.ts";
 import { revisionTransition } from "./transitions.ts";
 import type { Executor, SharedSides, Work, WorkLast } from "./work.ts";
@@ -362,11 +362,8 @@ async function computePublish(
     );
     const questionSet = await questionRender;
     // A foreign-key retry may have rendered the writeup and docs again while the question blob was pinned.
-    if (
-      stagedQuestion &&
-      (prepared.count + stagedQuestion.blockCount > LIMITS.blocksPerRevision ||
-        prepared.bytes + stagedQuestion.size > LIMITS.renderedBytesPerRevision)
-    )
+    const questions = await revisionQuestionRows(questionSet, prepared.bytes, input.writeup.needsYou);
+    if (stagedQuestion && prepared.count + stagedQuestion.blockCount > LIMITS.blocksPerRevision)
       throw new ApiError("too_large");
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
     const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata, pdfMetadata } = prepared;
@@ -507,7 +504,7 @@ async function computePublish(
           ...(needsTopicText
             ? { topicText: new Map(input.topics.map((t) => [t.slug, { title: t.title, summary: t.summary }])) }
             : {}),
-          questions: new Map(questionSet?.rows.map((row) => [row.questionId, questionSet.path])),
+          questions: questions.paths,
           threads: workThreads,
         });
         if (result.kind !== "place") throw new Error("wrong result");
@@ -587,12 +584,15 @@ async function computePublish(
               mediaType: "application/json",
             })
             .onConflictDoNothing();
+        const scope = { ownerId, reviewId: review.id, revisionId: revision.id };
         if (questionSet) {
-          const { rows, ...set } = questionSet;
-          const scope = { ownerId, reviewId: review.id, revisionId: revision.id };
-          await q.insert(questionSets).values({ ...scope, ...set });
-          await q.insert(revisionQuestions).values(rows.map((row) => ({ ...scope, ...row })));
-          await pruneDraftChoices(ownerId, q, review.id, rows);
+          const { path, sourceBlob, renderedBlob } = questionSet;
+          await q.insert(questionSets).values({ ...scope, path, sourceBlob, renderedBlob });
+        }
+        if (previous) await releaseStaleApprovals(ownerId, q, review.id, revision.id, Date.now());
+        if (questions.rows.length) {
+          await q.insert(revisionQuestions).values(questions.rows.map((row) => ({ ...scope, ...row })));
+          await pruneDraftChoices(ownerId, q, review.id, questions.rows);
         }
         if (input.tags?.length)
           await writeAgentItemTags(ownerId, q, instanceId, review.id, { add: input.tags, remove: [] }, Date.now());

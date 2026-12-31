@@ -2,12 +2,14 @@ import {
   ImportBundle,
   importRowCount,
   isPdfPath,
+  isPlainAccept,
   LIMITS,
   MEDIA_PINS_FEATURE,
+  NEEDS_YOU_PATH,
   NEWS_TARGETS_FEATURE,
   wireHtmlLook,
 } from "@recense/contract";
-import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import {
   agentNotes,
@@ -285,6 +287,12 @@ export async function checkBundleWriteups(
   if (hasMediaPins && !features.includes(MEDIA_PINS_FEATURE)) return { kind: "unsupportedMediaPins" as const };
 }
 
+function rowComment(prompt: string, comment: typeof comments.$inferSelect) {
+  const choice = comment.answer?.choices[0]?.label;
+  const text = `Needs you: ${prompt}\n\n${[choice, comment.body].filter(Boolean).join("\n")}`;
+  return text.slice(0, LIMITS.commentBodyChars).replace(/[\uD800-\uDBFF]$/u, "");
+}
+
 export async function snapshot(
   q: Queries,
   ownerId: string,
@@ -303,6 +311,7 @@ export async function snapshot(
   hubHasRemovedMedia = false,
   hubHasSecondOpinion = false,
   hubHasPicks = false,
+  hubHasNeedsYou = false,
   checkWriteups?: (bundle: ImportBundle) => ReturnType<typeof checkBundleWriteups>,
 ) {
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
@@ -340,6 +349,21 @@ export async function snapshot(
     .from(revisions)
     .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)))
     .orderBy(asc(revisions.seq));
+  const rowQuestions = await q
+    .select({
+      revisionId: revisionQuestions.revisionId,
+      id: revisionQuestions.questionId,
+      text: revisionQuestions.prompt,
+    })
+    .from(revisionQuestions)
+    .where(
+      and(
+        eq(revisionQuestions.ownerId, ownerId),
+        eq(revisionQuestions.reviewId, reviewId),
+        isNotNull(revisionQuestions.needsYou),
+      ),
+    );
+  const marked = new Set(hubHasNeedsYou ? rowQuestions.map((row) => row.revisionId) : []);
   const topicRows = await q
     .select()
     .from(topics)
@@ -428,6 +452,36 @@ export async function snapshot(
     .from(sends)
     .where(and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId)))
     .orderBy(sql`${sends}.rowid`);
+  // Only the copy changes. An old hub cannot represent row answers or comments bound to approvals.
+  const convert = new Map<string, string>();
+  if (!hubHasNeedsYou) {
+    const prompts = new Map(rowQuestions.map((row) => [`${row.revisionId}:${row.id}`, row.text]));
+    for (const thread of threadRows) {
+      if (thread.target.kind !== "question" || thread.target.path !== NEEDS_YOU_PATH) continue;
+      const text = prompts.get(`${thread.createdRevisionId}:${thread.target.questionId}`);
+      if (!text) throw new CliError("Missing question for stored answer");
+      convert.set(thread.id, text);
+    }
+  }
+  const approvals = new Set(sendRows.filter((send) => send.kind === "approve").map((send) => send.id));
+  const kept = new Set<string>();
+  let omittedAccepts = 0;
+  const copiedComments: ImportBundle["comments"] = [];
+  for (const row of commentRows) {
+    const prompt = convert.get(row.threadId);
+    if (prompt && row.sendId && approvals.has(row.sendId) && isPlainAccept(row)) {
+      omittedAccepts++;
+      continue;
+    }
+    if (prompt) kept.add(row.threadId);
+    const convertAnswer = prompt && row.author === "user";
+    copiedComments.push({
+      ...dates(row),
+      contributorId: row.contributorId ?? undefined,
+      body: convertAnswer ? rowComment(prompt, row) : row.body,
+      answer: convertAnswer ? undefined : copyAnswer(row.answer),
+    });
+  }
   const deliveryRows = await q
     .select()
     .from(deliveries)
@@ -463,7 +517,11 @@ export async function snapshot(
       intentReviewId: review.intentReviewId,
       binnedAt: review.binnedAt === null ? null : iso(review.binnedAt),
     },
-    revisions: revisionRows.map((r) => ({ ...r, createdAt: iso(r.createdAt) })),
+    revisions: revisionRows.map((r) => ({
+      ...r,
+      createdAt: iso(r.createdAt),
+      ...(marked.has(r.id) && { needsYouQuestions: true as const }),
+    })),
     topics: topicRows.map((t) => ({
       ...t,
       attention: t.attention ?? undefined,
@@ -485,16 +543,14 @@ export async function snapshot(
     docAssets: assetRows,
     ...(imageRows.length ? { diffImages: imageRows } : {}),
     writeups: writeupRows,
-    threads: threadRows.map(dates),
+    threads: threadRows
+      .filter((row) => !convert.has(row.id) || kept.has(row.id))
+      .map((row) => ({ ...dates(row), target: kept.has(row.id) ? { kind: "review" as const } : row.target })),
     ...(gate.pickRows.length && { picks: gate.pickRows }),
     ...(contributorRows.length && {
       contributors: contributorRows.map((row) => ({ ...row, createdAt: iso(row.createdAt) })),
     }),
-    comments: commentRows.map((row) => ({
-      ...dates(row),
-      contributorId: row.contributorId ?? undefined,
-      answer: copyAnswer(row.answer),
-    })),
+    comments: copiedComments,
     sends: sendRows.map((s) => ({
       ...s,
       createdAt: iso(s.createdAt),
@@ -514,5 +570,5 @@ export async function snapshot(
   const unsupported = await checkWriteups?.(prepared.bundle);
   if (unsupported) return unsupported;
   if (!resend) await q.update(reviews).set({ movedToUrl }).where(where);
-  return { kind: "bundle" as const, resend, ...prepared };
+  return { kind: "bundle" as const, resend, convertedThreads: kept.size, omittedAccepts, ...prepared };
 }

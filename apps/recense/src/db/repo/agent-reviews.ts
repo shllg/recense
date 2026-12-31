@@ -6,6 +6,7 @@ import {
   diffImageType,
   type ItemKindKey,
   LIMITS,
+  NEEDS_YOU_PATH,
   tagNameKey,
 } from "@recense/contract";
 import { and, asc, desc, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
@@ -67,6 +68,7 @@ export async function overriddenPicks(ownerId: string, q: Queries, reviewId: str
         eq(threads.ownerId, ownerId),
         eq(threads.reviewId, reviewId),
         eq(threads.questionId, picks.questionId),
+        sql`json_extract(${threads.target}, '$.path') <> ${NEEDS_YOU_PATH}`,
         eq(comments.author, "user"),
       ),
     );

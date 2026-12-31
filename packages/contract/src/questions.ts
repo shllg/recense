@@ -108,8 +108,11 @@ export function effectiveQuestionOptions(question: Pick<Question, "type" | "opti
   return question.options ?? [];
 }
 
-export async function questionFingerprint(question: Question): Promise<string> {
-  const options = effectiveQuestionOptions(question).map(({ id, label }) => [id, label]);
+export async function questionFingerprint(
+  question: Question,
+  effectiveOptions: readonly QuestionOption[] = effectiveQuestionOptions(question),
+): Promise<string> {
+  const options = effectiveOptions.map(({ id, label }) => [id, label]);
   const bytes = new TextEncoder().encode(JSON.stringify([question.prompt, question.type, options]));
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");

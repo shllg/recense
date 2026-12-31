@@ -5,6 +5,7 @@ import {
   type HtmlDocChanges,
   InboxList,
   LIMITS,
+  NEEDS_YOU_PATH,
   OTHER_TOPIC,
   PublishMeta,
   QuestionSetView,
@@ -485,24 +486,53 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .where(and(eq(questionSets.ownerId, ownerId), eq(questionSets.revisionId, revisionId)))
     .get();
   let questionSet: QuestionSetView | undefined;
-  const viewedByThread = new Map<string, Pick<typeof revisionQuestions.$inferSelect, "fingerprint" | "options">>();
+  const states = await q
+    .select({
+      id: revisionQuestions.questionId,
+      position: revisionQuestions.position,
+      needsYou: revisionQuestions.needsYou,
+      prompt: revisionQuestions.prompt,
+      open: isQuestionOpen,
+      fingerprint: revisionQuestions.fingerprint,
+      options: revisionQuestions.options,
+    })
+    .from(revisionQuestions)
+    .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, revisionId)));
+  const byId = new Map(states.map((row) => [row.id, row]));
   if (set?.renderedBlob) {
     questionSet = QuestionSetView.parse(await readJson(set.renderedBlob));
-    const states = await q
-      .select({
-        id: revisionQuestions.questionId,
-        open: isQuestionOpen,
-        fingerprint: revisionQuestions.fingerprint,
-        options: revisionQuestions.options,
-      })
-      .from(revisionQuestions)
-      .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, revisionId)));
-    const byId = new Map(states.map((row) => [row.id, row]));
     for (const question of questionSet.questions) question.open = !!byId.get(question.id)?.open;
-    for (const { thread } of threadRows) {
-      const viewed = thread.target.kind === "question" && byId.get(thread.target.questionId);
-      if (viewed) viewedByThread.set(thread.id, viewed);
-    }
+  }
+  const viewedByThread = new Map<string, (typeof states)[number]>();
+  const rowLabels = new Map<string, NonNullable<ThreadView["needsYou"]>>();
+  const missing = new Set<string>();
+  for (const {
+    thread: { id, target },
+  } of threadRows) {
+    if (target.kind !== "question") continue;
+    const row = byId.get(target.questionId);
+    const isRow = target.path === NEEDS_YOU_PATH;
+    if (row && !!row.needsYou === isRow) viewedByThread.set(id, row);
+    if (!isRow) continue;
+    if (row?.needsYou) rowLabels.set(row.id, { kind: row.needsYou, text: row.prompt });
+    else missing.add(target.questionId);
+  }
+  if (missing.size) {
+    // Prefer the last version at or before this revision, then the newest later one.
+    const history = await q
+      .select({ id: revisionQuestions.questionId, kind: revisionQuestions.needsYou, text: revisionQuestions.prompt })
+      .from(revisionQuestions)
+      .innerJoin(revisions, and(eq(revisions.ownerId, ownerId), eq(revisions.id, revisionQuestions.revisionId)))
+      .where(
+        and(
+          eq(revisionQuestions.ownerId, ownerId),
+          eq(revisionQuestions.reviewId, reviewId),
+          isNotNull(revisionQuestions.needsYou),
+          sql`${revisionQuestions.questionId} in (select value from json_each(${JSON.stringify([...missing])}))`,
+        ),
+      )
+      .orderBy(desc(lte(revisions.seq, seq)), desc(revisions.seq));
+    for (const { id, kind, text } of history) if (kind && missing.delete(id)) rowLabels.set(id, { kind, text });
   }
   const fingerprints = new Map<string, string>();
   if (commentRows.some(({ comment }) => comment.answer)) {
@@ -630,6 +660,8 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     threads: threadRows.map(({ thread, createdOn, placement }) => ({
       id: thread.id,
       target: thread.target,
+      ...(thread.target.kind === "question" &&
+        thread.target.path === NEEDS_YOU_PATH && { needsYou: rowLabels.get(thread.target.questionId) }),
       ...(thread.questionId &&
         latestAnswers.has(thread.id) &&
         fingerprints.has(thread.questionId) &&
@@ -646,6 +678,10 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     changedBlocks: changed,
     changedSince,
   });
+  for (const row of states) {
+    const item = row.needsYou && view.writeup.needsYou?.[row.position];
+    if (item) item.question = { id: row.id, open: !!row.open };
+  }
   if (topicMarks.length) {
     const declared = topicMarks.some((mark) => mark.slug !== OTHER_TOPIC.slug);
     const sources = declared ? await readTopicSources(ownerId, q, deps.blobs, writeup.source) : undefined;

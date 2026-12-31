@@ -182,6 +182,7 @@ test("an approval alone is delivered and can be confirmed", async () => {
   const result = await f.take();
   expect(result).toMatchObject({ kind: "approve", revision: 1 });
   if (result.kind !== "approve") throw new Error("not approve");
+  expect(result).not.toHaveProperty("answers");
   expect((await f.request(`/deliveries/${result.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
 });
 test("stale Send binds nothing; empty go and approve with unsent comments are refused", async () => {

@@ -20,7 +20,7 @@ import {
   itemUnitMarkdown,
   itemUnits,
 } from "@recense/core";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { isQuestionOpen, revisionKind } from "../../db/repo/agent-reviews.ts";
 import { requireReview } from "../../db/repo/thread-access.ts";
 import { files, questionSets, revisionQuestions, revisions, threads, topics } from "../../db/schema.ts";
@@ -125,6 +125,7 @@ async function itemParts(
             eq(revisionQuestions.ownerId, ownerId),
             eq(revisionQuestions.reviewId, reviewId),
             eq(revisionQuestions.revisionId, id),
+            isNull(revisionQuestions.needsYou),
           ),
         )
         .orderBy(revisionQuestions.position);

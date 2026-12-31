@@ -9,6 +9,7 @@ import {
   indexImportBundle,
   isPdfPath,
   LIMITS,
+  NEEDS_YOU_PATH,
   needsYouCount,
   PDF_HEAD_BYTES,
   PublishRequest,
@@ -38,7 +39,7 @@ import { abortable } from "../publish/lifecycle.ts";
 import { checkPdfSignatures, checkRecordingSignatures, fileMediaType } from "../publish/media.ts";
 import { memoizedHeads, ownerHead } from "../publish/media-head.ts";
 import { resolveNoteRanges } from "../publish/notes.ts";
-import { renderQuestionSet } from "../publish/questions.ts";
+import { renderQuestionSet, revisionQuestionRows } from "../publish/questions.ts";
 import { renderRevision } from "../publish/render.ts";
 import type { Executor, WorkResult } from "../publish/work.ts";
 import { derivedRowBytes } from "./bytes.ts";
@@ -138,14 +139,17 @@ export async function prepareImport(
     void worker?.close();
   };
   signal?.addEventListener("abort", stop, { once: true });
+  type QuestionRows = Awaited<ReturnType<typeof revisionQuestionRows>>["rows"];
   const rendered = new Map<
     string,
     Pick<
       Awaited<ReturnType<typeof renderRevision>>,
       "sourceBlob" | "renderedBlob" | "docBlobs" | "metadata" | "sourceBlobs" | "sourceMetadata" | "pdfMetadata"
-    > & { questionSet?: Awaited<ReturnType<typeof renderQuestionSet>> }
+    > & { questionSet?: Awaited<ReturnType<typeof renderQuestionSet>>; questions: QuestionRows }
   >();
-  type QuestionRow = NonNullable<Awaited<ReturnType<typeof renderQuestionSet>>>["rows"][number];
+  type QuestionRow = QuestionRows[number];
+  // A file can reuse a removed row's id. Keep their option histories separate.
+  const questionKey = (id: string, row: boolean) => (row ? `row:${id}` : id);
   const versions = new Map<string, QuestionRow & { firstSeq: number }>();
   const askRevisions = new Set<string>();
   const empty = new Map<string, boolean>();
@@ -290,6 +294,12 @@ export async function prepareImport(
         writeupSourceLimit,
       });
       const questionSet = await renderQuestionSet(input, execute, read, put, result, signal, onRendered);
+      if (revision.needsYouQuestions && !input.writeup.needsYou?.length) throw new ApiError("invalid_request");
+      const questions = await revisionQuestionRows(
+        questionSet,
+        result.bytes,
+        revision.needsYouQuestions ? input.writeup.needsYou : undefined,
+      );
       if (!rows) throw new ApiError("invalid_request");
       if (previous) {
         const changed = await execute(await changeWork(result, previous.renderedBlob, previous.docs, read));
@@ -318,28 +328,27 @@ export async function prepareImport(
             parts: result.metadata.get(file.path)?.parts ?? null,
           })),
       };
-      for (const placement of await place(rows, { ...result, questionSet }, read, execute, signal)) {
+      for (const placement of await place(rows, { ...result, questions: questions.paths }, read, execute, signal)) {
         addDerivedBytes(derivedRowBytes(placementTable, { ...placement, ownerId }));
         placements.push(placement);
       }
-      if (questionSet) {
-        if (publishItemKind(input) === "ask") askRevisions.add(revision.id);
-        addRows(questionSet.rows.length);
-        for (const row of questionSet.rows) {
-          const key = `${row.questionId}:${row.fingerprint}`;
-          if (!versions.has(key)) versions.set(key, { ...row, firstSeq: revision.seq });
-          addDerivedBytes(
-            derivedRowBytes(revisionQuestions, {
-              ownerId,
-              reviewId: bundle.review.id,
-              revisionId: revision.id,
-              ...row,
-            }),
-          );
-        }
+      if (questionSet && publishItemKind(input) === "ask") askRevisions.add(revision.id);
+      addRows(questions.rows.length);
+      for (const row of questions.rows) {
+        const key = `${questionKey(row.questionId, "needsYou" in row)}:${row.fingerprint}`;
+        if (!versions.has(key)) versions.set(key, { ...row, firstSeq: revision.seq });
+        addDerivedBytes(
+          derivedRowBytes(revisionQuestions, {
+            ownerId,
+            reviewId: bundle.review.id,
+            revisionId: revision.id,
+            ...row,
+          }),
+        );
       }
       rendered.set(revision.id, {
         questionSet,
+        questions: questions.rows,
         sourceBlob: result.sourceBlob,
         renderedBlob: result.renderedBlob,
         docBlobs: result.docBlobs,
@@ -433,7 +442,9 @@ export async function prepareImport(
       const answer = comment.answer;
       if (!answer) continue;
       const target = index.threads.get(comment.threadId)?.target;
-      const question = target?.kind === "question" && versions.get(`${target.questionId}:${answer.fingerprint}`);
+      if (target?.kind !== "question") throw new ApiError("invalid_request");
+      const key = questionKey(target.questionId, target.path === NEEDS_YOU_PATH);
+      const question = versions.get(`${key}:${answer.fingerprint}`);
       const all = [...answer.choices, ...(answer.dropped ?? [])];
       const ids = new Set(all.map((choice) => choice.id));
       if (
@@ -449,20 +460,31 @@ export async function prepareImport(
         throw new ApiError("invalid_request");
       for (const choice of answer.dropped ?? []) {
         const offered = question.options.find((option) => option.id === choice.id);
-        if (!offered) unmatched.add(optionKey(question.questionId, choice));
+        if (!offered) unmatched.add(optionKey(key, choice));
         else if (offered.label !== choice.label) throw new ApiError("invalid_request");
       }
       if (comment.sendId !== null) {
         const send = index.sends.get(comment.sendId);
         const sentOn = send && index.revisions.get(send.revisionId)?.row.seq;
         if (sentOn === undefined || question.firstSeq > sentOn) throw new ApiError("invalid_request");
+        if (
+          send?.kind === "approve" &&
+          !rendered
+            .get(send.revisionId)
+            ?.questions.some(
+              (row) =>
+                "needsYou" in row && row.questionId === target.questionId && row.fingerprint === answer.fingerprint,
+            )
+        )
+          throw new ApiError("invalid_request");
       }
     }
     // Edits can retain options from other versions of the same question.
     // Check all such pairs in one pass, without scanning the history per comment.
-    for (const { questionId, options } of versions.values()) {
+    for (const row of versions.values()) {
       if (!unmatched.size) break;
-      for (const option of options) unmatched.delete(optionKey(questionId, option));
+      const key = questionKey(row.questionId, "needsYou" in row);
+      for (const option of row.options) unmatched.delete(optionKey(key, option));
     }
     if (unmatched.size) throw new ApiError("invalid_request");
     // Spend the shared counting budget on the revision the reviewer opens first.

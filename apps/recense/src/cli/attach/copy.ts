@@ -5,6 +5,7 @@ import {
   FLAGGED_TEXT_SIDE_FEATURE,
   HISTORICAL_ANSWER_CHOICES_FEATURE,
   ImportResult,
+  NEEDS_YOU_FEATURE,
   PDF_PAGE_FEATURE,
   plural,
   QUESTIONS_FEATURE,
@@ -75,6 +76,7 @@ async function copy(
   const hubHasImages = features.includes(DIFF_IMAGES_FEATURE);
   const hubHasAgentTags = features.includes(AGENT_TAGS_FEATURE);
   const hubHasQuestions = features.includes(QUESTIONS_FEATURE);
+  const hubHasNeedsYou = features.includes(NEEDS_YOU_FEATURE);
   const hubHasHistoricalChoices = features.includes(HISTORICAL_ANSWER_CHOICES_FEATURE);
   const hubHasRemovedMedia = features.includes(REMOVED_MEDIA_FEATURE);
   const hubHasResources = features.includes(RESOURCES_FEATURE);
@@ -97,6 +99,8 @@ async function copy(
     itemsWithPicks = 0,
     reviewsWithMediaPins = 0,
     reviewsWithQuestions = 0,
+    convertedThreads = 0,
+    omittedAccepts = 0,
     failed = 0;
   for (const { id } of candidates) {
     signal.throwIfAborted();
@@ -148,6 +152,7 @@ async function copy(
             hubHasRemovedMedia,
             hubHasSecondOpinion,
             hubHasPicks,
+            hubHasNeedsYou,
             (bundle) => checkBundleWriteups(bundle, features, (hash) => blobs.get(ownerId, hash, q), scanned),
           ),
         { offThread: true },
@@ -278,7 +283,11 @@ async function copy(
         imported = await send();
       }
       if (imported.skipped) skipped++;
-      else copied++;
+      else {
+        copied++;
+        convertedThreads += result.convertedThreads;
+        omittedAccepts += result.omittedAccepts;
+      }
     } catch (error) {
       // Recovery failures retain absence evidence; only another send replaces it.
       const clear = canClearCopyMark(evidence, error);
@@ -322,6 +331,13 @@ async function copy(
     }
   }
   signal.throwIfAborted();
+  if (convertedThreads || omittedAccepts) {
+    const changes = [
+      convertedThreads && `${convertedThreads} ${plural(convertedThreads, "thread")} copied as whole-review comments`,
+      omittedAccepts && `${omittedAccepts} ${plural(omittedAccepts, "Accept")} on approvals left out`,
+    ].filter(Boolean);
+    io.stderr(`recense: this hub does not support Needs you answers. ${changes.join(", ")}.\n`);
+  }
   if (reviewsWithQuestions)
     io.stderr(
       `recense: ${reviewsWithQuestions} ${plural(reviewsWithQuestions, "item")} with questions held. Update the hub to ${VERSION} and retry.\n`,

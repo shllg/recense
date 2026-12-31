@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_MODE, LIMITS, type SendRequest } from "@recense/contract";
-import { and, count, eq, inArray, isNull } from "drizzle-orm";
+import { DEFAULT_MODE, isPlainAccept, LIMITS, NEEDS_YOU_PATH, type SendRequest } from "@recense/contract";
+import { and, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { Db } from "../../db/client.ts";
 import { revisionKind } from "../../db/repo/items.ts";
 import { picksToFollow } from "../../db/repo/picks.ts";
 import { newestRevision, requireReview } from "../../db/repo/thread-access.ts";
-import { comments, picks, reviews, revisions, sends, threads } from "../../db/schema.ts";
+import { comments, picks, reviews, revisionQuestions, revisions, sends, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
 import { answerReserve, commentTargetReserve, envelopeBytes, jsonBytes, pickReserve } from "./payload.ts";
 
@@ -31,7 +31,44 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
       isNull(comments.sendId),
     );
     const total = (await q.select({ count: count() }).from(comments).where(unsent).get())?.count ?? 0;
-    if (request.kind === "approve" && total) throw new ApiError("unsent_comments");
+    const commentThread = and(
+      eq(threads.ownerId, ownerId),
+      eq(threads.reviewId, reviewId),
+      eq(threads.id, comments.threadId),
+    );
+    if (request.kind === "approve" && total) {
+      const answers = await q
+        .select({
+          body: comments.body,
+          answer: comments.answer,
+          target: threads.target,
+          fingerprint: revisionQuestions.fingerprint,
+        })
+        .from(comments)
+        .innerJoin(threads, commentThread)
+        .innerJoin(
+          revisionQuestions,
+          and(
+            eq(revisionQuestions.ownerId, ownerId),
+            eq(revisionQuestions.reviewId, reviewId),
+            eq(revisionQuestions.revisionId, newest.id),
+            eq(revisionQuestions.questionId, threads.questionId),
+            isNotNull(revisionQuestions.needsYou),
+          ),
+        )
+        .where(unsent);
+      if (
+        answers.length !== total ||
+        !answers.every(
+          (row) =>
+            row.target.kind === "question" &&
+            row.target.path === NEEDS_YOU_PATH &&
+            row.answer?.fingerprint === row.fingerprint &&
+            isPlainAccept(row),
+        )
+      )
+        throw new ApiError("unsent_comments");
+    }
     const ids = request.followPicks ?? [];
     if (request.kind === "go" && !total && !ids.length && !request.instruction?.trim())
       throw new ApiError("empty_send");
@@ -46,10 +83,7 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
       const pending = await q
         .select({ threadId: threads.id, body: comments.body, answer: comments.answer, target: threads.target })
         .from(comments)
-        .innerJoin(
-          threads,
-          and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId), eq(threads.id, comments.threadId)),
-        )
+        .innerJoin(threads, commentThread)
         .where(unsent);
       const targetReserves = new Map<string, number>();
       for (const comment of pending) {
@@ -73,12 +107,12 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
       instruction: request.kind === "go" && request.instruction?.trim() ? request.instruction : null,
       createdAt: now,
     });
-    if (request.kind === "go") {
-      if (ids.length)
-        await q
-          .update(picks)
-          .set({ sendId })
-          .where(and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId), inArray(picks.commentId, ids)));
+    if (request.kind === "go" && ids.length)
+      await q
+        .update(picks)
+        .set({ sendId })
+        .where(and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId), inArray(picks.commentId, ids)));
+    if (total) {
       await q.update(comments).set({ sendId }).where(unsent);
       await q
         .update(threads)
@@ -98,7 +132,8 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
             ),
           ),
         );
-    } else {
+    }
+    if (request.kind === "approve") {
       await q
         .update(reviews)
         .set({ state: "approved", approvedRevision: newest.id, approvedAt: now, updatedAt: now })

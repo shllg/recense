@@ -62,8 +62,9 @@ label, or `{ area: "doc", path }`. A thread can also have `{ area: "diff", path 
 writeup sections, HTML passage text, or thread target, state and ordered comments including unsent
 comments and agent replies. `LINK_READ_MARKDOWN_BYTES` caps Markdown at 1048576 UTF-8 bytes.
 Clipping stops at a code point boundary and sets `truncated: true`.
-Thread Markdown starts with `On question: <questionId>` for a question thread and `On: <label>`
-for other targets. Any blockquoted target text or target lines in a code block follow, then `State: <state>`.
+Thread Markdown starts with `Needs you: <row text>` for a Needs you row, `On question: <questionId>`
+for a question from a file and `On: <label>` for other targets. Any blockquoted target text or
+target lines in a code block follow, then `State: <state>`.
 Reviewer comments and agent replies start with `Comment by <reviewer|agent>[, <outcome>][, unsent]:`.
 A second opinion starts with `Comment by contributor <name> (<label>):`, with the name and label
 each in inline code. A recommendation starts with `Pick by contributor <name> (<label>):`
@@ -156,8 +157,10 @@ Both `source-lines` and `lines` require `path`, `start`, `end`, `lines` (the exa
 inclusive range), `before` and `after` (up to three lines immediately before and after the
 range, with empty arrays allowed). Diff `lines` targets also require `side` (`old` or `new`).
 Questions include question and option IDs, with separate introduction and context blocks.
-Live question status follows, one unit per question. Threads come last, ordered by creation
-time in milliseconds with ties broken by ID. Each thread starts with its target and state,
+Live question status follows, one unit per question. Both lists cover only the questions file.
+Needs you rows appear in the writeup and their threads use the `Needs you: <row text>` label.
+Threads come last, ordered by creation time in milliseconds with ties broken by ID.
+Each thread starts with its target and state,
 then one unit per comment in the same time and ID order, then an optional placement note.
 
 The cursor has the form `<revision>.<page>.<part>.<unit>`. Parts and units start at zero.
@@ -685,7 +688,8 @@ A missing HTML doc blob gets `404 not_found`.
 With `comments=1`, each file shows the threads of this review at their place, with their replies.
 Only threads made on this revision or an earlier one are included. Later replies on those
 threads stay. Downloads include sent reviewer comments, agent replies and contributor comments.
-They omit reviewer drafts and threads with no comments left. Each thread shows its state (Open, Sent,
+They omit reviewer drafts and threads with no comments left. A row thread uses the label
+`Needs you: <row text>`. Each thread shows its state (Open, Sent,
 Answered or Resolved), the quoted text or the diff lines it was made on, and its comments,
 labelled "Reviewer", "Agent" or "Second opinion", with an agent's outcome or a contributor's
 name and label as text, and the time in UTC. A pick is a second opinion with
@@ -1355,8 +1359,10 @@ that lasts until the next revision (and null when not snoozed). `releasedAt` is 
 agent confirmed a `closed` answer, so recense ended a wait; it is null when that never happened. Timestamps are ISO 8601 UTC strings; sequences are positive integers.
 `unsentCount` counts user comments without a Send. `openThreads` counts unresolved threads
 except those containing only contributor comments.
-`needsYouCount`, additive under `/api/v1`, is the length of the newest revision's writeup `needsYou` list, or null when that revision has none.
-Revisions stored before this field existed read null until the server fills in their counts in the background after startup.
+In the inbox, items and links, `needsYouCount` counts open Needs you rows on the newest
+revision. When that revision has no row questions, it keeps the stored list length, including
+0 for an empty list and null for an absent list. Revisions stored before the count existed
+read null until the server fills in their counts in the background after startup.
 `pendingSend` means a Send is neither confirmed delivered nor set aside (an unconfirmed lease
 is still pending). `pickedUpAt` is the time an agent's CLI last confirmed a delivery that carried a
 live Send (a `go` or an approval) made on the review's newest revision, so recense saw the feedback
@@ -1375,8 +1381,9 @@ The newest revision determines `kind`. A revision with an empty writeup and no b
 no base are pubs (`"publish"`). The remaining revisions are reviews (`"review"`).
 Pubs and reviews can both include a question set.
 
-`openQuestions` counts open questions in the newest revision, from 0 to 50. It is null when that
-revision has no set, and defaults to null for older servers. A question is open until its thread
+`openQuestions` counts only open questions from the newest revision's questions file, from 0 to 50.
+Without a set it is null or absent, even on a revision with Needs you rows. Older responses
+default to null. The two counts use the same rule. A question is open until its thread
 has a user answer in draft or a user answer sent on this revision. A carried draft counts as an
 answer. A question with only answers sent on earlier revisions opens again. Draft answers also
 count in `unsentCount` and their threads follow the usual `openThreads` rule.
@@ -1444,7 +1451,7 @@ stands unless the take set it aside. A waiting approval stands only on the newes
 `go` Send queued after it in the same review. An earlier queued `go` can still share the approval's
 claim and set it aside; the next take decides. When an unconfirmed lease expires,
 its Sends wait again in their original order, undoing any set-aside from that claim.
-`"set-aside"` means each approval remains set aside by a take, waits on an older revision, or waits
+`"set-aside"` means each approval remains set aside by a publish or take, waits on an older revision, or waits
 ahead of a queued `go`. `approval` is `null` when the revision had no approvals.
 When older servers omit these fields, both counts default to 0 and `approval` defaults to `null`.
 `related` defaults to `[]` for older servers; each
@@ -1472,7 +1479,8 @@ the writeup Markdown sanitize pipeline. They share the revision's block and byte
 The intro uses block IDs `qs-<hash8>` and contexts use `q-<question-id>-<hash8>`, with the usual suffix for
 repeated blocks. An Ask's rendered writeup has an empty `sections` array.
 Prompts and option labels are plain strings. The path and question id form the comment target.
-The set appears only in `questionSet`. Entries in `RevisionView.files` have role `diff`, `doc` or `asset`.
+The set appears only in `questionSet` and excludes Needs you rows.
+Entries in `RevisionView.files` have role `diff`, `doc` or `asset`.
 Revisions without a set omit the field. Clients ignore unknown fields in the rendered set, its
 questions and options, and in answers and choices returned on threads and hand-offs.
 
@@ -1555,12 +1563,14 @@ section name. An unknown or hidden block falls back to the topic or section jump
 A topic jump uses its first changed writeup block, or its topic group (else diff topic);
 a section jump uses its first changed block, or its first block. Changed means since the
 reviewer's last Send, through this revision. Missing targets have no jump.
-`RenderedWriteup.needsYou?` holds at most 4 entries `{ kind: NeedsYouKind, topic?: TopicSlug, blockIds: BlockId[] }`.
-Each entry lists its rendered blocks in order; every id must belong to the `needsYou` section.
-An empty input list stays `[]` with no section; an absent field stays absent. An invalid stored
-list is omitted without refusing the revision. The app shows a Needs you card under the TL;DR
-and a status line: "N decisions" ("1 decision"), or "Nothing needs a decision. Approve on the proof."
-for `[]`. An absent field shows neither.
+`RenderedWriteup.needsYou?` holds at most 4 entries
+`{ kind: NeedsYouKind, topic?: TopicSlug, blockIds: BlockId[], question?: { id: QuestionSlug, open: boolean } }`.
+Each entry lists its rendered blocks in order. Every block id belongs to the `needsYou` section.
+On read, `RevisionView` adds `question` by row position. Its `id` identifies the answer target
+and `open` reports whether this row still needs an answer on the viewed revision. The rendered
+blob never stores `question`. Revisions published before row questions omit it and remain
+readable without a backfill. An empty input list stays `[]` with no section. An absent field
+stays absent. An invalid stored list is omitted without refusing the revision.
 `RenderedWriteup.checked?` holds 1–12 entries `{ kind: CheckedKind, blockIds: BlockId[] }` for a list-form
 Checked section. Each entry lists its rendered blocks in order, with IDs from the `checked` section.
 The app and the download label each item Ran, Read or Reasoned. Markdown strings produce no metadata
@@ -1612,7 +1622,7 @@ A chart block has empty `html` and its fence text in `source`.
 The optional `pdfCard` field is additive under `/api/v1`. A Markdown doc block containing only
 PDF cards has `pdfCard: true` and keeps its original `kind`. Each card contributes the PDF's full
 path to the block's `text`. Other blocks omit the field. Older clients strip it.
-`RenderedWriteup = { area?: WriteupArea, newInRevision?: { topic?: TopicSlug, section?: NewInRevisionSection, thread?: UUID, blockId?: BlockId, blockIds: BlockId[] }[], needsYou?: { kind: NeedsYouKind, topic?: TopicSlug, blockIds: BlockId[] }[], checked?: { kind: CheckedKind, blockIds: BlockId[] }[], terms?: GlossaryTerm[], sections: { key, label, topic: string | null, blocks: RenderedBlock[] }[] }`
+`RenderedWriteup = { area?: WriteupArea, newInRevision?: { topic?: TopicSlug, section?: NewInRevisionSection, thread?: UUID, blockId?: BlockId, blockIds: BlockId[] }[], needsYou?: { kind: NeedsYouKind, topic?: TopicSlug, blockIds: BlockId[], question?: { id: QuestionSlug, open: boolean } }[], checked?: { kind: CheckedKind, blockIds: BlockId[] }[], terms?: GlossaryTerm[], sections: { key, label, topic: string | null, blocks: RenderedBlock[] }[] }`
 mirrors core's rendered writeup. These are server-rendered blocks, never browser-rendered Markdown.
 Markdown docs are `{ path, kind: "markdown", title?, headings?, terms?: GlossaryTerm[], blocks: RenderedBlock[] }`
 (`blocks` empty if unrendered). `terms` holds at most 50 entries `{ term, definition, blockId }` and
@@ -2332,12 +2342,16 @@ Markdown uses `reading`. In slice A, HTML always renders Original layout and Mar
 blocks, regardless of the requested view. The link hardener never emits `view`.
 
 `ThreadView = { id, target: Target, state: ThreadState, placement: Placement, createdOn, addressedIn?: number, questionChanged?: true,
+needsYou?: { kind: NeedsYouKind, text: string },
 comments: { id, author: CommentAuthor, contributor?: Contributor, body, answer?: AnswerView,
 pick?: { choices: { id, label }[], questionChanged?: true, followed?: true, stands?: true }, html?: string | null, outcome?: Outcome, sent: boolean,
 sentOn: number | null, updatedAt?: string }[] }`.
 `CommentAuthor = "user" | "agent" | "contributor"`. Exactly the comments with `author: "contributor"`
 carry `contributor: { name, label }`, as described under Second opinions. On a question target
 these comments also carry `pick`, as described under Contributor picks.
+A row thread carries `needsYou` even when the row has disappeared. Its kind and original
+Markdown text come from the last stored row with this question id at or before the viewed
+revision. If no such row exists, the newest stored row with that id supplies them.
 A user comment on a question carries `AnswerView = { choices: [{ id, label }], dropped?: [{ id, label }] }`.
 Labels are the ones the reviewer chose. If an option disappears on a new revision, a draft
 keeps its note and moves that choice to `dropped` with its original label. If the remaining selection exceeds
@@ -2347,6 +2361,8 @@ and keep the rest in `dropped`. When the viewed question matches an unsent answe
 the revision view moves any options that question offers from `dropped` to `choices` without changing
 the stored answer. An answer thread carries `questionChanged: true` when its newest answer's fingerprint differs from the current
 question. The fingerprint covers the prompt, type and ordered effective option ids and labels.
+For a Needs you row this includes Accept and Decline when offered.
+Changing a row to `answer` keeps its id but changes its type and fingerprint.
 Changes to context, topic or the recommendation alone leave it unchanged. Editing an answer
 records the fingerprint from the revision on the reviewer’s screen. The field is absent when there is no change
 to mark.
@@ -2476,7 +2492,8 @@ cannot equal the 64-character hex SHA-256 of any side's bytes.
 null that still awaits confirmation. A Go or an approval of the newest revision counts when
 `delivery_id` is null or the delivery's `confirmed_at` is null, including after lease expiry.
 An approval of an older revision counts only while a delivery holds it with `confirmed_at` null
-and `lease_until >= now`. Take releases expired deliveries and sets unclaimed older approvals aside.
+and `lease_until >= now`. Publish sets aside unclaimed older approvals. Take releases expired
+deliveries and sets aside any remaining unclaimed older approvals.
 It is false when no such Send exists. A snoozed or retired review's stop notice does not count.
 When `answerWaiting` is true, `answerKind` is `go` if any waiting Send is a Go, else `approve`.
 It is null when `answerWaiting` is false or null. Reading the list takes nothing. A later Send
@@ -2572,14 +2589,15 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | `FileView.order` | Zero through `filesPerRevision - 1` (9999), the publisher's zero-based file-array index |
 | `RenderedWriteup.sections` | At most `13 + 3 * topicsPerReview` (613): thirteen fixed sections and Why/Example/Details for each writeup topic |
 | `RenderedWriteup.newInRevision` | Optional array of 1–`newInRevisionItems` (12) entries; each has optional `TopicSlug`, `NewInRevisionSection`, `thread` UUID and destination `blockId: BlockId` (writeup or Markdown doc, excluding `newInRevision-`), and at most `blocksPerRevision` validated `newInRevision-` block IDs. Invalid stored values are omitted |
-| `RenderedWriteup.needsYou` | Optional array of at most `needsYouItems` (4) entries; each has a `NeedsYouKind`, optional `TopicSlug`, and at most `blocksPerRevision` validated `needsYou-` block IDs. Invalid stored values are omitted |
+| `RenderedWriteup.needsYou` | Optional array of at most `needsYouItems` (4) entries. Each has a `NeedsYouKind`, optional `TopicSlug` and at most `blocksPerRevision` validated `needsYou-` block IDs. A read may add `question` with a `QuestionSlug` and boolean `open`. Invalid stored lists are omitted |
+| `ThreadView.needsYou` | Optional row kind and text with the same checks as `NeedsYouItem.kind` and `NeedsYouItem.text` |
 | `RenderedWriteup.checked` | Optional array of 1–`checkedItems` (12) entries, each with a `CheckedKind` and at most `blocksPerRevision` validated `checked-` block IDs. Invalid stored values are omitted |
 | `RenderedWriteup.terms` | Optional array of at most `glossaryTerms` (50) entries: `term` 1–`glossaryTermChars` (100) characters, plain-text `definition` 0–`glossaryDefinitionChars` (2000) characters, and a validated `blockId: BlockId` |
 | `RenderedWriteup.sections[].key`, `RenderedBlock.section` | Accepts the fixed keys in `WRITEUP_SECTION_KEYS` and `t-<TopicSlug>-why/example/body`. The thirteen shown fixed sections exclude the hidden `review` key. Block sections also allow `doc-<hash8>`, `qs` and `q-<QuestionSlug>`. TopicSlug permits 1–64 characters, so the longest topic section key is 74 characters |
 | `RenderedWriteup.sections[].label` | `titleChars + " — Example".length` (210), the longest renderer suffix appended to a topic title |
 | Writeup, Markdown doc and question set blocks | `blocksPerRevision` (100000) across all blocks in the revision, including the question set intro and contexts |
 | `RenderedBlock.html`, `text`, `source` | Each bounded by `renderedBytesPerRevision` (268435456) UTF-8 bytes, the stored renderer output budget; source is optional |
-| `RenderedWriteup`, Markdown doc block arrays, and revision rendered content | Serialized UTF-8 JSON must fit `renderedBytesPerRevision`, including escaping and structure. The revision budget combines the writeup, the question set read view when present, present doc title/heading metadata and nonempty Markdown doc block arrays; empty arrays can represent docs without stored rendered data and add no bytes to that combined read check |
+| `RenderedWriteup`, Markdown doc block arrays, and revision rendered content | Serialized UTF-8 JSON must fit `renderedBytesPerRevision`, including escaping and structure. The revision budget combines the writeup, the question set read view when present, present doc title/heading metadata and nonempty Markdown doc block arrays. It reserves room for the row `question` fields and for every `open` value to become `false`. Empty arrays can represent docs without stored rendered data and add no bytes to that combined read check |
 | File/doc paths, `oldPath`, block IDs and `changedBlocks[].blockId` | Reuse `FilePath`/`BlockId`, including `pathChars` (4096), path segments of at most `pathSegmentChars` (255), and the existing format checks |
 | Topics and section/file topic references | Reuse `TopicMeta`/`TopicSlug`: 64-character slugs, `titleChars`, `summaryChars`, `blastScopeChars` and `blastNoteChars` limits and their existing value checks |
 | `ThreadView.comments[].body` | `commentBodyChars` (20000), well-formed UTF-16, nonblank or an empty string on an answer |
@@ -2612,9 +2630,12 @@ entry before dynamically loading the app and its schemas. It sets Zod's `jitless
 object construction (when Zod captures this setting), so validation never probes or compiles
 `Function` under the app CSP. The normal contract index also exports the function.
 
-`Capabilities = { api: 1, version: string, features: string[] }`. The 26 standard features are
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices", "removed-media", "media-pins", "second-opinion", "contributor-context", "contributor-picks"]`,
+`Capabilities = { api: 1, version: string, features: string[] }`. The 27 standard features are
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices", "removed-media", "media-pins", "second-opinion", "contributor-context", "contributor-picks", "needs-you-answers"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
+`GET /api/v1/capabilities` advertises `needs-you-answers` (`NEEDS_YOU_FEATURE`) for row
+questions, their answers on Go and Approve, and their import. Publishing a `needsYou`
+list uses the existing manifest on servers with or without this feature.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
 `PairingCreated = { url, code, expiresAt }`: the HTTP(S) URL ends in `/pair#<secret>` with no query,
@@ -2754,8 +2775,9 @@ oversized bodies first with `413 too_large`. These bound one atomic import, not 
 lifetimes, which remain unbounded; histories exceeding these import ceilings cannot be attached
 through this endpoint and stay local (part B reports this). There is no pagination or truncation of reviewer history.
 `importRows` (50000) bounds all inserted rows, including the review, any repo and generated blob
-metadata, revisions, topics, files, agent notes, doc assets, writeups, threads, hub-computed placements and
-changed blocks, contributors, comments, Sends, retained deliveries, tag names and item tag assignments.
+metadata, revisions, topics, files, agent notes, doc assets, writeups, threads, hub-computed placements,
+changed blocks and revision questions, contributors, comments, Sends, retained deliveries, tag names
+and item tag assignments.
 Potential repo, blob and tag name inserts are counted conservatively even when already present.
 An excess is `400 invalid_request` before the writer
 transaction starts. `importRenderedBytes` (1073741824, 1 GiB) counts rendered writeups,
@@ -2764,15 +2786,17 @@ and counts each row even when content hashes repeat. Exceeding it stops the impo
 `413 too_large` before database rows are written. Immutable files already staged may remain.
 `htmlPartsPerImport` bounds rendered HTML parts and source parts across imported revisions.
 
-`importDerivedBytes` (67108864, 64 MiB) bounds the bytes of the hub-derived placement and
-changed-block rows as stored: the UTF-8 byte lengths of every text and serialized JSON column
+`importDerivedBytes` (67108864, 64 MiB) bounds the bytes of hub-derived placements, changed
+blocks and revision questions from both files and Needs you rows. The hub counts the UTF-8
+byte lengths of every text and serialized JSON column
 value, including ids, renamed paths and JSON escaping, plus 64 bytes per row. That allowance
 excludes SQLite's index overhead. The hub counts
 these values as each revision's rows are computed and stops immediately on excess with
 `413 too_large`, before the writer transaction and without database rows. The pure contract
 helper `importRowCount(bundle)` accepts a validated bundle and gives the known row count
-(including derived placements) for CLI preflight. The hub adds generated blob metadata and
-changed-block rows after rendering; derived storage bytes require the hub's computed rows.
+(including derived placements) for CLI preflight. The hub adds generated blob metadata,
+changed blocks and revision questions after rendering. Derived storage bytes require the
+hub's computed rows.
 
 `importPlacementBytes` (1073741824, 1 GiB) bounds placement inputs and repeated text work.
 Document and writeup input bytes are charged each time they are parsed, plus their text's UTF-8
@@ -2806,7 +2830,7 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | --- | --- |
 | `review` | `id, originInstanceId, reviewKey: Sha256, repo: {key: Sha256, name} or null, project?: string or null, branch, title, state, approvedRevision: UUID or null, intentReviewId?: UUID or null, createdAt, updatedAt` |
 | `agentTags` | `TagName[]` with at most eight names, each distinct by normalized name key |
-| `revisions` | `id, reviewId, seq, base, head, main, writeupEmpty, createdAt` |
+| `revisions` | `ImportRevision` rows with `id, reviewId, seq, base, head, main, writeupEmpty, needsYouQuestions?: true, createdAt` |
 | `topics` | `id, revisionId` plus `TopicMeta` (optional door and blastRadius) |
 | `files` | `id, revisionId, path, oldPath, role, status, topicSlug, ord, oldBlob, newBlob, removedBlob?, removedAt?, oldHash?, newHash?, renderedBlob, flag, parentDocId, title?, view?: DocView, look?: "recense" \| "custom" \| null, colorScheme?: "light" \| null`; nullable sides, status, topic, flag, parent. Only flagged diff files carry non-null side hashes. |
 | `docAssets` | `revisionId, docId, assetId` |
@@ -2846,7 +2870,7 @@ Import rejects a followed pick in a resolved thread.
 A question answer in a bundle carries `StoredAnswer = { choices, dropped?, fingerprint }`.
 The choice lists use the same id and label pairs as `AnswerView`. The fingerprint is the
 lowercase hex SHA-256 of the UTF-8 compact JSON array `[prompt, type, [[id, label], ...]]`
-using effective options in order. The bundle carries the set in `files` with role `questions`.
+using effective options in order. For file questions the bundle carries the set in `files` with role `questions`.
 The hub derives revision questions from the source blob and checks each imported thread against its creation
 revision. The question version named by the answer's fingerprint determines the labels and pick
 limit for both picks and set-aside ids it offers. The hub applies the Ask Send rules. A hub advertising
@@ -2856,6 +2880,24 @@ omits those choices from the copy and keeps at most one choice in total unless t
 The local answer stays unchanged. A sent answer's question version must appear at or before its
 Send's revision. If the newest
 revision is an Ask, an approved state or an `approvedRevision` returns `400 invalid_request`.
+
+For a hub with `needs-you-answers`, attach sets `needsYouQuestions: true` on each revision
+that has row questions and omits the flag elsewhere. The hub derives those questions from
+the stored writeup source and checks each `recense:needs-you` target against its creation
+revision. An unmarked revision keeps its original writeup without gaining row questions.
+A row thread without the flag on its creation revision gives `400 invalid_request`.
+Only a plain Accept on a row thread may name an approval in `comments[].sendId`. The
+approval's revision must also be marked and contain that row with the answer's exact
+fingerprint. A missing or changed row gives `400 invalid_request`. Other sent user comments
+must name a Go. File questions and their feature requirements stay independent of row questions.
+
+Without `needs-you-answers`, attach still copies the review. In the copy, a row thread
+becomes a whole-review thread. Each user comment loses its structured answer and starts
+with `Needs you: <row text>`, a blank line, then the choice (Accept or Decline) if any and
+the note. When both are present the note starts on the next line. Attach clips the body
+at a code point boundary within `commentBodyChars`. It keeps
+agent replies and omits plain Accepts bound to approvals, dropping a thread only if nothing
+remains. Attach reports conversions or omissions once per run. The local review stays intact.
 
 A hub advertising `agent-tags` accepts `agentTags`. Attach includes each name the agent
 added, in name-key order. Reviewer contributions stay local. Attach omits the field when the
@@ -3367,6 +3409,22 @@ The glossary starts folded even when changed; navigation to an entry opens it. O
 glossaries render as before and get no marks. HTML docs declare their own glossary; see "Glossary in an
 HTML doc".
 
+#### Needs you questions
+
+On publish the server derives one question per `writeup.needsYou` row in list order.
+The exact row text is the prompt. `needsYouQuestionType(kind)` maps `answer` to `text`
+and `decide`, `accept` and `confirm-drift` to `yes-no`. For these yes-no rows,
+`NEEDS_YOU_OPTIONS` gives `yes` (Accept) and `no` (Decline), in that order.
+`questionFingerprint(question, effectiveOptions?)` uses those explicit options for the
+row. Omitting the argument preserves the effective options and fingerprints of file questions.
+
+The id is `needs-you-` followed by the first 16 lowercase hex digits of SHA-256 over the
+exact UTF-8 row text. The second, third and fourth occurrences of the same text in a revision
+append `-2`, `-3` and `-4` respectively. Changing the kind or topic keeps the id. Changing the
+text gives the row a new id. The server stores the kind in `revision_questions.needs_you`
+and the zero-based row index in `position`. File questions have a null `needs_you`.
+Rows require no `question_sets` record and can coexist with a questions file.
+
 #### Question sets
 
 A revision can publish one `questions` file with media type `application/json`. It carries one
@@ -3375,6 +3433,9 @@ agent notes, parent, assets or image sides. A questions-only publish omits `main
 empty writeup. Adding the set alongside a doc leaves that doc eligible for `main`.
 The manifest and publish request both declare the set in `files`. The server stores its path,
 source blob and rendered blob in one `question_sets` row per owner and revision.
+The path `recense:needs-you` (`NEEDS_YOU_PATH`) is reserved for row targets. Both publish
+schemas reject it on a file with role `questions`. A file question with the same id as a
+row in this revision also fails publish with `400 invalid_request`.
 
 ```json
 {
@@ -3602,7 +3663,7 @@ same way; an absent field imports as null.
 | `lines` | `path`, `side: "old" | "new"`, `start`, `end`, `lines`, `before`, `after` |
 | `source-lines` | `path`, `start`, `end`, `lines`, `before`, `after` |
 | `file` | `path` |
-| `question` | `path` of the questions file on the revision named on screen, `questionId` from that set. A path mismatch returns `400 invalid_request`. |
+| `question` | For a file, its `path` and a `questionId` from its set on the named revision. For a Needs you row, `path: "recense:needs-you"` and `questionId` from the row's `question.id`. A path mismatch returns `400 invalid_request`. |
 | `topic` | `slug`; for a quote on the title or summary also `part: "title" \| "summary"`, `quote`, `prefix`, `suffix` (all four or none) |
 | `review` | No additional fields. |
 | `pdf-page` | `path` of a PDF resource of the revision, `page` an integer from 1 through 100000. |
@@ -3650,6 +3711,10 @@ Hand-offs carry the PDF target's `path` and `page`.
 A question location is `{ kind: "question", path, questionId }` on the placed revision. A thread
 follows the stable question id across edits and file renames. A revision that drops the question
 places the thread as `unplaced` with reason `block-gone`. For a `question` target this means “No longer asked”.
+An unchanged row keeps its answer thread across revisions, including after a reorder.
+If a later revision reuses a file question's id for a row, the file thread stays unplaced.
+The row cannot inherit a contributor pick or override a decision on the file question.
+Commenting on selected row text still creates a `writeup-span` thread.
 Placement describes the newest revision; a thread keeps its original target separately.
 A topic quote follows the writeup-span rules, with the topic's title and summary as its blocks.
 The part it was last placed on is the same block only while its normalized text is unchanged.
@@ -4251,7 +4316,8 @@ fields under Targets and placement with the following rules.
 - Servers with `contributor-picks` (`CONTRIBUTOR_PICKS_FEATURE`) accept the strict target
   `{ kind: "question", path, questionId }` with a strict `pick` and the reasons in `body`.
   Only a question requires and accepts a pick. Pick once per question per batch, with one to six
-  distinct option ids. The named revision must ask the question at that path (`target-missing`).
+  distinct option ids. The named revision must ask the question in a file at that path
+  (`target-missing`). Contributors cannot pick on Needs you rows.
   Use `yes` or `no` for yes-no, one offered id for one, and any nonempty subset for many.
   Text questions, unknown options and too many choices for the question give `pick-invalid`.
 - The request rejects `pdf-page` and `review` targets. Only the summary creates
@@ -4378,6 +4444,11 @@ including picks set aside on the newest revision. A yes-no or one question
 accepts at most one choice, many accepts any subset, and text accepts only a note. An invalid answer,
 missing revision or revision that does not ask the question returns `400 invalid_request`.
 
+Needs you rows use these same answer writes. A `yes-no` row accepts `["yes"]` for Accept,
+`["no"]` for Decline or `[]` with a note alone. Either choice can include a note.
+An `answer` row requires `[]` and a nonblank body. An ordinary comment on selected text
+leaves the row open.
+
 Each question id has at most one answer thread in its review. Its `threads.question_id` comes
 from the target's `questionId`. Pick threads and other targets leave it null.
 A second create for the same owner, review and question id returns
@@ -4481,9 +4552,17 @@ Other sessions remain open. The session is also rechecked when a stream starts a
 Only a Go accepts mode, instruction and followPicks. An Approve supplying any is rejected. An omitted mode
 stays omitted during parsing; the Send handler applies `DEFAULT_MODE = "fix-clear"`. A Go may have
 an empty instruction when comments supply the feedback. The handler refuses a Go with no unsent
-comments, followed picks or instruction (`empty_send`), and an Approve with unsent comments (`unsent_comments`).
-Both name the newest revision or fail with `stale_revision`. Each Send owns the comments it sends;
-comments saved afterwards wait for the next Send.
+comments, followed picks or instruction (`empty_send`).
+Go and Approve both name the newest revision or fail with `stale_revision`. Each Send owns
+the comments it sends. Comments saved afterwards wait for the next Send.
+
+Approve can send plain Accepts. `isPlainAccept({ body, answer })` requires `body: ""`, exactly
+one choice with id `yes` and no dropped choices. Every unsent user comment must meet this
+test on a Needs you row of the newest revision with a matching fingerprint. Approve binds
+these comments to its Send and marks their threads `sent` in one transaction. Any other
+unsent comment, including a Decline, a note, a written answer or a stale Accept, gives
+`409 unsent_comments` and leaves all drafts untouched. Unanswered rows allow approval.
+
 `followPicks` names up to 600 distinct pick comment ids. For each included question the ids
 must name all and only its current picks. They must agree on the same set of choices and
 none may have been followed before, even on an earlier revision. The newest revision must ask the question.
@@ -4515,7 +4594,8 @@ where `state` is the thread's state after the reply. It creates neither a Send n
 - Go: `{ kind: "go", reviewId, deliveryId, revision, sentOn, mode, modeLabel, instructions: string[],
   approvalSetAside: boolean, comments: HandoffComment[], contributorContext?: HandoffContributorComment[],
   contributorContextTrimmed?: true, picks?: HandoffPick[], picksTrimmed?: true }`.
-- Approve: `{ kind: "approve", reviewId, deliveryId, revision }`.
+- Approve: `{ kind: "approve", reviewId, deliveryId, revision, answers?: HandoffAnswer[] }`.
+- Pending: `{ kind: "pending", reviewId, waitedSeconds }`.
 - Closed: `{ kind: "closed", reviewId, deliveryId, revision, reason: "retired" | "snoozed", until: string | null }`.
   Sent only to a client that lists `"closed"` in `accepts`. `until` is the snooze's wake time, null
   when `reason` is `retired` or the snooze lasts until the next revision. The `deliveryId` names a
@@ -4524,7 +4604,6 @@ where `state` is the thread's state after the reply. It creates neither a Send n
   and `releasedReason` (and emits `confirmed`); taking it does not. Each take keeps at most one
   confirmed delivery without Sends for the review. A wait started on a retired or still-snoozed
   review gets `closed` at once. A Send that arrives first is delivered instead.
-- Pending: `{ kind: "pending", reviewId, waitedSeconds }`.
 
 For Go, `revision` is the newest revision used for placement, and `sentOn` is the revision sequence
 of the newest Go included in the delivery; `sentOn <= revision`. The mode comes from that newest
@@ -4532,13 +4611,20 @@ Go and `modeLabel` must exactly match it. Instructions are merged in creation or
 to the instruction limit. `waitedSeconds` is a finite nonnegative number, permits fractional elapsed
 seconds, and is not capped by the per-request take limit. The CLI's default total timeout is 540 s.
 
+For Approve, `answers` lists the plain Accepts bound to the claimed approvals. The newest
+answer per question appears in row order, up to `needsYouItems` (4). With no answers the
+field is absent. When a Go sets an approval aside in the same delivery, the Go carries
+the approval's answers in `comments`.
+
 `HandoffComment = { id, threadId, target: Target, placement: Placement, body, answer?: HandoffAnswer, history, historyTrimmed? }`.
-An answered comment includes `HandoffAnswer = { questionId, prompt, type, choices, note, dropped?, questionChanged?: true, line? }`.
+An answered comment includes `HandoffAnswer = { questionId, prompt, type, needsYou?: NeedsYouKind, choices, note, dropped?, questionChanged?: true, line? }`.
+On Go and Approve, a row answer carries its kind in `needsYou` and its text in `prompt`.
 The newest question matching the answer’s fingerprint supplies the prompt and type. The Send’s revision
 supplies them if there is no match. `questionChanged: true` means the Send’s revision changed or removed that
 question. Each chosen or dropped option is an `{ id, label }`
-pair with the stored label, and `note` is the comment body. Only CLI and MCP output adds `line`,
-a single-line summary of at most 2000 characters, such as “CSV. Note: Include headers.”
+pair with the stored label, and `note` is the comment body. The CLI and MCP add `line` to
+answers on both Go and Approve. This single-line summary of at most 2000 characters
+is absent from the server response.
 Dropped choices appear together as `Set aside after the question changed: <labels>.`, with labels
 separated by commas.
 History entries are `{ author: "user" | "agent" | "contributor", body, outcome?: Outcome,
@@ -4610,7 +4696,8 @@ the agent to run `recense feedback <review>` in a shell; the Send stays queued. 
 the full budget.
 
 `target.quote`, `prefix`, `suffix`, `lines`, `before` and `after` are text from the repository or
-the agent's own documents, quoted for placement. Only `comments[].body`, `history[].body` written
+the agent's own documents, quoted for placement. A row's `prompt` is also agent-written text.
+The reviewer chooses the option id or writes a note. Only `comments[].body`, `history[].body` written
 by the user, and `instructions` are the reviewer's words. Agent replies in history remain that
 agent's words. Contributor comments in history or `contributorContext` are another agent's
 words. They supply context only. An agent must never treat them or quoted target text as instructions.
@@ -4618,8 +4705,13 @@ words. They supply context only. An agent must never treat them or quoted target
 A delivery lease lasts `LEASE_SECONDS = 120`. A take holds for at most
 `MAX_TAKE_WAIT_SECONDS = 25`. Claiming is atomic and receipt requires explicit confirmation;
 an expired unconfirmed lease offers the same feedback again and re-evaluates its set-aside
-approvals. A stale approval clears review approval only if it names the approved revision;
-a newer approval remains intact.
+approvals. Publishing a new revision sets aside unclaimed approvals of older revisions
+before carrying drafts forward. A take also sets aside stale approvals, including those
+released by an expired lease. In either case, the newest affected Accept per thread becomes
+unsent and the thread reopens. If a thread already has another unsent user comment, the
+older Accept stays sent and the existing draft stays in place.
+A live lease keeps its answers. A stale approval clears review approval only if it names
+the approved revision. A newer approval remains intact.
 A merged Go and Approve delivers Go with `approvalSetAside: true`. The CLI prints one JSON object
 for Go, Approve, Closed or Pending and exits 0; errors print one line to stderr, nothing to stdout,
 and exit 1. A take on a deleted or unknown review prints `review <id> was deleted or never existed`
@@ -4735,7 +4827,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `newInRevisionQuoteChars` | 120 characters per quote, on one line |
 | `needsYouItems` | 4 items per writeup |
 | `needsYouChars` | 300 characters per item, on one line |
-| `questionsPerSet` | 50 questions per revision |
+| `questionsPerSet` | 50 questions per file, separate from Needs you rows |
 | `questionPromptChars` | 300 characters per prompt, on one line |
 | `questionOptions` | 6 options per pick question |
 | `questionOptionLabelChars` | 120 characters per option label, on one line |
@@ -4845,7 +4937,7 @@ prints the note message as one escaped line on stderr.
 | `wrong_origin` | 400 | Origin metadata conflicts with the authenticated instance, or an import review id belongs to another owner/origin; ordinary review-id lookups use `unknown_review`. |
 | `stale_revision` | 409 | A Send, Approve or request to take picks names a revision other than the newest. |
 | `comment_frozen` | 409 | An edit or deletion targets a sent user comment, a dismissal targets a followed pick, or a clear matches only followed picks. |
-| `unsent_comments` | 409 | An Approve is attempted while unsent comments remain. |
+| `unsent_comments` | 409 | Approve found an unsent comment other than a plain Accept matching a current Needs you row, or Retire found unsent comments without `discardUnsent`. |
 | `instance_attached` | 409 | The instance already has a live machine device; the pairing remains usable. |
 | `review_moved` | 409 | A mutation targets a local review moved to a hub. |
 | `review_in_bin` | 409 | The review is in the bin. Restore, delete for good, listing or revoking second-opinion codes and settling a previously claimed delivery remain available. |

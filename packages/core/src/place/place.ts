@@ -1,4 +1,4 @@
-import type { Placement, PlacementLocation, Target, TopicPart } from "@recense/contract";
+import { NEEDS_YOU_PATH, type Placement, type PlacementLocation, type Target, type TopicPart } from "@recense/contract";
 import type { Block } from "../render/blocks.ts";
 import { normalizeText } from "../render/normalize.ts";
 import { placeHtmlSpan } from "./html.ts";
@@ -31,7 +31,10 @@ export function placeThread(target: Target, ctx: PlaceContext): Placement {
   switch (target.kind) {
     case "question": {
       const path = ctx.questions?.get(target.questionId);
-      return path ? { status: "placed", location: { ...target, path } } : { status: "unplaced", reason: "block-gone" };
+      // A file can be renamed, but a row cannot replace a file question or its picks.
+      if (!path || (path === NEEDS_YOU_PATH) !== (target.path === NEEDS_YOU_PATH))
+        return { status: "unplaced", reason: "block-gone" };
+      return { status: "placed", location: { ...target, path } };
     }
     case "review":
       return { status: "placed", location: { kind: "review" } };
