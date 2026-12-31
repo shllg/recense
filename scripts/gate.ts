@@ -16,8 +16,10 @@ const boxCheck: Command = { step: "bin/box", argv: ["bin/box", "--check"] };
 
 function withBoxHead(command: Command, head?: string, main?: string): Command {
   if (head === undefined || command.argv[0] !== "bin/box" || command.argv[1] !== "env") return command;
+  // Without a packed base the box has nothing to compare with, so it runs every Vitest file.
+  const rest = command.argv.slice(2).filter((arg) => main !== undefined || !arg.startsWith("RECENSE_GATE_CHANGED="));
   const ids = [`RECENSE_GATE_HEAD=${head}`, ...(main === undefined ? [] : [`RECENSE_GATE_MAIN=${main}`])];
-  return { ...command, argv: ["bin/box", "env", ...ids, ...command.argv.slice(2)] };
+  return { ...command, argv: ["bin/box", "env", ...ids, ...rest] };
 }
 
 export function parseArgs(argv: string[]): Options {
@@ -37,7 +39,7 @@ export function commandPlan(mode: Options["mode"], options: {
   if (mode === "heavy") {
     const install: Command = { step: "install", argv: ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"] };
     const vitest: Command["argv"] = ["pnpm", "exec", "vitest", "run"];
-    if (options.base) vitest.push("--changed", options.base);
+    if (options.base) vitest.push(`--changed=${options.base}`);
     const stages = options.quick
       ? [{ step: "vitest", argv: vitest }, verify("verify:harness")]
       : ["verify:test", "verify:build", "verify:harness"].map(verify);
@@ -170,8 +172,20 @@ function entry(path: string): Entry {
   return "other";
 }
 
-export function writeHeadPack(cwd: string, head: string, main?: string): void {
-  if (!validSha(head) || (main !== undefined && !validSha(main))) throw new Error("packing HEAD requires a full Git commit id");
+// Only a base that HEAD builds on and main already holds may send its tree to a box.
+function publishedBase(cwd: string, head: string, base: string): boolean {
+  const run = (...args: string[]) => spawnSync("git", ["--no-replace-objects", ...args], {
+    cwd, env: { ...process.env, GIT_GRAFT_FILE: "/dev/null/recense-no-grafts" }, stdio: "ignore",
+  }).status;
+  const origin = "refs/remotes/origin/main";
+  const main = run("show-ref", "--exists", origin) === 2 ? "refs/heads/main" : origin;
+  return run("merge-base", "--is-ancestor", base, head) === 0 && run("merge-base", "--is-ancestor", base, main) === 0;
+}
+
+/** Writes .gate/head.pack and returns the base it packed with HEAD, if any. */
+export function writeHeadPack(cwd: string, head: string, base?: string): string | undefined {
+  if (!validSha(head) || (base !== undefined && !validSha(base))) throw new Error("packing HEAD requires a full Git commit id");
+  const main = base !== undefined && publishedBase(cwd, head, base) ? base : undefined;
   const dir = join(cwd, ".gate");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (entry(dir) !== "directory") throw new Error(".gate must be a directory in the checkout");
@@ -205,6 +219,7 @@ export function writeHeadPack(cwd: string, head: string, main?: string): void {
   } finally {
     rmSync(temp, { force: true });
   }
+  return main;
 }
 
 function workTreeGitDir(): string | undefined {
@@ -424,8 +439,10 @@ function heavy(quick: boolean): number {
   let code = 1;
   let result = "green";
   try {
+    const changed = process.env.RECENSE_GATE_CHANGED;
+    if (changed !== undefined && !validSha(changed)) throw new Error("RECENSE_GATE_CHANGED must be a full commit id");
     const checkout = prepareCheckout();
-    const plan = commandPlan("heavy", { checkout, quick, base: process.env.RECENSE_GATE_CHANGED,
+    const plan = commandPlan("heavy", { checkout, quick, base: changed,
       workers: process.env.RECENSE_TEST_WORKERS });
     for (const command of plan) {
       step = command.step;
@@ -587,7 +604,7 @@ async function main(options: Options): Promise<number> {
               // Without a merge base here, check:bundle fails on the box with the same message.
             }
           }
-          writeHeadPack(process.cwd(), head, main);
+          main = writeHeadPack(process.cwd(), head, main);
           local = false;
         }
       } else if (step === "bin/box") {

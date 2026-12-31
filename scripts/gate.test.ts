@@ -81,7 +81,7 @@ test("quick keeps static here and dispatches its tests with the base Vitest comp
       ["bin/box", "--check"], ["bin/box", "env", `RECENSE_HARNESS=${harness[0]}`,
         ...(base ? [`RECENSE_GATE_CHANGED=${base}`] : []), "node", "scripts/gate.ts", "--heavy", "--quick"]]);
     assert.deepEqual(commandPlan("heavy", { checkout: "worktree", quick: true, base }).map((step) => step.argv),
-      [["pnpm", "exec", "vitest", "run", ...(base ? ["--changed", base] : [])], ["pnpm", "verify:harness"]]);
+      [["pnpm", "exec", "vitest", "run", ...(base ? [`--changed=${base}`] : [])], ["pnpm", "verify:harness"]]);
   }
 });
 
@@ -196,7 +196,7 @@ test("quick writes a receipt, uses it on a clean tree and ignores it when forced
   const first = gate.run(["--quick"]);
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout.trimEnd(), /gate: green quick 1111111 in \d+m\d+s$/);
-  assert.deepEqual(gate.steps(), ["verify:static ", "check:budget ", `exec vitest run --changed ${head} bin/lib/wt/hygiene.test.ts,scripts/polling-waits.test.ts`,
+  assert.deepEqual(gate.steps(), ["verify:static ", "check:budget ", `exec vitest run --changed=${head} bin/lib/wt/hygiene.test.ts,scripts/polling-waits.test.ts`,
     "verify:harness bin/lib/wt/hygiene.test.ts,scripts/polling-waits.test.ts"]);
   const cached = JSON.parse(readFileSync(gate.receiptPath, "utf8"));
   assert(covers(cached, before, "quick", false, cached.harness, head));
@@ -367,6 +367,39 @@ test("a box copy finds the same merge base with main as the checkout it came fro
     assert.throws(() => copy.git("cat-file", "-e", `${old}^{tree}`));
     assert.throws(() => copy.git("cat-file", "-e", git("rev-parse", "main")));
   }
+});
+
+test("the pack takes a base only when HEAD builds on it and main already holds it", (t) => {
+  const gate = dispatcherFixture(t);
+  const head = gate.git("rev-parse", "HEAD").trim(), parent = gate.git("rev-parse", "HEAD~1").trim();
+  const side = gate.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
+    "commit-tree", "-p", parent, "-m", "side", `${parent}^{tree}`).trim();
+  assert.equal(writeHeadPack(gate.cwd, head, parent), undefined, "no main ref");
+  gate.git("update-ref", "refs/heads/main", head);
+  assert.equal(writeHeadPack(gate.cwd, head, parent), parent);
+  assert.equal(writeHeadPack(gate.cwd, head, side), undefined, "not an ancestor of HEAD");
+  gate.git("update-ref", "refs/remotes/origin/main", parent);
+  assert.equal(writeHeadPack(gate.cwd, head, parent), parent);
+  assert.equal(writeHeadPack(gate.cwd, head, head), undefined, "only local main holds it");
+});
+
+test("a quick gate whose base main does not hold sends HEAD alone", (t) => {
+  const gate = dispatcherFixture(t);
+  const head = gate.git("rev-parse", "HEAD").trim();
+  gate.git("update-ref", "refs/remotes/origin/main", gate.git("rev-parse", "HEAD~1").trim());
+  const sent = gate.run(["--quick", "--force"], { RECENSE_GATE_BASE: head, RECENSE_HARNESS: "all" });
+  assert.equal(sent.status, 0, sent.stderr);
+  const argv = readFileSync(join(gate.cwd, ".wt/box-argv"), "utf8");
+  assert(argv.includes(`RECENSE_GATE_HEAD=${head}\n`));
+  assert.doesNotMatch(argv, /RECENSE_GATE_(MAIN|CHANGED)=/);
+});
+
+test("heavy refuses a Vitest base that is not a commit id before any stage", (t) => {
+  const gate = fixture(t);
+  const result = gate.run(["--heavy", "--quick"], { RECENSE_GATE_CHANGED: "--reporter=verbose" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /RECENSE_GATE_CHANGED must be a full commit id/);
+  assert(!existsSync(join(gate.cwd, "steps")));
 });
 
 test("a box copy stops before install for a missing or invalid id, unusable pack or absent commit", (t) => {
@@ -794,7 +827,7 @@ test("a changed merge base reruns a clean quick gate and records the new base", 
   const result = gate.run(["--quick"], { BASE_ID: tree });
   assert.equal(result.status, 0);
   assert(!result.stdout.includes("green on record"));
-  assert(gate.steps().some((row) => row.startsWith(`exec vitest run --changed ${tree} `)));
+  assert(gate.steps().some((row) => row.startsWith(`exec vitest run --changed=${tree} `)));
   assert.equal(JSON.parse(readFileSync(gate.receiptPath, "utf8")).base, tree);
 });
 

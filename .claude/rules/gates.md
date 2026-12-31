@@ -36,9 +36,13 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 - `bin/box --check` exits 0 only when `box` is on PATH and `~/.config/box/recense.conf` exists.
   `RECENSE_BOX=0` turns the box off.
 - What leaves this machine: the worktree's files minus `BOX_SYNC_EXCLUDE` in `.box.conf`, and
-  `.gate/head.pack`: HEAD's commit and tree, plus the commits back to the merge base with
-  `origin/main` (or `main`), their parents and that base's tree, so `check:bundle` compares on the
-  box as it does here. `.box.conf` empties `BOX_UPLOAD`. The gate runs
+  `.gate/head.pack`: HEAD's commit and tree, plus a base commit's whole tree and the commits from it
+  to HEAD and their parents, with their messages and author and committer names and emails.
+  `check:public` in `verify:static` checks the files, messages and identities before dispatch. The
+  full gate's base is the merge base with `origin/main` (or `main`); the quick gate's comes from
+  `harness.mergeBase`, which takes the newer of the two and honours `RECENSE_GATE_BASE`. A base that
+  HEAD does not build on, or that `origin/main` (without it, `main`) does not hold, is not sent, and
+  the box runs every Vitest file. `.box.conf` empties `BOX_UPLOAD`. The gate runs
   here instead when the tree has uncommitted changes, a tracked file is marked assume-unchanged or
   skip-worktree, an ignored file would go along, sits under `plugin/` or has a name that is not
   valid UTF-8, the main checkout has a `.env` or `.env.local`, which the dispatcher uploads, or
@@ -70,6 +74,9 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 
 ## A red gate
 
+- The box refused the run (the red step names its reason): wait about five minutes and run the gate
+  once more. Still refused: run `<main>/bin/wt notify blocked` with the reason. It is no test
+  failure, so do not debug it, and never run the tests here instead.
 - Fix a failure in what the change touches at its root cause.
 - A timeout in a file the change does not touch: run that file alone
   (`pnpm exec vitest run <file>`, or `node --test <file>` for a harness file under `scripts/` or
