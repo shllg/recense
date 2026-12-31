@@ -465,14 +465,17 @@ function skipFix(reason: string): string {
   return "fix .box.conf or the checkout";
 }
 
+// Ending a box or rebuilding the shared image can hurt others, so the owner decides.
+const ownerStep = "run <main>/bin/wt notify blocked with this reason";
+
 // What to do about a box that could not set up its copy.
 function setupFix(reason: string): string {
   if (reason.endsWith("head.pack must be a regular file")) {
     return 'set BOX_SYNC_KEEP_IGNORED=".gate/head.pack" in ~/.config/box/recense.conf';
   }
-  if (reason.includes("refusing to replace .git")) return "end that box (box list, box kill <id>) and rerun";
+  if (reason.includes("refusing to replace .git")) return ownerStep;
   if (reason.includes("box ran the command in this checkout")) return "see box status";
-  if (reason === "pnpm missing") return "rebuild the box image (box image)";
+  if (reason === "pnpm missing") return ownerStep;
   return "fix the error above and rerun";
 }
 

@@ -1018,7 +1018,7 @@ test("a refused box snapshot is preserved and makes the full gate red", (t) => {
   const reason = "prepare: refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD";
   assert.equal(result.status, 1, result.stderr);
   assert(result.stdout.split("\n").some((line) => /^gate-heavy: \S+ unavailable /.test(line) && line.endsWith(reason)));
-  assert(result.stderr.includes(`gate: the box could not set up its copy (${reason}); no tests run here, end that box (box list, box kill <id>) and rerun`));
+  assert(result.stderr.includes(`gate: the box could not set up its copy (${reason}); no tests run here, run <main>/bin/wt notify blocked with this reason`));
   assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\n$/);
   assert.deepEqual(gate.steps().map((step) => step.split(" ")[0]), ["verify:static", "probe"]);
   assert.deepEqual(copy.steps(), previousSteps);
