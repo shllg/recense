@@ -535,13 +535,18 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
   const child = spawn("bin/box", ["env", `RECENSE_GATE_NONCE=${nonce}`, ...command.argv.slice(2)], {
     stdio: ["inherit", "pipe", local ? "inherit" : "pipe"], env,
   });
-  // The box says why on stderr: box-aws names the cause, and box's own line is the fallback.
-  const said: { "box-aws"?: string; box?: string } = {};
+  // The box says why on stderr. Its refusal line wins; when that only names box-aws's exit status, the
+  // last box-aws line holds the cause. Progress lines and the routing line are not reasons.
+  const said: { refusal?: string; aws?: string; box?: string } = {};
   if (child.stderr) {
     child.stderr.pipe(process.stderr, { end: false });
     createInterface({ input: child.stderr, crlfDelay: Infinity }).on("line", (line) => {
-      const match = /^(box-aws|box): (.+?)(?:; not running locally)?$/.exec(line.replace(/\p{Cc}/gu, ""));
-      if (match) said[match[1] as keyof typeof said] = match[2];
+      const [, from, text] = /^(box-aws|box): (.+)$/.exec(line.replace(/\p{Cc}/gu, "")) ?? [];
+      if (!text) return;
+      const refusal = /^not running locally \(BOX_NO_LOCAL\): (.+)$|^(.+); not running locally$/.exec(text);
+      if (from === "box-aws") said.aws = text;
+      else if (refusal) said.refusal = refusal[1] ?? refusal[2];
+      else if (!text.startsWith("routing to ")) said.box = text;
     });
   }
   let count = 0;
@@ -562,7 +567,7 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
     });
     child.once("close", (status, signal) => resolve(status ?? (signal ? 128 + constants.signals[signal] : 1)));
   });
-  return { code, result: count === 1 ? result : undefined, refusal: said["box-aws"] ?? said.box };
+  return { code, result: count === 1 ? result : undefined, refusal: said.refusal?.startsWith("no AWS box ") ? said.aws ?? said.refusal : said.refusal ?? said.box };
 }
 
 // A lost session or a final spot reclaim ends a remote run with no result line, or after one with 75 or

@@ -497,8 +497,12 @@ printf '%s\\n' "$@" > .wt/box-argv
 if [ -n "$ONCE" ] && [ -f .wt/once ]; then REPLY=; fi
 if [ -n "$ONCE" ]; then : > .wt/once; fi
 case "$REPLY" in
-  refused) echo "box-aws: the account is at its box limit" >&2
+  refused) echo "box-aws: started i-synthetic (test), waiting for SSH" >&2
+    echo "box-aws: the account is at its box limit" >&2
     echo "box: no AWS box (box-aws exit 69); not running locally" >&2; exit 69;;
+  setup) echo "box-aws: started i-synthetic (test), waiting for SSH" >&2
+    echo "box: routing to 192.0.2.1 — env synthetic command" >&2
+    echo "box: the command did not start on i-synthetic; not running locally" >&2; exit 69;;
   blocked) echo "box: invalid config/recipe: synthetic; not running locally" >&2; exit 69;;
   reclaimed) echo "box: spot box was reclaimed, run again" >&2; exit 75;;
   missing) exit 0;;
@@ -591,7 +595,8 @@ function boxConfig(t: TestContext) {
 
 test("a box that refuses the run makes both gates red with its reason and runs no tests here", (t) => {
   for (const args of [["--force"], ["--quick", "--force"]]) {
-    for (const [reply, reason] of [["refused", "the account is at its box limit"], ["blocked", "invalid config/recipe: synthetic"]] as const) {
+    for (const [reply, reason] of [["refused", "the account is at its box limit"], ["blocked", "invalid config/recipe: synthetic"],
+      ["setup", "the command did not start on i-synthetic"]] as const) {
       const gate = dispatcherFixture(t);
       const result = gate.run(args, { REPLY: reply });
       assert.equal(result.status, 69, result.stderr);
