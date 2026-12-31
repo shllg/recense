@@ -87,10 +87,7 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
   once more. Still refused: run `<main>/bin/wt notify blocked` with the reason. It is no test
   failure, so do not debug it, and never run the tests here instead, with `RECENSE_GATE_LOCAL=1` or otherwise.
 - Fix a failure in what the change touches at its root cause.
-- A timeout or flaky failure in a file the change does not touch: run that file alone on a box, at the
-  same head: `BOX_NO_LOCAL=1 bin/box sh -c 'pnpm install --frozen-lockfile && pnpm exec vitest run <file>'`,
-  with `node --test <file>` for a harness file under `scripts/` or `bin/lib/wt/`. Never run it here. Green
-  alone: run the gate once more. Red alone: it is a real failure; trace it. `not a git repository` means a
-  box without the gate's snapshot: that is no result, so run the gate once more.
+- A timeout or flaky failure in a file the change does not touch: run the gate once more. Never run the
+  file here.
 - A second red gate on one head for the same untouched file: stop, run
   `<main>/bin/wt notify blocked`, and name the file and its error. Never stack reruns.
