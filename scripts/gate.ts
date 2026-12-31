@@ -44,7 +44,7 @@ export function commandPlan(mode: Options["mode"], options: {
       ? [{ step: "vitest", argv: vitest }, verify("verify:harness")]
       : ["verify:test", "verify:build", "verify:harness"].map(verify);
     if (options.checkout !== "plain" && options.checkout !== "snapshot") return stages;
-    // Only a box runs a copy, and one run has the box to itself: use every core unless the caller chose.
+    // Only a box runs a copy: use every core unless the caller chose. box shares a box only at its limit.
     const env = options.workers === undefined ? { RECENSE_TEST_WORKERS: "100%" } : undefined;
     return [install, ...stages.map((stage) => ({ ...stage, env }))];
   }
