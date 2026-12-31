@@ -194,7 +194,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
       {!readOnly && retry && (
         <div role="alert">
           Could not load the latest feedback.{" "}
-          <Button disabled={waiting} onClick={retry}>
+          <Button className={touch} disabled={waiting} onClick={retry}>
             Retry
           </Button>
         </div>
