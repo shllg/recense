@@ -6,6 +6,7 @@ import { constants, devNull } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { mainMergeBase } from "./check-bundle.ts";
+import { checkPublic } from "./check-public.ts";
 import { changedPaths, git, harnessFiles, selectHarness, type HarnessSelection } from "./harness.ts";
 
 const usage = "Usage: pnpm gate [--quick] [--force]\n       node scripts/gate.ts --heavy";
@@ -172,13 +173,18 @@ function entry(path: string): Entry {
   return "other";
 }
 
+// What main holds is public: origin's, or the local branch without it.
+function publicMain(cwd: string): string {
+  const origin = "refs/remotes/origin/main";
+  return spawnSync("git", ["show-ref", "--exists", origin], { cwd, stdio: "ignore" }).status === 2 ? "refs/heads/main" : origin;
+}
+
 // Only a base that HEAD builds on and main already holds may send its tree to a box.
 function publishedBase(cwd: string, head: string, base: string): boolean {
   const run = (...args: string[]) => spawnSync("git", ["--no-replace-objects", ...args], {
     cwd, env: { ...process.env, GIT_GRAFT_FILE: "/dev/null/recense-no-grafts" }, stdio: "ignore",
   }).status;
-  const origin = "refs/remotes/origin/main";
-  const main = run("show-ref", "--exists", origin) === 2 ? "refs/heads/main" : origin;
+  const main = publicMain(cwd);
   return run("merge-base", "--is-ancestor", base, head) === 0 && run("merge-base", "--is-ancestor", base, main) === 0;
 }
 
@@ -186,6 +192,13 @@ function publishedBase(cwd: string, head: string, base: string): boolean {
 export function writeHeadPack(cwd: string, head: string, base?: string): string | undefined {
   if (!validSha(head) || (base !== undefined && !validSha(base))) throw new Error("packing HEAD requires a full Git commit id");
   const main = base !== undefined && publishedBase(cwd, head, base) ? base : undefined;
+  // verify:static and CI leave identities to the push. These commits leave the machine before it.
+  const ref = publicMain(cwd);
+  const known = spawnSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd, stdio: "ignore" }).status === 0;
+  const { hits } = checkPublic({ cwd, commits: known ? `${ref}..${head}` : `${head}^!`, identities: true });
+  if (hits.length) {
+    throw new Error(`${hits.join("\n")}\ngate: check:public refuses commits that would go to a box; fix them. No tests run here`);
+  }
   const dir = join(cwd, ".gate");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (entry(dir) !== "directory") throw new Error(".gate must be a directory in the checkout");

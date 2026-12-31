@@ -385,6 +385,20 @@ test("the pack takes a base only when HEAD builds on it and main already holds i
   assert.equal(writeHeadPack(gate.cwd, head, head), undefined, "only local main holds it");
 });
 
+test("the pack is not written for a commit identity that check:public refuses", (t) => {
+  const gate = dispatcherFixture(t);
+  gate.git("update-ref", "refs/heads/main", "HEAD");
+  const base = gate.git("rev-parse", "HEAD").trim();
+  const email = ["someone", "private.invalid-host.io"].join("@");
+  const head = gate.git("-c", "user.name=Someone", "-c", `user.email=${email}`, "-c", "commit.gpgsign=false",
+    "commit-tree", "-p", base, "-m", "other", `${base}^{tree}`).trim();
+  assert.throws(() => writeHeadPack(gate.cwd, head, base), /author email[\s\S]*No tests run here/);
+  assert(!existsSync(join(gate.cwd, ".gate/head.pack")));
+  // What main holds is public already, so the same commit goes once it is there.
+  gate.git("update-ref", "refs/heads/main", head);
+  assert.equal(writeHeadPack(gate.cwd, head, base), base);
+});
+
 test("a quick gate whose base main does not hold sends HEAD alone", (t) => {
   const gate = dispatcherFixture(t);
   const head = gate.git("rev-parse", "HEAD").trim();
