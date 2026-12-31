@@ -108,9 +108,11 @@ and it refuses while an owner answer waits in recense, also in the main checkout
   Run `<main>/bin/wt notify question`, then ask the owner once, "Merge PR #<n> with this approval, or stop because you sent a later Go?"
   - `Merge` — go on to step 4 and use `--pr <n>` in step 7.
   - `Stop` — stop here.
-- Exit 1 with `not approved: an owner answer is waiting in review <id>`: in the PR's worktree, run
-  "Take the waiting answer" with that id. In the main checkout, run `<main>/bin/wt notify blocked`,
-  report that the answer waits for the PR's worktree to take it, and stop.
+- Exit 1 with `not approved: an owner answer is waiting in review <id>` gives the kind on the next
+  line as `waiting answer: go`, `waiting answer: approve` or `waiting answer: unknown`.
+  In the PR's worktree, run "Take the waiting answer" with that id and kind.
+  In the main checkout, run `<main>/bin/wt notify blocked`, report the review id and kind,
+  say that the answer waits for the PR's worktree to take it, and stop.
 - Exit 1 with `not approved: this commit's diff cannot match a recense revision`: run
   `<main>/bin/wt notify blocked`, report the reason and stop. A new revision cannot match either.
 - Any other exit 1: report the reason. No approval is on record. When `/e-pr-finalize` invoked this skill,
@@ -152,8 +154,16 @@ Otherwise continue where this procedure was called.
 ### Take the waiting answer
 
 Run this procedure only in the PR's worktree. Run "Check saved feedback" first.
+In a fresh session, with no folder passed, go on only when the kind is `approve`.
+A Go carries the owner's feedback. On `go` or `unknown`, take nothing.
+Run `<main>/bin/wt notify blocked` and report the review id and kind. Say that the answer still waits
+in recense and that the hand-off session or `/e-pr-finalize` in this worktree takes it.
+For `unknown`, also say that recense did not report the kind and may need an update.
+Stop in either case.
+
 When `/e-pr-finalize` passed a folder, use it as `<folder>`. The id from the `bin/wt approval` refusal
 must be the review id `/e-pr-finalize` reported with it in this session.
+That flow handles both kinds even when the kind is `unknown`.
 In a fresh session, with no folder passed, take the id only from a hand-off's record.
 `/e-pr-finalize` step 8.3 keeps each hand-off's review id in `review-id.txt` in its folder, and
 nothing else writes that file. Never read a record. For each `<folder>` that "Check saved feedback"
@@ -180,8 +190,9 @@ Check the entries again and read the newly saved file as `recense-feedback` says
   waiting answer that the take did not return, and stop.
 - On `closed`, report and record it as `recense-feedback` says and stop the whole flow.
 - On `go`, hand the review id and folder back to `/e-pr-finalize` for step 9 and stop.
-  In a fresh session, act on nothing: run `<main>/bin/wt notify blocked`, report the review id and
-  `<folder>`, say that the Go is saved there unhandled, and leave its handling to the owner; then stop.
+  In a fresh session, this happens only if the owner sent the Go after the kind check.
+  Act on nothing. Run `<main>/bin/wt notify blocked`, report the review id and `<folder>`,
+  say that the Go is saved there unhandled, leave its handling to the owner and stop.
 - On an `approve` whose `deliveryId` is absent from `handled.txt`: when `/e-pr-finalize` passed the folder, hand the review id and folder back to it and stop.
   In a fresh session, go on as the hand-off would: report the approved revision, append its
   `deliveryId` to that folder's `handled.txt` as `recense-feedback` says, and restart at step 1.
@@ -232,7 +243,8 @@ newer main without a rebase.
       Check that `headRefOid` still equals the rebased head.
       Rerun `<main>/bin/wt approval --onto origin/main --head <approved head>`. It must still exit 0.
       Then, in the PR's worktree, run "Check saved feedback".
-      On exit 1 with `not approved: an owner answer is waiting in review <id>`, run "Take the waiting answer" with that id.
+      On exit 1 with `not approved: an owner answer is waiting in review <id>`, run
+      "Take the waiting answer" with that id and kind.
       On any other exit 1, run `<main>/bin/wt notify blocked`, report that the earlier approval is no longer on record, and stop.
       A later run restarts at step 1.
       On exit 2 or 69, run `<main>/bin/wt notify blocked`, report the message and stop.

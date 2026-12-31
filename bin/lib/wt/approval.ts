@@ -148,8 +148,11 @@ interface Revision {
   head: string | null;
 }
 
+type AnswerKind = "go" | "approve";
+
 interface Review {
   answerWaiting?: boolean | null;
+  answerKind?: AnswerKind | null;
   id: string;
   state: string;
   branch: string | null;
@@ -212,6 +215,10 @@ function isReview(value: unknown): value is Review {
     (value.branch === null || typeof value.branch === "string") &&
     typeof value.state === "string" &&
     (!("answerWaiting" in value) || value.answerWaiting === null || typeof value.answerWaiting === "boolean") &&
+    (!("answerKind" in value) ||
+      value.answerKind === null ||
+      value.answerKind === "go" ||
+      value.answerKind === "approve") &&
     isRevision(value.newest) &&
     isRevision(value.approved)
   );
@@ -232,9 +239,9 @@ function parseReviews(stdout: string): Review[] {
   return list.items;
 }
 
-type Approval =
-  | { ok: true; reviewId: string; revision: number; hashOnlyNewPaths: string[] }
-  | { ok: false; reason: string };
+type Refusal = { ok: false; reason: string; waitingAnswer?: AnswerKind | "unknown" };
+
+type Approval = { ok: true; reviewId: string; revision: number; hashOnlyNewPaths: string[] } | Refusal;
 
 function unreportedReview(id: string): WtError {
   return new WtError(
@@ -302,7 +309,7 @@ function branchReviews(repo: Repo, branch: string, sha: string) {
   return { matches, onBranch, candidates };
 }
 
-type AnswerCheck = { ok: true } | { ok: false; reason: string };
+type AnswerCheck = { ok: true } | Refusal;
 
 function checkWaitingAnswer(
   { onBranch, candidates }: ReturnType<typeof branchReviews>,
@@ -319,7 +326,13 @@ function checkWaitingAnswer(
     );
   }
   const waiting = candidates.find((r) => r.answerWaiting) ?? onBranch.find((r) => r.answerWaiting);
-  if (waiting) return { ok: false, reason: `an owner answer is waiting in review ${waiting.id}` };
+  if (waiting) {
+    return {
+      ok: false,
+      reason: `an owner answer is waiting in review ${waiting.id}`,
+      waitingAnswer: waiting.answerKind ?? "unknown",
+    };
+  }
   const unknownWaiting = onBranch.find((r) => r.answerWaiting === null);
   if (unknownWaiting) throw unreportedReview(unknownWaiting.id);
   return { ok: true };
@@ -443,6 +456,7 @@ export const commands: CommandTable = {
     const result = readApproval(repo, branch, sha, onto);
     if (!result.ok) {
       process.stdout.write(`not approved: ${result.reason}\n`);
+      if (result.waitingAnswer) process.stdout.write(`waiting answer: ${result.waitingAnswer}\n`);
       return 1;
     }
     reportHashOnlySides(result.hashOnlyNewPaths);

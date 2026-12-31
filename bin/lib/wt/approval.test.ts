@@ -156,19 +156,24 @@ test("the review digest rejects failed Git reads and malformed raw or batch outp
     }
   }));
 
-test("approval refuses a waiting answer on the branch, preferring the candidate's id", () =>
+test("approval refuses a waiting answer on the branch, preferring the candidate's id and kind", () =>
   scenario((env, repo) => {
-    const other = { ...published, id: anotherId, answerWaiting: true };
+    const other = { ...published, id: anotherId, answerWaiting: true, answerKind: "go" };
     installFakeRecense(env, sha, [other]);
     assert.deepEqual(readApproval(repo, branch, sha, "origin/main"), {
       ok: false,
       reason: `an owner answer is waiting in review ${other.id}`,
+      waitingAnswer: "go",
     });
     for (const answerWaiting of [false, true]) {
-      installFakeRecense(env, sha, [other, { ...approved, answerWaiting }]);
+      installFakeRecense(env, sha, [
+        other,
+        { ...approved, answerWaiting, answerKind: answerWaiting ? "approve" : null },
+      ]);
       assert.deepEqual(readApproval(repo, branch, sha, "origin/main"), {
         ok: false,
         reason: `an owner answer is waiting in review ${answerWaiting ? approved.id : other.id}`,
+        waitingAnswer: answerWaiting ? "approve" : "go",
       });
     }
   }));
@@ -202,7 +207,11 @@ test("approval requires the waiting state on every matching branch review and th
         message: `recense did not report the approved diff or a waiting answer for review ${anotherId}: its server or hub predates 0.20.0, or this is a local copy of a review that moved to a hub. Update recense, or check the review on its hub.`,
       });
       installFakeRecense(env, sha, [item, waiting]);
-      assert.deepEqual(lookup(), { ok: false, reason: `an owner answer is waiting in review ${waiting.id}` });
+      assert.deepEqual(lookup(), {
+        ok: false,
+        reason: `an owner answer is waiting in review ${waiting.id}`,
+        waitingAnswer: "unknown",
+      });
     }
   }));
 
@@ -218,7 +227,11 @@ test("the approval recheck needs the waiting state on the matching branch and he
     assert.deepEqual(recheck(), { ok: true });
     const other = { ...published, id: anotherId };
     installFakeRecense(env, sha, [{ ...other, answerWaiting: true }]);
-    assert.deepEqual(recheck(), { ok: false, reason: `an owner answer is waiting in review ${anotherId}` });
+    assert.deepEqual(recheck(), {
+      ok: false,
+      reason: `an owner answer is waiting in review ${anotherId}`,
+      waitingAnswer: "unknown",
+    });
     installFakeRecense(env, sha, [{ ...other, answerWaiting: null }]);
     assert.throws(recheck, {
       code: 69,
@@ -719,6 +732,8 @@ test("approval rejects malformed JSON and a malformed row even after a valid app
       { ...approved, state: null },
       { ...approved, answerWaiting: 1 },
       { ...approved, answerWaiting: "false" },
+      { ...approved, answerKind: "unknown" },
+      { ...approved, answerKind: false },
       ...["approved", "newest"].flatMap((key) =>
         [
           false,
@@ -1017,14 +1032,18 @@ test("approval in the main checkout requires and checks the given branch and hea
       stdout: "not approved: the review of this commit names another branch\n",
       stderr: "",
     });
-    for (const answerWaiting of [true, false]) {
-      installFakeRecense(env, head, [
-        { ...item, answerWaiting },
-        { ...item, id: anotherId, state: "open", approved: null, answerWaiting: true },
-      ]);
+    const other = { ...item, id: anotherId, state: "open", approved: null, answerWaiting: true, answerKind: "go" };
+    const waiting = { ...item, answerWaiting: true };
+    for (const [review, id, kind] of [
+      [item, anotherId, "go"],
+      [{ ...waiting, answerKind: "approve" }, item.id, "approve"],
+      [waiting, item.id, "unknown"],
+      [{ ...waiting, answerKind: null }, item.id, "unknown"],
+    ] as const) {
+      installFakeRecense(env, head, [other, review]);
       assert.deepEqual(await query(...args), {
         code: 1,
-        stdout: `not approved: an owner answer is waiting in review ${answerWaiting ? item.id : anotherId}\n`,
+        stdout: `not approved: an owner answer is waiting in review ${id}\nwaiting answer: ${kind}\n`,
         stderr: "",
       });
     }
