@@ -41,7 +41,8 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
   forces a local run: an owner-only switch, which agents never set.
 - What leaves this machine: the worktree's files minus `BOX_SYNC_EXCLUDE` in `.box.conf`, and
   `.gate/head.pack`: HEAD's commit and tree, plus a base commit's whole tree and the commits from it
-  to HEAD and their parents, with their messages and author and committer names and emails.
+  to HEAD and their parents, with their messages and author and committer names and emails. The worktree's folder name, which comes
+  from the branch name, goes along.
   `check:public` in `verify:static` checks the files and messages before dispatch. The sent
   commits that main does not hold also pass a push's checks before the pack is written: their names and
   emails, no history overrides, only a global or system git identity, and the private terms list. The full gate's base is the merge base with `origin/main` (or `main`); the quick gate's comes from
