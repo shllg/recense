@@ -19,7 +19,7 @@ import { composeRenames, decodeText, type PlaceContext } from "@recense/core";
 import { and, desc, eq, isNull, ne } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import { writeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
-import { pruneDraftChoices, releaseStaleApprovals } from "../../db/repo/questions.ts";
+import { pruneDraftChoices } from "../../db/repo/questions.ts";
 import { DuplicateReviewKeyError } from "../../db/repo/reviews.ts";
 import {
   agentNotes,
@@ -39,6 +39,7 @@ import {
 } from "../../db/schema.ts";
 import type { BlobStore } from "../../store/blobs.ts";
 import { ApiError } from "../http/errors.ts";
+import { releaseStaleApprovals } from "../mailbox/take.ts";
 import { yieldToLoop } from "../pacing.ts";
 import { changeWork, insertChangedBlocks } from "./changed.ts";
 import { countDiffFiles } from "./counts.ts";

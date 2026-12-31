@@ -6,10 +6,10 @@ import {
   restoreAnswerChoices,
   type StoredAnswer,
 } from "@recense/contract";
-import { and, desc, eq, isNotNull, isNull, ne, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Queries } from "../client.ts";
-import { comments, questionSets, revisionQuestions, revisions, sends, threads } from "../schema.ts";
+import { comments, questionSets, revisionQuestions, revisions, threads } from "../schema.ts";
 import { newestRevision } from "./thread-access.ts";
 
 export async function placementQuestions(ownerId: string, q: Queries, revisionId: string) {
@@ -29,10 +29,11 @@ export async function placementQuestions(ownerId: string, q: Queries, revisionId
   return paths;
 }
 
+const threadRow = sql`rq.owner_id=threads.owner_id and rq.review_id=threads.review_id and rq.revision_id=threads.created_revision_id`;
 // The id is derived from the exact text, so the creation revision also labels a removed row.
-export const needsYouText = sql<string | null>`(select rq.prompt from revision_questions rq
-  where rq.owner_id=threads.owner_id and rq.review_id=threads.review_id and rq.revision_id=threads.created_revision_id
-    and rq.question_id=threads.question_id and rq.needs_you is not null)`;
+export const needsYouText = sql<
+  string | null
+>`(select rq.prompt from revision_questions rq where ${threadRow} and rq.question_id=threads.question_id and rq.needs_you is not null)`;
 
 function findQuestion(ownerId: string, q: Queries, reviewId: string, questionId: string, version: SQL) {
   return q
@@ -176,60 +177,6 @@ export function readHandoffAnswers(ownerId: string, q: Queries, reviewId: string
     }
     return { questionId, ...question, ...publicAnswer(stored), note };
   };
-}
-
-/** Run after releasing expired leases on take, or before carrying drafts on publish. */
-export async function releaseStaleApprovals(
-  ownerId: string,
-  q: Queries,
-  reviewId: string,
-  newestId: string,
-  now: number,
-) {
-  const stale = await q
-    .update(sends)
-    .set({ setAsideAt: now })
-    .where(
-      and(
-        eq(sends.ownerId, ownerId),
-        eq(sends.reviewId, reviewId),
-        eq(sends.kind, "approve"),
-        ne(sends.revisionId, newestId),
-        isNull(sends.deliveryId),
-        isNull(sends.setAsideAt),
-      ),
-    )
-    .returning({ id: sends.id, revisionId: sends.revisionId });
-  if (!stale.length) return { stale, released: false };
-  // Several approvals can answer the same row. Restore only the last answer and never replace a newer draft.
-  const released = await q
-    .update(comments)
-    .set({ sendId: null })
-    .where(
-      and(
-        eq(comments.ownerId, ownerId),
-        eq(comments.reviewId, reviewId),
-        sql`comments.rowid in (select max(c.rowid) from comments c
-        where c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.author = 'user' and c.answer is not null
-          and c.send_id in (select value from json_each(${JSON.stringify(stale.map((s) => s.id))}))
-          and not exists (select 1 from comments d where d.owner_id = c.owner_id and d.review_id = c.review_id
-            and d.thread_id = c.thread_id and d.author = 'user' and d.send_id is null)
-        group by c.thread_id)`,
-      ),
-    )
-    .returning({ threadId: comments.threadId });
-  if (released.length)
-    await q
-      .update(threads)
-      .set({ state: "open", updatedAt: now })
-      .where(
-        and(
-          eq(threads.ownerId, ownerId),
-          eq(threads.reviewId, reviewId),
-          sql`${threads.id} in (select value from json_each(${JSON.stringify(released.map((row) => row.threadId))}))`,
-        ),
-      );
-  return { stale, released: released.length > 0 };
 }
 
 export async function pruneDraftChoices(

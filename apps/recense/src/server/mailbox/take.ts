@@ -13,7 +13,7 @@ import {
 } from "@recense/contract";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
-import { pruneDraftChoices, publicAnswer, readHandoffAnswers, releaseStaleApprovals } from "../../db/repo/questions.ts";
+import { pruneDraftChoices, publicAnswer, readHandoffAnswers } from "../../db/repo/questions.ts";
 import { snoozeInEffect } from "../../db/repo/snooze.ts";
 import { commentOrder, newestRevision, requireReview } from "../../db/repo/thread-access.ts";
 import {
@@ -48,6 +48,60 @@ async function reopen(ownerId: string, q: Queries, reviewId: string, now: number
     .where(
       and(eq(reviews.ownerId, ownerId), eq(reviews.id, reviewId), inArray(reviews.approvedRevision, approvedRevisions)),
     );
+}
+
+/** Run after releasing expired leases on take, or before carrying drafts on publish. */
+export async function releaseStaleApprovals(
+  ownerId: string,
+  q: Queries,
+  reviewId: string,
+  newestId: string,
+  now: number,
+) {
+  const stale = await q
+    .update(sends)
+    .set({ setAsideAt: now })
+    .where(
+      and(
+        eq(sends.ownerId, ownerId),
+        eq(sends.reviewId, reviewId),
+        eq(sends.kind, "approve"),
+        ne(sends.revisionId, newestId),
+        isNull(sends.deliveryId),
+        isNull(sends.setAsideAt),
+      ),
+    )
+    .returning({ id: sends.id, revisionId: sends.revisionId });
+  if (!stale.length) return { stale, released: false };
+  // Several approvals can answer the same row. Restore only the last answer and never replace a newer draft.
+  const released = await q
+    .update(comments)
+    .set({ sendId: null })
+    .where(
+      and(
+        eq(comments.ownerId, ownerId),
+        eq(comments.reviewId, reviewId),
+        sql`comments.rowid in (select max(c.rowid) from comments c
+        where c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.author = 'user' and c.answer is not null
+          and c.send_id in (select value from json_each(${JSON.stringify(stale.map((s) => s.id))}))
+          and not exists (select 1 from comments d where d.owner_id = c.owner_id and d.review_id = c.review_id
+            and d.thread_id = c.thread_id and d.author = 'user' and d.send_id is null)
+        group by c.thread_id)`,
+      ),
+    )
+    .returning({ threadId: comments.threadId });
+  if (released.length)
+    await q
+      .update(threads)
+      .set({ state: "open", updatedAt: now })
+      .where(
+        and(
+          eq(threads.ownerId, ownerId),
+          eq(threads.reviewId, reviewId),
+          sql`${threads.id} in (select value from json_each(${JSON.stringify(released.map((row) => row.threadId))}))`,
+        ),
+      );
+  return { stale, released: released.length > 0 };
 }
 
 async function approvalAnswers(ownerId: string, q: Queries, reviewId: string, deliveryId: string) {
