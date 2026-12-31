@@ -4625,6 +4625,7 @@ question. Each chosen or dropped option is an `{ id, label }`
 pair with the stored label, and `note` is the comment body. The CLI and MCP add `line` to
 answers on both Go and Approve. This single-line summary of at most 2000 characters
 is absent from the server response.
+For a Needs you row with no chosen or dropped options, `line` contains only the note text.
 Dropped choices appear together as `Set aside after the question changed: <labels>.`, with labels
 separated by commas.
 History entries are `{ author: "user" | "agent" | "contributor", body, outcome?: Outcome,

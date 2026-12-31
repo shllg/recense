@@ -152,7 +152,7 @@ export const ANSWER_LINE_CHARS = 2000;
 export function answerLine(answer: HandoffAnswer): string {
   const parts: string[] = [];
   if (answer.choices.length) parts.push(`${answer.choices.map(({ label }) => label).join(", ")}.`);
-  else if (answer.type !== "text" && !answer.dropped?.length) parts.push("None of the options.");
+  else if (!answer.needsYou && answer.type !== "text" && !answer.dropped?.length) parts.push("None of the options.");
   if (answer.dropped?.length)
     parts.push(`Set aside after the question changed: ${answer.dropped.map(({ label }) => label).join(", ")}.`);
   if (answer.note) parts.push(parts.length ? `Note: ${answer.note}` : answer.note);

@@ -461,6 +461,12 @@ test("client answer lines preserve labels and dropped choices and bound the one-
   expect(line({ choices: [YES_NO_OPTIONS[0]], note: "Keep it." })).toBe("Yes. Note: Keep it.");
   expect(line({ type: "many", choices: [csv, json] })).toBe("CSV, JSON.");
   expect(line({ note: "Use XML." })).toBe("None of the options. Note: Use XML.");
+  const row = { needsYou: "decide", type: "yes-no", note: "Keep it." };
+  expect(line(row)).toBe("Keep it.");
+  expect(line({ ...row, choices: [NEEDS_YOU_OPTIONS[0]] })).toBe("Accept. Note: Keep it.");
+  expect(line({ ...row, dropped: [NEEDS_YOU_OPTIONS[0]] })).toBe(
+    "Set aside after the question changed: Accept. Note: Keep it.",
+  );
   expect(line({ type: "text", note: "Keep\r\nheaders." })).toBe("Keep headers.");
   expect(line({ choices: [json], dropped: [csv], note: "Keep it." })).toBe(
     "JSON. Set aside after the question changed: CSV. Note: Keep it.",

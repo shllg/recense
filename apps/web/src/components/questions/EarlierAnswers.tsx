@@ -1,4 +1,4 @@
-import type { ThreadView } from "@recense/contract";
+import type { NeedsYouKind, ThreadView } from "@recense/contract";
 import { type RefObject, useId, useState } from "react";
 import { type AnswerEdit, useAnswerLocked, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { plural } from "../../lib/count.ts";
@@ -24,7 +24,13 @@ export function EarlierAnswers({ reviewId, revision, thread, earlier, returnFocu
         Also unsent: {earlier.length} earlier {plural(earlier.length, "answer")}
       </p>
       {earlier.map((comment) => (
-        <EarlierAnswer key={comment.id} comment={comment} location={location} returnFocus={returnFocus} />
+        <EarlierAnswer
+          key={comment.id}
+          comment={comment}
+          rowKind={thread.needsYou?.kind}
+          location={location}
+          returnFocus={returnFocus}
+        />
       ))}
     </div>
   );
@@ -33,6 +39,7 @@ export function EarlierAnswers({ reviewId, revision, thread, earlier, returnFocu
 type AnswerProps = {
   location: { reviewId: string; revision: number; target: AnswerEdit["target"]; threadId: string };
   comment: ThreadView["comments"][number];
+  rowKind?: NeedsYouKind;
   returnFocus: EarlierAnswersProps["returnFocus"];
 };
 
@@ -44,7 +51,7 @@ export function EarlierAnswer(props: AnswerProps) {
   return (
     <div className="flex items-start gap-2">
       <p id={id} className="m-0 min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap text-fg-2">
-        {answerText(props.comment)}
+        {answerText(props.comment, props.rowKind)}
       </p>
       {!readOnly && (
         <Button
@@ -62,7 +69,7 @@ export function EarlierAnswer(props: AnswerProps) {
   );
 }
 
-function DeleteAnswer({ location, comment, returnFocus, close }: AnswerProps & { close: () => void }) {
+function DeleteAnswer({ location, comment, rowKind, returnFocus, close }: AnswerProps & { close: () => void }) {
   const { write, locked, mutation } = useAnswerWrite(location.reviewId, location.revision);
   const pending = mutation.isPending;
   const [error, setError] = useState<string>();
@@ -92,7 +99,7 @@ function DeleteAnswer({ location, comment, returnFocus, close }: AnswerProps & {
         </>
       }
     >
-      <p className="wrap-anywhere whitespace-pre-wrap">{answerText(comment)}</p>
+      <p className="wrap-anywhere whitespace-pre-wrap">{answerText(comment, rowKind)}</p>
       {error && <p role="alert">{error}</p>}
     </Dialog>
   );

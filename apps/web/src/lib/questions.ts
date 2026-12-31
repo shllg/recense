@@ -1,4 +1,4 @@
-import type { ThreadView } from "@recense/contract";
+import type { NeedsYouKind, ThreadView } from "@recense/contract";
 import { isUnsentComment } from "./comments.ts";
 import { plural } from "./count.ts";
 
@@ -30,12 +30,12 @@ export function answerBaseline(comment: Comment) {
   return JSON.stringify([comment.body, comment.updatedAt ?? null, [...ids].sort()]);
 }
 
-export function answerText(comment: Comment) {
+export function answerText(comment: Comment, rowKind?: NeedsYouKind) {
   const dropped = comment.answer?.dropped;
   return [
     comment.answer?.choices.map((c) => c.label).join(", "),
     dropped?.length && `Set aside: ${dropped.map((c) => c.label).join(", ")}`,
-    comment.body && `Note: ${comment.body}`,
+    comment.body && (rowKind === "answer" ? comment.body : `Note: ${comment.body}`),
   ]
     .filter(Boolean)
     .join(" · ");

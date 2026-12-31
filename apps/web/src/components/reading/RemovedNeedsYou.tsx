@@ -48,6 +48,7 @@ export function RemovedNeedsYou({
           key={draft.id}
           location={{ reviewId, revision, threadId: thread.id, target: thread.target }}
           comment={draft}
+          rowKind={row?.kind}
           returnFocus={returnFocus}
         />
       )}

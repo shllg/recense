@@ -423,7 +423,9 @@ function DraftComposer({
           <div role="alert" className="mt-2 space-y-0.5 text-13">
             <p className="text-danger-fg">{error.message}</p>
             {error.showCurrentAnswer && saved && (
-              <p className="wrap-anywhere whitespace-pre-wrap text-fg-2">Current answer · {answerText(saved)}</p>
+              <p className="wrap-anywhere whitespace-pre-wrap text-fg-2">
+                Current answer · {answerText(saved, rowKind)}
+              </p>
             )}
           </div>
         )}

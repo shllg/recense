@@ -9331,16 +9331,17 @@ test.each([true, false])("Needs you row removed with other rows present=%s has a
   expect(card.getByText("No longer asked")).toBeTruthy();
   expect(card.getByText("Answer")).toBeTruthy();
   expect(card.getByText("Where should the bus stop?")).toBeTruthy();
-  expect(card.getByText(/At the museum/)).toBeTruthy();
-  expect(card.getByText(/At the pier/)).toBeTruthy();
+  expect(card.getByText("At the museum.")).toBeTruthy();
+  expect(card.getByText("At the pier.")).toBeTruthy();
   expect(card.queryByRole("button", { name: "Accept" }) !== null).toBe(present);
   fireEvent.click(card.getByRole("button", { name: "Delete", description: /At the museum/ }));
   const dialog = await screen.findByRole("alertdialog", { name: "Delete this answer?" });
+  expect(within(dialog).getByText("At the museum.")).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(card.getAllByRole("button", { name: "Delete" })).toHaveLength(1));
   expect(writes[0]?.method).toBe("DELETE");
   expect(card.queryByText(/At the museum/)).toBeNull();
-  expect(card.getByText(/At the pier/)).toBeTruthy();
+  expect(card.getByText("At the pier.")).toBeTruthy();
 });
 
 test("a new revision keeps an unchanged Needs you draft and sets aside an Accept on a row changed to Answer", async () => {
