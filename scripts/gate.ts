@@ -467,20 +467,21 @@ function boxRoute(): Route {
   return refused(`box would not use a box: ${why ?? "box status named no routing"}; fix that (see box status)`);
 }
 
+// Where a fix could destroy someone else's work or setup, the owner decides.
+const ownerStep = "run <main>/bin/wt notify blocked and report this reason";
+const ownFilesOnly = `only if you made it, else ${ownerStep}`;
+
 // What to do about a tree the box cannot take.
 function skipFix(reason: string): string {
   if (reason === "HEAD moved during the run") return "rerun the gate at the new head";
   if (reason === "the tree has uncommitted changes") return "commit or stash them";
   if (reason.startsWith("a tracked file has an index flag")) return "clear it with git update-index --no-assume-unchanged or --no-skip-worktree";
-  if (reason.includes(".env files")) return "move .env and .env.local out of the checkout";
-  if (reason.includes("under plugin/")) return "remove it";
-  if (reason.endsWith("is ignored here but would be copied")) return "add the path to BOX_SYNC_EXCLUDE in .box.conf or remove it";
-  if (reason.includes("not valid UTF-8")) return "rename or remove it";
+  if (reason.includes(".env files")) return ownerStep;
+  if (reason.includes("under plugin/")) return `remove it ${ownFilesOnly}`;
+  if (reason.endsWith("is ignored here but would be copied")) return `add the path to BOX_SYNC_EXCLUDE in .box.conf, or remove it ${ownFilesOnly}`;
+  if (reason.includes("not valid UTF-8")) return `rename or remove it ${ownFilesOnly}`;
   return "fix .box.conf or the checkout";
 }
-
-// Ending a box or rebuilding the shared image can hurt others, so the owner decides.
-const ownerStep = "run <main>/bin/wt notify blocked and report this reason";
 
 // What to do about a box that could not set up its copy.
 function setupFix(reason: string): string {

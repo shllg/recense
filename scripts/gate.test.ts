@@ -957,7 +957,7 @@ for (const collision of [false, true]) {
       assert(entries.includes(Buffer.concat([neighborName, Buffer.from("/node_modules/\0")])));
       assert(gate.gitBytes("ls-files", "-z").includes(Buffer.concat([neighborName, Buffer.from("/tracked\0")])));
     }
-    assertRefusesTree(gate, "an ignored path name is not valid UTF-8", "rename or remove it");
+    assertRefusesTree(gate, "an ignored path name is not valid UTF-8", "rename or remove it only if you made it, else run <main>/bin/wt notify blocked and report this reason");
   });
 }
 
@@ -965,7 +965,7 @@ test("an ignored entry under plugin makes the gate red even when rsync would exc
   const gate = dispatcherFixture(t);
   mkdirSync(join(gate.cwd, "plugin/skills/dist"), { recursive: true });
   writeFileSync(join(gate.cwd, "plugin/skills/dist/output"), "ignored\n");
-  assertRefusesTree(gate, "plugin/skills/dist/ is ignored under plugin/ and the build checks untracked plugin files", "remove it");
+  assertRefusesTree(gate, "plugin/skills/dist/ is ignored under plugin/ and the build checks untracked plugin files", "remove it only if you made it, else run <main>/bin/wt notify blocked and report this reason");
 });
 
 test("ignored descendants of untracked directories are checked against the anchored transfer path", (t) => {
@@ -1014,7 +1014,7 @@ test("covered ignored components and the HEAD pack can be synced, uncovered igno
   writeFileSync(join(gate.cwd, "nested/file.local-only"), "ignored\n");
   const result = gate.run([]);
   assert.equal(result.status, 1, result.stderr);
-  assert(result.stderr.includes("gate: the box cannot take this tree: nested/file.local-only is ignored here but would be copied; add the path to BOX_SYNC_EXCLUDE in .box.conf or remove it. No tests run here"));
+  assert(result.stderr.includes("gate: the box cannot take this tree: nested/file.local-only is ignored here but would be copied; add the path to BOX_SYNC_EXCLUDE in .box.conf, or remove it only if you made it, else run <main>/bin/wt notify blocked and report this reason. No tests run here"));
   assert.equal(readFileSync(join(gate.cwd, ".gate/head.pack"), "utf8"), "previous pack\n");
   assert.deepEqual(dispatched(gate), []);
 });
