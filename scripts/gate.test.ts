@@ -13,7 +13,8 @@ test("gate arguments default to full and distinguish the public and internal mod
   assert.deepEqual(parseArgs(["--force", "--quick"]), { mode: "quick", force: true, help: false });
   assert.deepEqual(parseArgs(["--heavy"]), { mode: "heavy", force: false, help: false });
   assert(parseArgs(["--help"]).help);
-  for (const args of [["--other"], ["quick"], ["--heavy", "--quick"]])
+  assert.deepEqual(parseArgs(["--heavy", "--quick"]), { mode: "heavy", force: false, help: false, quick: true });
+  for (const args of [["--other"], ["quick"], ["--heavy", "--force"]])
     assert.throws(() => parseArgs(args), /Usage: pnpm gate/);
 });
 
@@ -72,13 +73,15 @@ test("heavy classifies plain directories, real repositories, gitfiles and gate-o
   }
 });
 
-test("quick checks locally and falls back to all Vitest tests without a base", () => {
+test("quick keeps static here and dispatches its tests with the base Vitest compares with", () => {
   const harness = ["scripts/box.test.ts"];
   for (const base of [undefined, "abc1234"]) {
     const steps = commandPlan("quick", { base, harness });
-    assert.deepEqual(steps.map((step) => step.argv), [["pnpm", "verify:static"],
-      ["pnpm", "check:budget"], ["pnpm", "exec", "vitest", "run", ...(base ? ["--changed", base] : [])], ["pnpm", "verify:harness"]]);
-    assert.deepEqual(steps[3]?.env, { RECENSE_HARNESS: harness[0] });
+    assert.deepEqual(steps.map((step) => step.argv), [["pnpm", "verify:static"], ["pnpm", "check:budget"],
+      ["bin/box", "--check"], ["bin/box", "env", `RECENSE_HARNESS=${harness[0]}`,
+        ...(base ? [`RECENSE_GATE_CHANGED=${base}`] : []), "node", "scripts/gate.ts", "--heavy", "--quick"]]);
+    assert.deepEqual(commandPlan("heavy", { checkout: "worktree", quick: true, base }).map((step) => step.argv),
+      [["pnpm", "exec", "vitest", "run", ...(base ? ["--changed", base] : [])], ["pnpm", "verify:harness"]]);
   }
 });
 
@@ -150,6 +153,12 @@ if [ "$1" = "$MOVE_STEP" ]; then : > moved; fi
 if [ "$1" = "$TREE_STEP" ]; then : > changed-tree; fi
 if [ "\${RECENSE_GATE_NONCE+x}" = x ]; then exit 56; fi
 `, { mode: 0o755 });
+  if (!realGit) {
+    symlinkSync(process.execPath, join(bin, "node"));
+    symlinkSync("/usr/bin/env", join(bin, "env"));
+    symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(cwd, "scripts"), "dir");
+    writeFileSync(join(bin, "box"), '#!/bin/sh\nif [ "$1" = --check ]; then exit 1; fi\nexec "$@"\n', { mode: 0o755 });
+  }
   const env = {
     ...(realGit ? {
       PATH: [bin, process.env.PATH].join(delimiter), HOME: cwd,
@@ -187,7 +196,7 @@ test("quick writes a receipt, uses it on a clean tree and ignores it when forced
   const first = gate.run(["--quick"]);
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout.trimEnd(), /gate: green quick 1111111 in \d+m\d+s$/);
-  assert.deepEqual(gate.steps(), ["verify:static ", "check:budget ", `exec vitest run --changed ${head} `,
+  assert.deepEqual(gate.steps(), ["verify:static ", "check:budget ", `exec vitest run --changed ${head} bin/lib/wt/hygiene.test.ts,scripts/polling-waits.test.ts`,
     "verify:harness bin/lib/wt/hygiene.test.ts,scripts/polling-waits.test.ts"]);
   const cached = JSON.parse(readFileSync(gate.receiptPath, "utf8"));
   assert(covers(cached, before, "quick", false, cached.harness, head));
@@ -203,9 +212,6 @@ test("quick writes a receipt, uses it on a clean tree and ignores it when forced
 test("the full gate dispatches heavy once and a scoped receipt cannot satisfy a request for all files", (t) => {
   const gate = fixture(t);
   const bin = join(gate.cwd, "bin");
-  symlinkSync(process.execPath, join(bin, "node"));
-  symlinkSync("/usr/bin/env", join(bin, "env"));
-  symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(gate.cwd, "scripts"), "dir");
   writeFileSync(join(bin, "box"), `#!/bin/sh
 if [ "$1" = --check ]; then exit 1; fi
 echo dispatched >> boxes
@@ -497,6 +503,33 @@ test("the gate sends the box the merge base with main beside HEAD", (t) => {
   assert(argv.includes(`RECENSE_GATE_MAIN=${main}`), argv.join(" "));
 });
 
+test("the quick gate sends its tests to the box with the base they compare with, and stops on their failure", (t) => {
+  const gate = dispatcherFixture(t);
+  const base = gate.git("rev-parse", "HEAD~1").trim();
+  gate.git("update-ref", "refs/remotes/origin/main", base);
+  const sent = gate.run(["--quick", "--force"], { RECENSE_HARNESS: "all", RECENSE_GATE_CHANGED: "stale" });
+  assert.equal(sent.status, 0, sent.stderr);
+  const argv = readFileSync(join(gate.cwd, ".wt/box-argv"), "utf8").trimEnd().split("\n");
+  assert.deepEqual(argv.toSpliced(1, 1), ["env", `RECENSE_GATE_HEAD=${gate.git("rev-parse", "HEAD").trim()}`,
+    `RECENSE_GATE_MAIN=${base}`, "RECENSE_HARNESS=all", `RECENSE_GATE_CHANGED=${base}`,
+    "node", "scripts/gate.ts", "--heavy", "--quick"]);
+  assert(existsSync(join(gate.cwd, ".gate/head.pack")));
+  assert.deepEqual(gate.steps().map((row) => row.split(" ").slice(0, 2).join(" ")),
+    ["verify:static all", "check:budget all", "probe", "exec vitest", "verify:harness all"]);
+  const failed = gate.run(["--quick", "--force"], { FAIL: "exec", RECENSE_HARNESS: "all" });
+  assert.equal(failed.status, 41);
+  assert.match(failed.stderr, /gate: red quick at vitest \(exit 41\)/);
+  assert(!failed.stdout.includes("running the heavy checks here"));
+});
+
+test("a quick gate whose box gives no result runs its tests here, as the full gate does", (t) => {
+  const gate = dispatcherFixture(t);
+  const result = gate.run(["--quick"], { REPLY: "missing" });
+  assert.equal(result.status, 0, result.stderr);
+  assert(result.stdout.includes("gate: the box gave no result (exit 0); running the heavy checks here"));
+  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\nlocal \S+\n$/);
+});
+
 test("a dispatcher swallowing a real failing stage's exit still gives a red gate and invalidates the receipt", (t) => {
   const gate = dispatcherFixture(t);
   assert.equal(gate.run([]).status, 0);
@@ -603,6 +636,9 @@ for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
     assert.equal(quick.status, 0, quick.stderr);
     assert(!quick.stdout.includes("green on record"));
     assert(!existsSync(gate.receiptPath));
+    // Drop what the first, clean quick run sent, so only this run's dispatch counts.
+    rmSync(join(gate.cwd, ".gate"), { recursive: true });
+    rmSync(join(gate.cwd, ".wt/dispatch"));
     assertRunsHere(gate, "a tracked file has an index flag (assume-unchanged or skip-worktree)");
     assert(!existsSync(gate.receiptPath));
   });
@@ -729,7 +765,7 @@ test("a changed merge base reruns a clean quick gate and records the new base", 
   const result = gate.run(["--quick"], { BASE_ID: tree });
   assert.equal(result.status, 0);
   assert(!result.stdout.includes("green on record"));
-  assert(gate.steps().includes(`exec vitest run --changed ${tree} `));
+  assert(gate.steps().some((row) => row.startsWith(`exec vitest run --changed ${tree} `)));
   assert.equal(JSON.parse(readFileSync(gate.receiptPath, "utf8")).base, tree);
 });
 

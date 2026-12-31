@@ -1,4 +1,4 @@
-// Run the local static checks before dispatching a full gate's heavy checks.
+// Run the local static checks before dispatching a gate's tests and build.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { changedPaths, git, harnessFiles, selectHarness, type HarnessSelection }
 
 const usage = "Usage: pnpm gate [--quick] [--force]\n       node scripts/gate.ts --heavy";
 type Mode = "full" | "quick";
-type Options = { mode: Mode | "heavy"; force: boolean; help: boolean };
+type Options = { mode: Mode | "heavy"; force: boolean; help: boolean; quick?: true };
 type Command = { step: string; argv: [string, ...string[]]; env?: Record<string, string> };
 const boxCheck: Command = { step: "bin/box", argv: ["bin/box", "--check"] };
 
@@ -21,36 +21,40 @@ function withBoxHead(command: Command, head?: string, main?: string): Command {
 }
 
 export function parseArgs(argv: string[]): Options {
+  // --heavy is what the gate dispatches: alone for a full gate, with --quick for a quick one.
+  const heavy = argv.includes("--heavy");
   if (argv.some((arg) => !["--quick", "--force", "--heavy", "--help"].includes(arg)) ||
-      (argv.includes("--heavy") && argv.length !== 1)) throw new Error(usage);
-  return { mode: argv.includes("--heavy") ? "heavy" : argv.includes("--quick") ? "quick" : "full",
-    force: argv.includes("--force"), help: argv.includes("--help") };
+      (heavy && argv.some((arg) => arg !== "--heavy" && arg !== "--quick"))) throw new Error(usage);
+  return { mode: heavy ? "heavy" : argv.includes("--quick") ? "quick" : "full",
+    force: argv.includes("--force"), help: argv.includes("--help"),
+    ...(heavy && argv.includes("--quick") ? { quick: true as const } : {}) };
 }
 
 export function commandPlan(mode: Options["mode"], options: {
-  checkout?: Checkout; base?: string; harness?: HarnessSelection; workers?: string; boxHead?: string;
+  checkout?: Checkout; base?: string; harness?: HarnessSelection; workers?: string; boxHead?: string; quick?: boolean;
 }): Command[] {
   const verify = (step: string): Command => ({ step, argv: ["pnpm", step] });
   if (mode === "heavy") {
     const install: Command = { step: "install", argv: ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"] };
-    const stages = ["verify:test", "verify:build", "verify:harness"].map(verify);
+    const vitest: Command["argv"] = ["pnpm", "exec", "vitest", "run"];
+    if (options.base) vitest.push("--changed", options.base);
+    const stages = options.quick
+      ? [{ step: "vitest", argv: vitest }, verify("verify:harness")]
+      : ["verify:test", "verify:build", "verify:harness"].map(verify);
     if (options.checkout !== "plain" && options.checkout !== "snapshot") return stages;
     // Only a box runs a copy, and one run has the box to itself: use every core unless the caller chose.
     const env = options.workers === undefined ? { RECENSE_TEST_WORKERS: "100%" } : undefined;
     return [install, ...stages.map((stage) => ({ ...stage, env }))];
   }
   const harness = options.harness ?? "all";
-  const selection = harness === "all" ? harness : harness.join(",");
-  if (mode === "quick") {
-    const vitest: Command["argv"] = ["pnpm", "exec", "vitest", "run"];
-    if (options.base) vitest.push("--changed", options.base);
-    return [verify("verify:static"), verify("check:budget"), { step: "vitest", argv: vitest },
-      { ...verify("verify:harness"), env: { RECENSE_HARNESS: selection } }];
-  }
-  const env = [`RECENSE_HARNESS=${selection}`];
+  const env = [`RECENSE_HARNESS=${harness === "all" ? harness : harness.join(",")}`];
   if (options.workers !== undefined) env.push(`RECENSE_TEST_WORKERS=${options.workers}`);
-  const dispatch: Command = { step: "bin/box", argv: ["bin/box", "env", ...env, "node", "scripts/gate.ts", "--heavy"] };
-  return [verify("verify:static"), boxCheck, withBoxHead(dispatch, options.boxHead)];
+  const quick = mode === "quick";
+  if (quick && options.base) env.push(`RECENSE_GATE_CHANGED=${options.base}`);
+  const dispatch: Command = { step: "bin/box",
+    argv: ["bin/box", "env", ...env, "node", "scripts/gate.ts", "--heavy", ...(quick ? ["--quick"] : [])] };
+  return [verify("verify:static"), ...(quick ? [verify("check:budget")] : []), boxCheck,
+    withBoxHead(dispatch, options.boxHead)];
 }
 
 interface Snapshot { head: string; tree: string; clean: boolean }
@@ -412,7 +416,7 @@ function elapsed(start: number): string {
   return `${Math.floor(seconds / 60)}m${seconds % 60}s`;
 }
 
-function heavy(): number {
+function heavy(quick: boolean): number {
   const nonce = process.env.RECENSE_GATE_NONCE;
   delete process.env.RECENSE_GATE_NONCE;
   const start = Date.now();
@@ -421,7 +425,9 @@ function heavy(): number {
   let result = "green";
   try {
     const checkout = prepareCheckout();
-    for (const command of commandPlan("heavy", { checkout, workers: process.env.RECENSE_TEST_WORKERS })) {
+    const plan = commandPlan("heavy", { checkout, quick, base: process.env.RECENSE_GATE_CHANGED,
+      workers: process.env.RECENSE_TEST_WORKERS });
+    for (const command of plan) {
       step = command.step;
       code = run(command);
       if (code !== 0) {
@@ -463,6 +469,7 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
   const env = { ...process.env };
   delete env.RECENSE_GATE_HEAD;
   delete env.RECENSE_GATE_MAIN;
+  delete env.RECENSE_GATE_CHANGED;
   delete env.RECENSE_GATE_NONCE;
   if (local) env.RECENSE_BOX = "0";
   const child = spawn("bin/box", ["env", `RECENSE_GATE_NONCE=${nonce}`, ...command.argv.slice(2)], {
@@ -510,7 +517,7 @@ async function main(options: Options): Promise<number> {
     console.log(usage);
     return 0;
   }
-  if (options.mode === "heavy") return heavy();
+  if (options.mode === "heavy") return heavy(options.quick === true);
   delete process.env.RECENSE_GATE_NONCE;
   const start = Date.now();
   const mode = options.mode;
@@ -556,10 +563,14 @@ async function main(options: Options): Promise<number> {
         const skip = boxSkipReason();
         if (skip) console.log(`gate: box skipped: ${skip}; running here`);
         else if (head) {
-          try {
-            main = mainMergeBase(process.cwd());
-          } catch {
-            // Without a merge base here, check:bundle fails on the box with the same message.
+          // A quick gate's box needs the base its Vitest selection compares with.
+          if (mode === "quick") main = changes.base;
+          else {
+            try {
+              main = mainMergeBase(process.cwd());
+            } catch {
+              // Without a merge base here, check:bundle fails on the box with the same message.
+            }
           }
           writeHeadPack(process.cwd(), head, main);
           local = false;

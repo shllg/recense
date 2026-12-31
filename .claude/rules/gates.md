@@ -17,8 +17,9 @@ gate, so its heavy checks use `100%` unless the caller set the variable. CI keep
 defaults and always runs everything.
 
 - `pnpm gate --quick`: `verify:static`, `check:budget`, the Vitest tests the change can reach and
-  the harness files the change can affect. No build. It always runs on this machine. Vitest runs
-  `vitest run --changed` against main: the tests that import a changed file, and the whole suite
+  the harness files the change can affect. No build. `verify:static` and `check:budget` run here; the
+  Vitest and harness tests run through `bin/box`, like the full gate's heavy checks. Vitest runs
+  `vitest run --changed` against the merge base with main: the tests that import a changed file, and the whole suite
   when a file matched by `forceRerunTriggers` in `vitest.config.ts` changed (CSS, HTML, Markdown,
   JSON, SQL and some folders). A test that reads TypeScript source as text runs only when it
   imports the change; the full gate runs it.
