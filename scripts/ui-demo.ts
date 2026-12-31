@@ -24,7 +24,7 @@ import { api, createSealedLifecycle } from "./screenshots/sealed.ts";
 import { worktreePort } from "./ui-browser-mcp.ts";
 import { seedAddressed } from "./ui-demo-addressed.ts";
 import { seedContributors } from "./ui-demo-contributors.ts";
-import { seedNeedsYou } from "./ui-demo-needs-you.ts";
+import { seedNeedsYou, seedNeedsYouAnswered } from "./ui-demo-needs-you.ts";
 import { seedPicks } from "./ui-demo-picks.ts";
 import { seedRecordings } from "./ui-demo-recordings.ts";
 import { seedShots } from "./ui-demo-shots.ts";
@@ -478,6 +478,7 @@ type UiRoundResult = Awaited<ReturnType<DemoRound>> & {
   addressedReviewId?: string;
   contributorsReviewId?: string;
   needsYouReviewId?: string;
+  needsYouAnsweredReviewId?: string;
 };
 type UiRound = (context: Parameters<DemoRound>[0]) => Promise<UiRoundResult>;
 
@@ -486,7 +487,7 @@ export function startRound(
   contributors = false, picks = false, needsYou = false,
   steps = {
     playRound, makeReviewer, seedAgentTags, seedIssueReview, seedAskReview, seedPdfReview, seedRecordings, seedShots,
-    seedAddressed, seedContributors, seedPicks, seedNeedsYou,
+    seedAddressed, seedContributors, seedPicks, seedNeedsYou, seedNeedsYouAnswered,
   },
 ): UiRound {
   return async (context) => {
@@ -502,9 +503,10 @@ export function startRound(
     const addressedReviewId = addressed ? await steps.seedAddressed(context, reviewer) : undefined;
     const contributorsReviewId = contributors ? await steps.seedContributors(context, reviewer) : undefined;
     const needsYouReviewId = needsYou ? await steps.seedNeedsYou(context, reviewer) : undefined;
+    const needsYouAnsweredReviewId = needsYou ? await steps.seedNeedsYouAnswered(context, reviewer) : undefined;
     return {
       ...result, agentTags: tags, issueReviewId, askReviewId, pdfReviewId, recordings: recordingReviews, shots: shotReviews,
-      addressedReviewId, contributorsReviewId, needsYouReviewId,
+      addressedReviewId, contributorsReviewId, needsYouReviewId, needsYouAnsweredReviewId,
     };
   };
 }
@@ -633,6 +635,7 @@ export async function startDemo(top: string, round?: UiRound, port = worktreePor
       ...(demo.addressedReviewId && { addressedReviewId: demo.addressedReviewId }),
       ...(demo.contributorsReviewId && { contributorsReviewId: demo.contributorsReviewId }),
       ...(demo.needsYouReviewId && { needsYouReviewId: demo.needsYouReviewId }),
+      ...(demo.needsYouAnsweredReviewId && { needsYouAnsweredReviewId: demo.needsYouAnsweredReviewId }),
     };
   } catch (error) {
     await stop();
@@ -894,6 +897,8 @@ export function startLines(demo: UiRoundResult & { origin: string }): string[] {
     lines.push(`contributors: ${demo.origin}/r/${demo.contributorsReviewId}?tab=comments`);
   if (demo.needsYouReviewId)
     lines.push(`needs you: ${demo.origin}/r/${demo.needsYouReviewId}?tab=writeup`);
+  if (demo.needsYouAnsweredReviewId)
+    lines.push(`needs you answered: ${demo.origin}/r/${demo.needsYouAnsweredReviewId}?rev=2&tab=writeup`);
   return lines;
 }
 

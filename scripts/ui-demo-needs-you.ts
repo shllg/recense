@@ -1,7 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PublishManifest } from "../packages/contract/src/manifest.ts";
+import { NEEDS_YOU_PATH } from "../packages/contract/src/needs-you.ts";
 import type { RevisionView } from "../packages/contract/src/views.ts";
+import type { WaitResult } from "../packages/contract/src/wait.ts";
 import { publishedId } from "./perf/seed.ts";
 import type { DemoRound } from "./screenshots/demo.ts";
 import type { Reviewer } from "./ui-demo.ts";
@@ -71,5 +73,92 @@ If nobody posted an update, we skip that week's email.
   const reviewId = publishedId(await server.cli(["publish", "--manifest", file], repo));
   const view = await reviewer("GET", `/api/v1/reviews/${reviewId}/revisions/1`) as RevisionView;
   if (view.writeup.needsYou?.length !== 4) throw new Error("The weekly summary is missing its four Needs you rows");
+  return reviewId;
+}
+
+export async function seedNeedsYouAnswered(
+  { sealed, sealedRoot, env, server }: Parameters<DemoRound>[0], reviewer: Reviewer,
+): Promise<string> {
+  const folder = join(sealedRoot, "transfers");
+  mkdirSync(folder, { mode: 0o700 });
+  sealed.git(folder, env, "init", "-q");
+  const file = join(sealedRoot, "transfers.json");
+  const transferWindow = { kind: "decide", text: "Allow 30 minutes to change buses." } as const;
+  async function publish(reviewId?: string) {
+    const manifest: PublishManifest = {
+      version: 1, title: "Let riders change buses on one ticket", main: "writeup", topics: [], files: [],
+      writeup: {
+        overview: reviewId ? "The transfer clock now starts when riders tap off the first bus."
+          : "Riders who change buses on the way home currently pay twice.",
+        tldr: "A single ticket covers two buses on the same journey.",
+        decisions: reviewId ? "The first transfer is free. The ticket says “City transfer”." : null,
+        topics: {},
+        needsYou: reviewId ? [
+          transferWindow,
+          { kind: "decide", text: "Show a countdown on the ticket in the app." },
+        ] : [
+          { kind: "accept", text: "Let riders change buses once at no extra charge." },
+          transferWindow,
+          { kind: "answer", text: "What should we call the ticket?" },
+        ],
+      },
+    };
+    writeFileSync(file, JSON.stringify(manifest), { mode: 0o600 });
+    const target = reviewId ? ["--review", reviewId] : ["--key", "transfers"];
+    return publishedId(await server.cli(["publish", "--manifest", file, ...target], folder));
+  }
+
+  const reviewId = await publish();
+  const review = `/api/v1/reviews/${reviewId}`;
+  const first = await reviewer("GET", `${review}/revisions/1`) as RevisionView;
+  const [fare, duration, name] = first.writeup.needsYou?.map(({ question }) => question?.id) ?? [];
+  if (!fare || !duration || !name) throw new Error("Missing transfer questions");
+  const answers = [
+    { questionId: fare, choices: ["yes"], body: "", reply: "The second bus now accepts the same ticket." },
+    {
+      questionId: duration, choices: ["no"], body: "A late bus could use up the whole allowance.",
+      reply: "The clock now starts when you tap off, so a delay on the first bus costs you nothing.",
+    },
+    { questionId: name, choices: [], body: "City transfer", reply: "The ticket now reads “City transfer”." },
+  ];
+  for (const { questionId, choices, body } of answers)
+    await reviewer("POST", `${review}/threads`, {
+      revision: 1, target: { kind: "question", path: NEEDS_YOU_PATH, questionId }, answer: { choices }, body,
+    });
+  await reviewer("POST", `${review}/sends`, { revision: 1, kind: "go" });
+  const save = join(sealedRoot, "transfers-wait");
+  mkdirSync(save, { mode: 0o700 });
+  const feedback = await server.cli(["wait", reviewId, "--timeout", "60", "--save", save], folder);
+  const delivered: WaitResult = JSON.parse(feedback);
+  if (delivered.kind !== "go") throw new Error("The agent did not receive the transfer answers");
+  const commentFor = (questionId: string) => {
+    const comment = delivered.comments.find((entry) => entry.answer?.questionId === questionId);
+    if (!comment?.answer?.needsYou) throw new Error(`Missing transfer answer to ${questionId}`);
+    return comment;
+  };
+  for (const { questionId, reply } of answers)
+    await server.cli(["reply", commentFor(questionId).id, "--status", "fixed", "--body", reply], folder);
+
+  // An answer sent on revision 1 alone would leave the row open again on revision 2.
+  const durationThread = commentFor(duration).threadId;
+  const nameThread = commentFor(name).threadId;
+  await reviewer("POST", `/api/v1/threads/${durationThread}/comments`, {
+    revision: 1, answer: { choices: ["yes"] }, body: "",
+  });
+  await reviewer("POST", `/api/v1/threads/${nameThread}/comments`, {
+    revision: 1, answer: { choices: [] }, body: "City transfer pass",
+  });
+  if (await publish(reviewId) !== reviewId) throw new Error("The transfer update started a different review");
+  const second = await reviewer("GET", `${review}/revisions/2`) as RevisionView;
+  const rows = second.writeup.needsYou;
+  const kept = second.threads.find(({ id }) => id === durationThread);
+  const previous = rows?.[0]?.question;
+  const next = rows?.[1]?.question;
+  if (!kept || kept.questionChanged || rows?.length !== 2 || previous?.id !== duration || previous.open ||
+      !next?.open || answers.some(({ questionId }) => questionId === next.id))
+    throw new Error("Expected one answered transfer question and one new open row");
+  const removed = second.threads.find(({ id }) => id === nameThread);
+  if (!removed?.needsYou || !removed.comments.some((comment) => !comment.sent && comment.answer))
+    throw new Error("The removed ticket name is missing its draft");
   return reviewId;
 }
