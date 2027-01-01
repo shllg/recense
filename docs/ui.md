@@ -397,6 +397,8 @@ included, needs the owner's approval.
   `aria-hidden` unless it carries meaning. An icon-only control is an IconButton whose `label` is
   its accessible name and tooltip (350 ms).
 - The `primary` button is the neutral main action, at most one per bar, card, dialog or sheet.
+  A pressed Accept or Decline in a Needs you row uses the same fill to show the selected
+  choice. It does not count as a main action.
   Only Send uses the accent-filled `send` button. The default is `secondary`.
   Quiet actions and Cancel use `ghost`. Approve uses `approve`. Delete, retire and revoke use `danger`.
   A destructive action confirms in a Dialog whose least destructive button has `data-autofocus`.
