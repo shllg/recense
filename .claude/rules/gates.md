@@ -42,7 +42,7 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
   before the pack: names, emails, history overrides, a global or system identity, the terms list.
 - A base goes along only when HEAD builds on it and `origin/main` (without it, `main`) holds it: the
   merge base with main, or `RECENSE_GATE_BASE` for a quick gate. Without one, every Vitest file runs.
-- Red with nothing sent: uncommitted changes, an assume-unchanged or skip-worktree flag, an ignored
+- Red with no file sent: uncommitted changes, an assume-unchanged or skip-worktree flag, an ignored
   file that would go along, sits under `plugin/` (not an excluded `.cc-writes` path) or has a name that
   is not UTF-8, a `.env` or `.env.local` in the main checkout, or a `.box.conf` line that is no comment
   or `NAME="literal"` of its five names. `box status` must route to a box (`box up` once per device).
@@ -53,27 +53,26 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 
 ## What leaves this machine
 
-The whole list, from the source of the installed `box` and `box-aws`. A gate that tests here sends nothing.
+The kinds of data, from the source of the installed `box` and `box-aws`. A gate that tests here sends nothing.
 
 - Files: the worktree's tracked and untracked, not git-ignored files, minus `BOX_SYNC_EXCLUDE` in
-  `.box.conf`, never `.git`, `.env` or `.env.local`. Also the device's `box-prep` script.
+  `.box.conf`, never `.git`, `.env` or `.env.local`, with their owner and group names. The names of
+  git-ignored paths, as rsync exclude rules. The device's `box-prep` script.
 - `.gate/head.pack`: HEAD's commit and tree, a base commit's whole tree, and the commits from it to HEAD
   and their parents, with messages and author and committer names and emails.
 - From the device's `recense.conf`, unchecked: `BOX_UPLOAD` and `BOX_SYNC_KEEP_IGNORED` paths, excluded
   ones too (it must keep `.gate/head.pack`), and with `BOX_UPLOAD_ENV=1` the main checkout's `.env`
   files. `.box.conf` empties `BOX_GIT_REFS` (no history bundle), but cannot empty `BOX_UPLOAD`.
-- In the SSH session: `env` with the `RECENSE_GATE_NONCE`, `_HEAD`, `_MAIN` and `_CHANGED` ids,
-  `RECENSE_HARNESS` and `RECENSE_TEST_WORKERS`, then `node scripts/gate.ts --heavy` (`--quick`). The
-  worktree's folder name (or `WORKTREE_SLUG` in `.env.worktree`), from the branch name. The project
-  name, the umask, a run nonce, `box`'s own shell functions, and the device's test database prefix,
-  worker and run limits and `BOX_UNSET` names. No other local environment variable. Set there:
-  `BOX_REMOTE`, `DB_NAME_TEST`, `PARALLEL_WORKERS`, `MISE_TRUSTED_CONFIG_PATHS`, `LANG`, `LC_ALL`, `PATH`.
-- Remote paths: `/work/crabbox/<project>/<folder>/repo`, lock, owner and slot files beside it, and
-  `~/.local/bin/box-prep`. `box-aws` also runs fixed probes there that name the project.
-- To AWS at an instance start: tags `box:managed`, `box:project`, `box:device` (short hostname) and
-  `box:market`; the key pair name `box-<short hostname>`; the box SSH public key with its comment; the
-  instance type; and this device's public IPv4 address (learned from `checkip.amazonaws.com`) in a
-  rule of the security group `box-ssh-<short hostname>`. API calls filter by the project name.
+- In the SSH session: the gate's command with its commit ids, run nonces and test settings, the umask,
+  `box`'s own shell code and the device's box settings. No other local environment variable.
+- The project name and the worktree's name, also in remote paths. That name is `WORKTREE_SLUG` from
+  `.env.worktree`, or `main` for the main checkout, or the folder name without its part up to the first
+  dash; it comes from the branch name.
+- To AWS at every lease, also of a running box: a lookup of the security group `box-ssh-<short hostname>`
+  and, asked from `checkip.amazonaws.com`, this device's public IPv4 address, which goes into that group
+  when its rule lacks it. The image lookup names the project.
+- To AWS at an instance start also: tags with the project and the short hostname, the key pair name
+  `box-<short hostname>`, the box SSH public key with its comment, and the instance type.
 
 ## When
 
