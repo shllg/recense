@@ -4501,7 +4501,8 @@ A nonempty body must be JSON.
 A take returns 200 `WaitResult`. Each owner may have `waitingTakesPerOwner` (32) waiting takes;
 additional waits receive `429 rate_limited`. Before a waiting take retries and before returning,
 its token is rechecked through the committed-read connection. Revoked or expired credentials
-receive `401 unauthorized` and leave no delivery claimed by that request.
+receive `401 unauthorized` and leave no delivery claimed by that request unless the server
+fails to give it back, in which case it stays claimed until its lease expires.
 Confirm takes no body and returns 204, with no JSON response. Only a live unconfirmed lease can
 be confirmed: a late or repeated confirm returns `404 not_found`.
 
@@ -4537,8 +4538,9 @@ discriminator and the same fields as its SSE payload. The SSE `event` line suppl
 
 Review events contain ids and, except for `viewed`, `groups`, `pins`, `tags`, `views`, `themes` and `media`, a positive revision sequence only,
 never paths, text bodies or instructions. `themes` carries no fields and goes only to global streams.
-`claimed` follows a take that returns a delivery, releases Accepts or reopens the review,
-including a take that stays pending after a change. `confirmed` follows a successful
+`claimed` follows a take that returns a delivery, tries to give one back after a failed
+token recheck, releases Accepts or reopens the review, including a take that stays
+pending after a change. `confirmed` follows a successful
 delivery confirmation. `viewed` follows a successful viewed-mark PUT and invalidates that
 review's revision queries. On `media`, discard inactive revision views and refresh active ones
 and the storage query.
