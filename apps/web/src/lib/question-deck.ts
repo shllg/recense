@@ -1,19 +1,28 @@
-import type { QuestionSetView, ThreadView } from "@recense/contract";
+import { NEEDS_YOU_PATH, type QuestionSetView, type ThreadView } from "@recense/contract";
 import type { SavedDraft } from "./drafts.ts";
 import { answerTarget, isDraftAnswer } from "./questions.ts";
 
 export type QuestionView = QuestionSetView["questions"][number];
 export type QuestionCardData = { question: QuestionView; thread?: ThreadView } & ReturnType<typeof questionDrafts>;
 
-function questionDrafts(thread?: ThreadView) {
+export function questionDrafts(thread?: ThreadView) {
   const earlier = thread?.comments.filter(isDraftAnswer) ?? [];
   const draft = earlier.pop();
   return { draft, earlier };
 }
 
+export function latestSentAnswer(thread?: ThreadView) {
+  if (!thread) return;
+  const index = thread.comments.findLastIndex((c) => c.author === "user" && c.sent && c.answer);
+  const answer = thread.comments[index];
+  if (!answer) return;
+  return { answer, replies: thread.comments.slice(index + 1).filter((c) => c.author === "agent") };
+}
+
 export function questionDeck(set: QuestionSetView | undefined, threads: ThreadView[], requested?: string) {
   const byQuestion = new Map<string, ThreadView>();
   for (const thread of threads) {
+    if (thread.needsYou) continue;
     const target = answerTarget(thread);
     if (!target) continue;
     // The server returns threads (and their comments) in insertion order.
@@ -34,19 +43,8 @@ export function questionDeck(set: QuestionSetView | undefined, threads: ThreadVi
   const ordered = new Set([...questions.keys(), ...byQuestion.keys()]);
   const answered = [...ordered].flatMap((id) => {
     const thread = byQuestion.get(id);
-    if (!thread) return [];
-    const index = thread.comments.findLastIndex((c) => c.author === "user" && c.sent && c.answer);
-    const answer = thread.comments[index];
-    if (!answer) return [];
-    return [
-      {
-        id,
-        question: questions.get(id),
-        changed: !!thread.questionChanged,
-        answer,
-        replies: thread.comments.slice(index + 1).filter((c) => c.author === "agent"),
-      },
-    ];
+    const sent = latestSentAnswer(thread);
+    return sent ? [{ id, question: questions.get(id), changed: !!thread?.questionChanged, ...sent }] : [];
   });
   return { deck, removed, answered };
 }
@@ -54,7 +52,7 @@ export function questionDeck(set: QuestionSetView | undefined, threads: ThreadVi
 export function firstUnsavedNote(deck: QuestionCardData[], drafts: SavedDraft[]) {
   const notes = new Map<string, string>();
   for (const { target, threadId, key } of drafts) {
-    if (target?.kind === "question" && !threadId) notes.set(target.questionId, key);
+    if (target?.kind === "question" && target.path !== NEEDS_YOU_PATH && !threadId) notes.set(target.questionId, key);
   }
   for (const [index, { question }] of deck.entries()) {
     const key = notes.get(question.id);

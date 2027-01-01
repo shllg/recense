@@ -7,7 +7,8 @@ import { InboxListGroup } from "./groups.ts";
 import { SHOWN_WRITEUP_SECTION_KEYS } from "./hidden-writeup.ts";
 import { LIMITS } from "./limits.ts";
 import { IssueRefs, PublishLinks, RepoUrl } from "./links.ts";
-import { CheckedKind, NeedsYouKind, NewInRevisionSection, WriteupArea } from "./manifest.ts";
+import { CheckedKind, NeedsYouItem, NeedsYouKind, NewInRevisionSection, WriteupArea } from "./manifest.ts";
+import { NEEDS_YOU_PATH } from "./needs-you.ts";
 import { Placement } from "./placement.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
 import { AnswerView, PickChoices, QuestionFields, QuestionSet, QuestionSlug, questionList } from "./questions.ts";
@@ -319,6 +320,8 @@ export const RenderedWriteup = z
           kind: NeedsYouKind,
           topic: TopicSlug.optional(),
           blockIds: z.array(BlockId.refine((id) => id.startsWith("needsYou-"))).max(LIMITS.blocksPerRevision),
+          // Added when reading a revision, never part of the stored rendering.
+          question: z.object({ id: QuestionSlug, open: z.boolean() }).optional(),
         }),
       )
       .max(LIMITS.needsYouItems)
@@ -400,6 +403,7 @@ export const ThreadView = z
     createdOn: z.int().positive(),
     addressedIn: z.int().positive().optional(),
     questionChanged: z.literal(true).optional(),
+    needsYou: NeedsYouItem.pick({ kind: true, text: true }).optional(),
     comments: z.array(
       z
         .object({
@@ -440,7 +444,10 @@ export const ThreadView = z
   .superRefine((thread, ctx) => {
     if (thread.addressedIn !== undefined && thread.placement.status !== "unplaced")
       ctx.addIssue({ code: "custom", path: ["addressedIn"], message: "only unplaced threads can be addressed" });
-    const isQuestion = thread.target.kind === "question";
+    const { target } = thread;
+    const isQuestion = target.kind === "question";
+    if (thread.needsYou && (!isQuestion || target.path !== NEEDS_YOU_PATH))
+      ctx.addIssue({ code: "custom", path: ["needsYou"], message: "only Needs you threads carry a row" });
     if (!isQuestion && thread.questionChanged)
       ctx.addIssue({
         code: "custom",

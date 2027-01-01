@@ -6,10 +6,9 @@ import { clearDraft, hasDraft, listDrafts, loadDraft, subscribeDrafts } from "..
 import { firstUnsavedNote, type questionDeck } from "../../lib/question-deck.ts";
 import { answerText, sendLabel, unsentFeedback } from "../../lib/questions.ts";
 import { useReviewSend } from "../../lib/use-review-send.ts";
-import { CommentHtml } from "../reading/BlockView.tsx";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
-import { OutcomeBadge } from "../status/OutcomeBadge.tsx";
 import { Button } from "../ui/Button.tsx";
+import { AnswerReplies } from "./AnswerReplies.tsx";
 import { EarlierAnswers } from "./EarlierAnswers.tsx";
 import { FollowAll, FollowPicks, PickSummary } from "./FollowPicks.tsx";
 import { QuestionChanged } from "./PickReasons.tsx";
@@ -228,14 +227,7 @@ export function QuestionSummary(props: SummaryProps) {
                 {!question && <NoLongerAsked />}
                 {changed && <ChangedMarker revision={revision.seq} label="Question changed" />}
                 <p className="whitespace-pre-wrap">{answerText(answer)}</p>
-                {replies.map((reply) => (
-                  <div key={reply.id} className="em-card p-3">
-                    <div className="flex items-center gap-2 text-fg-3">
-                      Agent {reply.outcome && <OutcomeBadge outcome={reply.outcome} />}
-                    </div>
-                    {typeof reply.html === "string" ? <CommentHtml html={reply.html} /> : <p>{reply.body}</p>}
-                  </div>
-                ))}
+                <AnswerReplies replies={replies} />
               </li>
             ))}
           </ol>

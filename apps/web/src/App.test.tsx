@@ -5,6 +5,8 @@ import {
   type FileView,
   type InboxItem,
   LIMITS,
+  NEEDS_YOU_OPTIONS,
+  type NeedsYouKind,
   type RenderedBlock,
   type RevisionView,
   type Target,
@@ -20,6 +22,8 @@ import { App } from "./App.tsx";
 import { type InboxData, inboxQuery, reviewQuery, revisionQuery, settingsQuery } from "./api/queries.ts";
 import type { PhoneTabs } from "./components/layout/PhoneTabs.tsx";
 import type { ReviewTabs, ReviewTabsProps } from "./components/layout/ReviewTabs.tsx";
+import * as writeupView from "./components/reading/Writeup.tsx";
+import { ThreadCard } from "./components/threads/ThreadCard.tsx";
 import { contributorKey } from "./lib/contributors.ts";
 import {
   beginReviewSend,
@@ -34,6 +38,7 @@ import {
 import { getHandoffNotice, openHandoffNotice } from "./lib/handoff-notices.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import * as questionsLoader from "./lib/load-questions.ts";
+import { needsYouTarget } from "./lib/needs-you.ts";
 import { rememberPairingSecret, takePairingSecret } from "./lib/pairing-secret.ts";
 import { answerBaseline } from "./lib/questions.ts";
 import { ReadOnlyReview } from "./lib/read-only-review.ts";
@@ -44,6 +49,7 @@ import { validateReviewSearch } from "./router.tsx";
 import { askFixture } from "./test/ask.ts";
 import { Events } from "./test/events.ts";
 import { chooseInboxView } from "./test/inbox-view.ts";
+import { needsYouFixture } from "./test/needs-you.ts";
 import { stubResizeObserver } from "./test/resize.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -9114,4 +9120,756 @@ test("HTML opinion highlights and document counts omit hidden and dismissed thre
   expect(sheet.getByText("Show route")).toBeTruthy();
   expect(sheet.queryByText("Hide storage")).toBeNull();
   expect(sheet.queryByText("Dismissed route")).toBeNull();
+});
+
+async function openRows(
+  kinds: NeedsYouKind[],
+  prepare?: (rows: Awaited<ReturnType<typeof needsYouFixture>>) => void,
+  tab = "writeup",
+  questionSet?: RevisionView["questionSet"],
+) {
+  const rows = await needsYouFixture(kinds);
+  prepare?.(rows);
+  const refresh = () => {
+    const unsentCount = rows.threads.flatMap((t) => t.comments).filter((c) => c.author === "user" && !c.sent).length;
+    const needsYouCount = rows.view().writeup.needsYou?.filter((row) => row.question?.open).length ?? null;
+    review = { ...item, unsentCount, needsYouCount, pendingSend: false };
+  };
+  refresh();
+  openingRevision(() => ({ ...rows.view(), writeupEmpty: false, questionSet }));
+  const fallback = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation(async (path, init) => {
+    if (init?.method === "DELETE" || (init?.body && init.method)) {
+      const result = rows.write(path, init.method, String(init.body ?? "{}"));
+      refresh();
+      return result;
+    }
+    return fallback?.(path, init) as Promise<Response>;
+  });
+  return { ...rows, ...mount(`/r/${id}?tab=${tab}`) };
+}
+
+async function pressChoice(button: HTMLElement, pressed: boolean) {
+  fireEvent.click(button);
+  await waitFor(() => {
+    expect(button.getAttribute("aria-pressed")).toBe(String(pressed));
+    expect(button.getAttribute("aria-disabled")).not.toBe("true");
+  });
+}
+
+test("Needs you row updates a single draft and keeps its note when the choice clears", async () => {
+  const { threads, writes } = await openRows(["decide"]);
+  const accept = await screen.findByRole("button", { name: "Accept" });
+  expect(screen.queryByRole("tab", { name: "Questions" })).toBeNull();
+  expect(accept.closest(".em-reading-block")).toBeNull();
+  const decline = askButton("Decline");
+  const comment = askButton("Comment");
+  for (const control of [accept, decline, comment])
+    expect(document.getElementById(control.getAttribute("aria-describedby") ?? "")?.textContent).toContain(
+      "Keep both platforms open?",
+    );
+  await pressChoice(accept, true);
+  expect(screen.getByRole("heading", { name: "Needs you · 1 of 1 answered" })).toBeTruthy();
+  expect(screen.getByText("All 1 answered")).toBeTruthy();
+  await pressChoice(decline, true);
+  expect(accept.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(comment);
+  const note = screen.getByRole("textbox", { name: "Note" });
+  expect(document.activeElement).toBe(note);
+  fireEvent.change(note, { target: { value: "Wait for <platform> repairs." } });
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  await waitFor(() => expect(document.activeElement).toBe(comment));
+  expect(threads[0]?.comments).toHaveLength(1);
+  expect(writes.map((w) => w.method)).toEqual(["POST", "PATCH", "PATCH"]);
+  expect(writes[2]?.payload).toMatchObject({ body: "Wait for <platform> repairs.", answer: { choices: ["no"] } });
+  expect(threads[0]?.comments[0]).toMatchObject({
+    sent: false,
+    body: "Wait for <platform> repairs.",
+    answer: { choices: [{ id: "no", label: "Decline" }] },
+  });
+  await pressChoice(decline, false);
+  expect(writes[3]?.payload).toMatchObject({ body: "Wait for <platform> repairs.", answer: { choices: [] } });
+  const row = within(accept.closest("dd") as HTMLElement);
+  expect(row.getByText("Wait for <platform> repairs.")).toBeTruthy();
+  expect(row.getByText("Unsent")).toBeTruthy();
+  expect(row.getByRole("button", { name: "Edit note" })).toBe(comment);
+  expect(threads[0]?.comments).toHaveLength(1);
+});
+
+test("Needs you row retains focus and refuses extra presses until the write settles", async () => {
+  const { writes } = await openRows(["confirm-drift"]);
+  const accept = await screen.findByRole("button", { name: "Accept" });
+  const inboxCount = () => document.querySelector("[data-needs-you-count]")?.textContent;
+  await waitFor(() => expect(inboxCount()).toBe("1 decision"));
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockImplementationOnce(() => pending.promise);
+  fireEvent.click(accept);
+  await waitFor(() => expect(accept.getAttribute("aria-disabled")).toBe("true"));
+  expect(accept.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(accept);
+  fireEvent.click(askButton("Decline"));
+  fireEvent.click(askButton("Comment"));
+  expect(screen.queryByRole("textbox", { name: "Note" })).toBeNull();
+  expect(document.activeElement).toBe(accept);
+  pending.resolve(new Response(null, { status: 500 }));
+  const row = within(accept.closest("dd") as HTMLElement);
+  expect((await row.findByRole("alert")).textContent).toContain("The request failed");
+  expect(accept.getAttribute("aria-pressed")).toBe("false");
+  expect(writes).toEqual([]);
+  expect(document.activeElement).toBe(accept);
+  expect(inboxCount()).toBe("1 decision");
+  await pressChoice(accept, true);
+  await waitFor(() => expect(inboxCount()).toBe("Nothing needs a decision"));
+  await pressChoice(accept, false);
+  await waitFor(() => expect(inboxCount()).toBe("1 decision"));
+  expect(writes.at(-1)?.method).toBe("DELETE");
+  expect(row.queryByText("Unsent")).toBeNull();
+  expect(screen.getByRole("heading", { name: "Needs you · 0 of 1 answered" })).toBeTruthy();
+});
+
+test.each([1280, 390])("Needs you row saves and clears only a written answer at %i px", async (size) => {
+  width = size;
+  const { writes } = await openRows(["answer"]);
+  const opener = await screen.findByRole("button", { name: "Write an answer" });
+  const row = within(opener.closest("dd") as HTMLElement);
+  expect(row.queryByRole("button", { name: /^(Accept|Decline|Comment)$/ })).toBeNull();
+  fireEvent.click(opener);
+  const input = await screen.findByRole("textbox", { name: "Write an answer" });
+  expect(!!input.closest('[role="dialog"]')).toBe(size === 390);
+  fireEvent.change(input, { target: { value: "  " } });
+  expect(askButton("Save answer").disabled).toBe(true);
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  expect(writes).toHaveLength(0);
+  fireEvent.change(input, { target: { value: "At the library." } });
+  fireEvent.click(askButton("Save answer"));
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+  expect(writes[0]?.payload).toEqual({
+    revision: 1,
+    target: needsYouTarget("answer"),
+    body: "At the library.",
+    answer: { choices: [] },
+  });
+  expect(row.getByText("At the library.")).toBeTruthy();
+  expect(row.queryByRole("button", { name: /^(Accept|Decline|Comment)$/ })).toBeNull();
+  fireEvent.click(askButton("Edit answer"));
+  fireEvent.change(await screen.findByRole("textbox", { name: "Edit answer" }), { target: { value: "" } });
+  fireEvent.click(askButton("Save answer"));
+  await screen.findByRole("button", { name: "Write an answer" });
+  expect(writes[1]?.method).toBe("DELETE");
+  expect(row.queryByText("At the library.")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+test("Needs you row reopens a sent written answer without overwriting it", async () => {
+  const { threads } = await openRows(["answer"], ({ add }) => add("answer", true, "By the station."));
+  fireEvent.click(await screen.findByRole("button", { name: "Change answer" }));
+  const opener = askButton("Write an answer");
+  expect(document.activeElement).toBe(opener);
+  fireEvent.click(opener);
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Write an answer" });
+  expect(input.value).toBe("");
+  fireEvent.change(input, { target: { value: "At the market." } });
+  fireEvent.click(askButton("Save answer"));
+  await screen.findByText("At the market.");
+  expect(screen.getByText("By the station.")).toBeTruthy();
+  expect(threads[0]?.comments).toMatchObject([
+    { sent: true, body: "By the station." },
+    { sent: false, body: "At the market.", answer: { choices: [] } },
+  ]);
+});
+
+test("Needs you row keeps sent answers and agent replies when changing the answer", async () => {
+  const { writes } = await openRows(["accept"], ({ add }) => {
+    const thread = add("accept", true, "Add a shelter.");
+    thread.comments.push({
+      id: crypto.randomUUID(),
+      author: "agent",
+      body: "Shelter added.",
+      html: "<p><em>Shelter added.</em></p>",
+      outcome: "fixed",
+      sent: false,
+      sentOn: null,
+    });
+  });
+  const change = await screen.findByRole("button", { name: "Change answer" });
+  expect(screen.getByText("Accepted")).toBeTruthy();
+  expect(screen.getByText("Add a shelter.")).toBeTruthy();
+  expect(screen.getByText("Fixed")).toBeTruthy();
+  expect(screen.getByText("Shelter added.").tagName).toBe("EM");
+  expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+  fireEvent.click(change);
+  await pressChoice(askButton("Decline"), true);
+  expect(writes[0]?.path).toMatch(/\/threads\/[^/]+\/comments$/);
+  expect(screen.getByText("Accepted")).toBeTruthy();
+  expect(screen.getByText("Shelter added.")).toBeTruthy();
+});
+
+test.each(["choice", "note"])("Needs you keeps focus when clearing a changed %s after a tab switch", async (kind) => {
+  const { writes } = await openRows(["decide"], ({ add }) => add("decide", true));
+  fireEvent.click(await screen.findByRole("button", { name: "Change answer" }));
+  expect(document.activeElement).toBe(askButton("Accept"));
+  if (kind === "choice") await pressChoice(askButton("Decline"), true);
+  else {
+    fireEvent.click(askButton("Comment"));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Only until May." } });
+    fireEvent.click(askButton("Save note"));
+    await screen.findByRole("button", { name: "Edit note" });
+  }
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByText("Needs you · Decide");
+  fireEvent.click(screen.getByRole("tab", { name: "Writeup" }));
+  const button = await screen.findByRole("button", { name: kind === "choice" ? "Decline" : "Edit note" });
+  const row = within(button.closest("dd") as HTMLElement);
+  expect(row.getByText("Unsent")).toBeTruthy();
+  fireEvent.click(button);
+  if (kind === "choice") expect(document.activeElement).toBe(button);
+  else {
+    const note = screen.getByRole("textbox", { name: "Edit note" });
+    expect(document.activeElement).toBe(note);
+    fireEvent.change(note, { target: { value: "" } });
+    fireEvent.click(askButton("Save note"));
+  }
+  await waitFor(() => expect(row.queryByText("Unsent")).toBeNull());
+  expect(writes.at(-1)?.method).toBe("DELETE");
+  expect(document.activeElement).toBe(button);
+  expect(askButton(kind === "choice" ? "Decline" : "Comment")).toBe(button);
+});
+
+test("Send delivers a Needs you Decline with its note and a plain Accept together", async () => {
+  const { writes, threads } = await openRows(["decide", "accept"], ({ add }) => {
+    add("accept");
+    add("decide", false, "One lift is closed.");
+  });
+  await pressChoice(
+    await screen.findByRole("button", { name: "Decline", description: "Keep both platforms open?" }),
+    true,
+  );
+  fireEvent.click(askButton("Send 2 answers"));
+  await screen.findByText("Declined");
+  expect(screen.getByText("Accepted")).toBeTruthy();
+  expect(screen.getByText("One lift is closed.")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Change answer" })).toHaveLength(2);
+  expect(writes.at(-1)?.payload).toMatchObject({ kind: "go", revision: 1 });
+  expect(threads.map((thread) => thread.comments[0]?.sentOn)).toEqual([1, 1]);
+});
+
+test.each([true, false])("Needs you row removed with other rows present=%s has a deletable draft", async (present) => {
+  const { writes } = await openRows(present ? ["decide"] : [], ({ add }) => {
+    const removed = add("answer", false, "At the museum.");
+    const saved = removed.comments[0];
+    if (!saved) throw new Error("Missing answer");
+    removed.comments.unshift({ ...saved, id: crypto.randomUUID(), body: "At the pier." });
+  });
+  const card = within(await screen.findByRole("region", { name: /^Needs you/ }));
+  expect(card.getByText("No longer asked")).toBeTruthy();
+  expect(card.getByText("Answer")).toBeTruthy();
+  expect(card.getByText("Where should the bus stop?")).toBeTruthy();
+  expect(card.getByText("At the museum.")).toBeTruthy();
+  expect(card.getByText("At the pier.")).toBeTruthy();
+  expect(card.queryByRole("button", { name: "Accept" }) !== null).toBe(present);
+  fireEvent.click(card.getByRole("button", { name: "Delete", description: /At the museum/ }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Delete this answer?" });
+  expect(within(dialog).getByText("At the museum.")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(card.getAllByRole("button", { name: "Delete" })).toHaveLength(1));
+  expect(writes[0]?.method).toBe("DELETE");
+  expect(card.queryByText(/At the museum/)).toBeNull();
+  expect(card.getByText("At the pier.")).toBeTruthy();
+});
+
+test("a new revision keeps an unchanged Needs you draft and sets aside an Accept on a row changed to Answer", async () => {
+  const rows = await needsYouFixture(["decide", "accept"]);
+  rows.add("decide");
+  rows.add("accept", false, "Keep the evening service.");
+  const first = rows.view();
+  const second = structuredClone(first);
+  const row = second.writeup.needsYou?.[0];
+  const thread = second.threads[0];
+  const answer = thread?.comments[0]?.answer;
+  if (!row || !thread?.needsYou || !answer) throw new Error("Missing proposal");
+  row.kind = "answer";
+  thread.needsYou.kind = "answer";
+  thread.questionChanged = true;
+  answer.dropped = answer.choices;
+  answer.choices = [];
+  newest = 2;
+  review = { ...item, unsentCount: 2 };
+  openingRevision({ ...second, writeupEmpty: false }, { ...first, writeupEmpty: false });
+  mount(`/r/${id}?rev=1&tab=writeup`);
+  expect(await screen.findAllByRole("button", { name: "Accept", pressed: true })).toHaveLength(2);
+  await chooseRevision(2);
+  const write = await screen.findByRole("button", {
+    name: "Write an answer",
+    description: "Keep both platforms open?",
+  });
+  const changed = within(write.closest("dd") as HTMLElement);
+  expect(changed.getAllByText("Question changed").length).toBeGreaterThan(0);
+  expect(changed.getByText("Set aside: Accept")).toBeTruthy();
+  expect(changed.getByText("Unsent")).toBeTruthy();
+  expect(changed.queryByRole("button", { name: /^(Accept|Decline)$/ })).toBeNull();
+  const kept = screen.getByRole("button", { name: "Accept", pressed: true });
+  expect(within(kept.closest("dd") as HTMLElement).getByText("Keep the evening service.")).toBeTruthy();
+  expect(screen.queryByText("No longer asked")).toBeNull();
+  expect(askButton("Approve revision 2").disabled).toBe(true);
+});
+
+test.each(NEEDS_YOU_OPTIONS)("an older Answer row shows a live unsent $label without thumbs", async (choice) => {
+  const rows = await needsYouFixture(["decide"]);
+  const answer = rows.add("decide").comments[0]?.answer;
+  if (!answer) throw new Error("Missing answer");
+  answer.choices = [choice];
+  const current = rows.view();
+  const middle = structuredClone(current);
+  const row = middle.writeup.needsYou?.[0];
+  const thread = middle.threads[0];
+  if (!row?.question || !thread?.needsYou) throw new Error("Missing row");
+  row.kind = "answer";
+  thread.needsYou.kind = "answer";
+  row.question.open = true;
+  newest = 3;
+  review = { ...item, unsentCount: 1 };
+  openingRevision((seq) => ({ ...(seq === 2 ? middle : current), writeupEmpty: false }));
+  mount(`/r/${id}?rev=2&tab=writeup`);
+  const card = within(await screen.findByRole("region", { name: /^Needs you/ }));
+  expect(card.getByText("Unsent")).toBeTruthy();
+  expect(card.getByText(choice.id === "yes" ? "Accepted" : "Declined")).toBeTruthy();
+  expect(card.queryByRole("button", { name: /^(Accept|Decline)$/ })).toBeNull();
+});
+
+test("revision one does not list a draft on a Needs you row first asked in revision two", async () => {
+  const first = await needsYouFixture([]);
+  const second = await needsYouFixture(["decide"]);
+  const thread = second.add("decide");
+  thread.createdOn = 2;
+  first.threads.push({ ...thread, placement: { status: "unplaced", reason: "block-gone" } });
+  newest = 2;
+  review = { ...item, unsentCount: 1 };
+  openingRevision({ ...second.view(), writeupEmpty: false }, { ...first.view(), writeupEmpty: false });
+  mount(`/r/${id}?rev=1&tab=writeup`);
+  await screen.findByText("Reroute the morning service.");
+  expect(screen.queryByText("No longer asked")).toBeNull();
+  expect(screen.queryByText("Keep both platforms open?")).toBeNull();
+  await chooseRevision(2);
+  expect(await screen.findByRole("button", { name: "Accept", pressed: true })).toBeTruthy();
+});
+
+test("Needs you keeps the Writeup tab for removed answers when the revision omits the writeup", async () => {
+  const rows = await needsYouFixture([]);
+  rows.add("answer", false, "Beside the harbour.");
+  rows.add("decide", false, "Keep the platform lights on.");
+  rows.add("accept", true, "Already settled.");
+  review = { ...item, unsentCount: 2, kind: "publish" };
+  openingRevision({
+    writeup: { sections: [] },
+    docs: [{ path: "timetable.md", kind: "markdown", blocks: [] }],
+    threads: rows.threads,
+  });
+  mount(`/r/${id}?tab=docs`);
+  fireEvent.click(await screen.findByRole("tab", { name: "Writeup" }));
+  const card = within(await screen.findByRole("region", { name: "Needs you" }));
+  expect(card.getAllByText("No longer asked")).toHaveLength(2);
+  expect(card.getByText("Where should the bus stop?")).toBeTruthy();
+  expect(card.getByText("Keep both platforms open?")).toBeTruthy();
+  expect(card.getAllByRole("button", { name: "Delete" })).toHaveLength(2);
+  expect(card.queryByText(/Already settled/)).toBeNull();
+  expect(screen.queryByRole("tab", { name: "Questions" })).toBeNull();
+});
+
+test("Needs you row approval names the open and accepted rows and explains a blocker", async () => {
+  await openRows(["accept", "decide", "answer", "confirm-drift"], ({ add }) => {
+    add("accept");
+    add("decide");
+  });
+  const approve = await screen.findByRole<HTMLButtonElement>("button", { name: "Approve revision 1" });
+  await waitFor(() => expect(approve.disabled).toBe(false));
+  expect(screen.getByRole("heading", { name: "Needs you · 2 of 4 answered" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "2 of 4 answered" })).toBeTruthy();
+  fireEvent.click(approve);
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("2 of 4 Needs you rows are still open.");
+  expect(dialog.textContent).toContain("Your 2 accepted rows go out with the approval.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await pressChoice(screen.getByRole("button", { name: "Accept", description: "Keep the new departure time?" }), true);
+  expect(screen.getByRole("heading", { name: "Needs you · 3 of 4 answered" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "3 of 4 answered" })).toBeTruthy();
+  fireEvent.click(approve);
+  const updated = await screen.findByRole("alertdialog");
+  expect(updated.textContent).toContain("1 of 4 Needs you rows is still open.");
+  expect(updated.textContent).toContain("Your 3 accepted rows go out with the approval.");
+  fireEvent.click(within(updated).getByRole("button", { name: "Cancel" }));
+  await pressChoice(screen.getByRole("button", { name: "Decline", description: "Accept the longer journey." }), true);
+  expect(approve.disabled).toBe(true);
+  expect(document.getElementById(approve.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "Send your answers under Needs you first. The agent has to act on them.",
+  );
+});
+
+test.each(["note", "Accept with a note", "written answer", "ordinary comment"])(
+  "Approve explains the blocker alongside a plain Needs you Accept (%s)",
+  async (blocker) => {
+    await openRows(["accept", "decide", "answer"], ({ add, threads }) => {
+      add("accept");
+      if (blocker === "ordinary comment") threads.push(reviewComment());
+      else if (blocker === "written answer") add("answer", false, "At the east gate.");
+      else {
+        const note = add("decide", false, "Check the timetable.").comments[0];
+        if (!note) throw new Error("Missing note");
+        if (blocker === "note") note.answer = { choices: [] };
+      }
+    });
+    const approve = await screen.findByRole<HTMLButtonElement>("button", { name: "Approve revision 1" });
+    expect(approve.disabled).toBe(true);
+    expect(document.getElementById(approve.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      blocker === "ordinary comment"
+        ? "Send or delete before approving"
+        : "Send your answers under Needs you first. The agent has to act on them.",
+    );
+    expect(askButton(/^Send .*answers?$/).disabled).toBe(false);
+  },
+);
+
+test("Needs you row approval sends a single Accept and leaves the other row open", async () => {
+  const { threads, writes } = await openRows(["decide", "answer"]);
+  await pressChoice(await screen.findByRole("button", { name: "Accept" }), true);
+  fireEvent.click(askButton("Approve revision 1"));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  expect(dialog.getByText("1 of 2 Needs you rows is still open.")).toBeTruthy();
+  expect(dialog.getByText("Your 1 accepted row goes out with the approval.")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Approve" }));
+  await screen.findByText("Accepted");
+  expect(writes.at(-1)?.payload).toEqual({ revision: 1, kind: "approve" });
+  expect(threads[0]?.comments[0]?.sentOn).toBe(1);
+  expect(screen.getByRole("heading", { name: "Needs you · 1 of 2 answered" })).toBeTruthy();
+});
+
+test("Comments opens a Needs you row in Writeup and keeps the Questions summary for file answers", async () => {
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  const set = askFixture().set;
+  set.questions = set.questions.filter((q) => q.id === "start" || q.id === "water");
+  for (const question of set.questions) question.open = false;
+  const { history } = await openRows(
+    ["decide", "answer"],
+    ({ add, threads }) => {
+      add("decide", false, "Keep the ramp.");
+      add("answer", true, "Beside the station.");
+      add("accept", false, "A removed row.");
+      threads.push(questionThread("start"), questionThread("water", true));
+    },
+    "comments",
+    set,
+  );
+  const group = within(await screen.findByRole("region", { name: "Writeup · Needs you" }));
+  expect(group.getByText("Needs you · Decide")).toBeTruthy();
+  expect(group.getByText("Keep both platforms open?").tagName).toBe("MARK");
+  expect(screen.queryByRole("tab", { name: "Questions" })).toBeNull();
+  const questions = within(screen.getByRole("region", { name: "Questions" }));
+  const start = questions.getByText("Question · start").closest("article");
+  if (!start) throw new Error("Missing file question thread");
+  fireEvent.click(within(start).getByRole("button", { name: "Answer on the card" }));
+  const sheet = await screen.findByRole("dialog", { name: "Questions" });
+  expect(await within(sheet).findByText("Start planting?")).toBeTruthy();
+  expect(within(sheet).getByRole("region", { name: "Question 1 of 1" })).toBeTruthy();
+  fireEvent.click(within(sheet).getByRole("button", { name: "Next" }));
+  const summary = await within(sheet).findByRole("region", { name: "Question summary" });
+  expect(within(summary).getByText("1 answered · 0 for later")).toBeTruthy();
+  expect(within(summary).getByText("Answered (1)")).toBeTruthy();
+  expect(summary.textContent).toContain("Water now?");
+  expect(summary.textContent).not.toMatch(/Keep the ramp|Beside the station|A removed row|No longer asked/);
+  fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+  const decision = group.getByText("Needs you · Decide").closest("article");
+  if (!decision) throw new Error("Missing decision thread");
+  fireEvent.click(within(decision).getByRole("button", { name: "Answer on the card" }));
+  const accept = await screen.findByRole("button", { name: "Accept" });
+  expect(history.location.href).toContain("tab=writeup");
+  expect(history.location.hash).toContain(accept.getAttribute("aria-describedby"));
+  const block = document.getElementById(accept.getAttribute("aria-describedby") ?? "");
+  expect(block).toBeTruthy();
+  await waitFor(() => expect(scroll.mock.instances).toContain(block));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("Beside the station.")).toBeTruthy();
+  expect(screen.getByText(/A removed row/)).toBeTruthy();
+  expect(loadReadingPosition(readingPositionKey(id, "questions"))?.id).toBe("questions:summary:1");
+});
+
+test.each([1280, 390])("Answer on the card focuses the Needs you row once per press at %i px", async (size) => {
+  width = size;
+  await openRows(["answer", "decide"], ({ add }) => add("decide"), "comments");
+  const open = async () => {
+    const button = await screen.findByRole("button", { name: "Answer on the card" });
+    act(() => button.focus());
+    fireEvent.click(button);
+    const accept = await screen.findByRole("button", { name: "Accept" });
+    expect(button.isConnected).toBe(false);
+    expect(document.activeElement).toBe(accept.closest('[tabindex="-1"]'));
+  };
+  await open();
+  const role = size === 390 ? "link" : "tab";
+  fireEvent.click(screen.getByRole(role, { name: /^Comments/ }));
+  await screen.findByRole("button", { name: "Answer on the card" });
+  const writeup = screen.getByRole(role, { name: "Writeup" });
+  act(() => writeup.focus());
+  fireEvent.click(writeup);
+  await screen.findByRole("button", { name: "Accept" });
+  expect(document.activeElement).toBe(writeup);
+  fireEvent.click(screen.getByRole(role, { name: /^Comments/ }));
+  await open();
+});
+
+test("Answer on the card focuses an already mounted row on each press and never on a later tab visit", async () => {
+  // Keep the Comments action beside the writeup so the destination stays mounted.
+  const { Writeup } = writeupView;
+  vi.spyOn(writeupView, "Writeup").mockImplementation((props) => (
+    <>
+      <Writeup {...props} />
+      {props.threads[0] && <ThreadCard {...props} thread={props.threads[0]} surface="comments" />}
+    </>
+  ));
+  await openRows(["decide", "accept"], ({ add }) => {
+    add("decide");
+    add("accept", true);
+  });
+  const accept = await screen.findByRole("button", { name: "Accept" });
+  const row = accept.closest('[tabindex="-1"]');
+  fireEvent.click(askButton("Change answer"));
+  for (let press = 0; press < 2; press++) {
+    const button = askButton("Answer on the card");
+    act(() => button.focus());
+    fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    expect(accept.isConnected).toBe(true);
+  }
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByRole("region", { name: "Writeup · Needs you" });
+  const writeup = screen.getByRole("tab", { name: "Writeup" });
+  act(() => writeup.focus());
+  fireEvent.click(writeup);
+  await screen.findByRole("button", { name: "Accept" });
+  expect(document.activeElement).toBe(writeup);
+});
+
+test("the Questions tab leaves removed Needs you answers in Comments and out of its summary", async () => {
+  const rows = await needsYouFixture([]);
+  rows.add("answer", false, "Beside the station.");
+  rows.add("accept", true, "Keep the old sign.");
+  newest = 2;
+  openAsk(1280, "?rev=2", ({ set, threads }) => {
+    set.questions = set.questions.filter((q) => q.id === "start");
+    threads.push(...rows.threads);
+  });
+  await screen.findByRole("region", { name: "Question 1 of 1" });
+  expect(screen.getByRole("tab", { name: "Questions" }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(askButton("Later"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(within(summary).getByText("0 answered · 1 for later")).toBeTruthy();
+  expect(summary.textContent).not.toMatch(/Beside the station|Keep the old sign|No longer asked|Answered \(/);
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  const previous = (await screen.findByText("Needs you · Answer")).closest("article");
+  if (!previous) throw new Error("Missing removed answer");
+  expect(previous.textContent).toContain("No longer asked");
+  expect(previous.textContent).toContain("Where should the bus stop?");
+  expect(previous.textContent).toContain("Beside the station.");
+  expect(within(previous).getByRole("button", { name: "Delete" })).toBeTruthy();
+  expect(within(previous).queryByRole("button", { name: "Answer on the card" })).toBeNull();
+});
+
+test("resuming a removed file question note never opens a Needs you row with the same id", async () => {
+  const key = draftKey(id, { kind: "question", path: "round.json", questionId: "decide" });
+  saveDraft(key, "Plant after the rain.");
+  await openRows(["decide"], undefined, "comments");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  const summary = within(await screen.findByRole("region", { name: "Question summary" }));
+  expect(summary.getByText("No longer asked")).toBeTruthy();
+  expect(summary.getByText("Plant after the rain.")).toBeTruthy();
+  fireEvent.click(summary.getByRole("button", { name: "Discard" }));
+  expect(listDrafts(id)).toHaveLength(0);
+});
+
+test("Needs you threads respect Hide resolved, Show in place and the comment jump keys", async () => {
+  vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([
+    new DOMRect(0, 100, 200, 20),
+  ] as unknown as DOMRectList);
+  const { history } = await openRows(
+    ["decide", "accept", "answer"],
+    ({ add }) => {
+      add("answer", false, "At the square.");
+      add("accept", true).state = "resolved";
+      add("decide");
+    },
+    "comments",
+  );
+  const hide = await screen.findByRole("checkbox", { name: "Hide resolved" });
+  expect(screen.getByText("Needs you · Accept")).toBeTruthy();
+  fireEvent.click(hide);
+  expect(screen.queryByText("Needs you · Accept")).toBeNull();
+  const first = screen.getByText("Needs you · Decide").closest("article");
+  if (!first) throw new Error("Missing row thread");
+  fireEvent.click(within(first).getByRole("link", { name: "Show in place" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(history.location.href).toContain("tab=writeup");
+  expect(history.location.hash).toContain(first.id);
+  expect(within(dialog).getByText("Needs you · Decide")).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: "." });
+  expect(within(screen.getByRole("dialog")).getByText("Needs you · Answer")).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: "," });
+  expect(within(screen.getByRole("dialog")).getByText("Needs you · Decide")).toBeTruthy();
+});
+
+test.each([true, false])("Needs you row resumes a local note when present=%s", async (present) => {
+  const key = draftKey(id, needsYouTarget("decide"));
+  saveDraft(key, "Keep a spare platform.");
+  const { history } = await openRows(present ? ["decide"] : [], undefined, "comments");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  if (present) {
+    const note = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Note" });
+    expect(note.value).toBe("Keep a spare platform.");
+    expect(document.activeElement).toBe(note);
+    expect(history.location.href).toContain("tab=writeup");
+    expect(history.location.hash).toContain(askButton("Comment").getAttribute("aria-describedby"));
+    fireEvent.keyDown(note, { key: "Escape" });
+    expect(document.activeElement).toBe(askButton("Comment"));
+    expect(askButton("Approve revision 1").disabled).toBe(true);
+    expect(listDrafts(id)).toHaveLength(1);
+  } else {
+    const card = within(await screen.findByRole("region", { name: "Needs you" }));
+    expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+    expect(card.getByText("No longer asked")).toBeTruthy();
+    expect(card.getByText("Keep a spare platform.")).toBeTruthy();
+    expect(card.getAllByRole("button")).toEqual([card.getByRole("button", { name: "Discard" })]);
+    fireEvent.click(card.getByRole("button", { name: "Discard" }));
+    expect(listDrafts(id)).toHaveLength(0);
+  }
+});
+
+test("a removed Needs you note scrolls and takes focus once per Resume across tab switches", async () => {
+  saveDraft(draftKey(id, needsYouTarget("decide")), "Keep a spare platform.");
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  await openRows([], undefined, "comments");
+  const resume = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    const entry = (await screen.findByText("No longer asked")).closest('[tabindex="-1"]');
+    expect(document.activeElement).toBe(entry);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scroll.mock.instances[0]).toBe(entry);
+  };
+  await resume();
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByRole("button", { name: "Resume" });
+  const writeup = screen.getByRole("tab", { name: "Writeup" });
+  act(() => writeup.focus());
+  scroll.mockClear();
+  fireEvent.click(writeup);
+  await screen.findByText("No longer asked");
+  expect(document.activeElement).toBe(writeup);
+  expect(scroll).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await resume();
+});
+
+test("Needs you row restores a typed note after reload and blocks Send and Approve until saved", async () => {
+  const { unmount, writes } = await openRows(["decide"], ({ add }) => add("decide"));
+  const decision = await screen.findByRole("button", { name: "Comment" });
+  expect(askButton("Approve revision 1").disabled).toBe(false);
+  expect(askButton("Send 1 answer").disabled).toBe(false);
+  fireEvent.click(decision);
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Only until May." } });
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  expect(askButton("Approve revision 1").disabled).toBe(true);
+  unmount();
+  client.clear();
+  window.dispatchEvent(new StorageEvent("storage", { key: null, storageArea: localStorage }));
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  const note = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Note" });
+  expect(note.value).toBe("Only until May.");
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  expect(askButton("Approve revision 1").disabled).toBe(true);
+  fireEvent.click(askButton("Save note"));
+  await waitFor(() => expect(askButton("Send 1 answer").disabled).toBe(false));
+  expect(askButton("Approve revision 1").disabled).toBe(true);
+  expect(writes).toMatchObject([
+    { method: "PATCH", payload: { body: "Only until May.", answer: { choices: ["yes"] } } },
+  ]);
+});
+
+test("a phone Needs you row opens Comment and Edit note in a sheet and returns focus", async () => {
+  width = 390;
+  const { writes } = await openRows(["confirm-drift"]);
+  const comment = await screen.findByRole("button", { name: "Comment" });
+  expect(screen.queryByRole("link", { name: "Questions" })).toBeNull();
+  fireEvent.click(comment);
+  const sheet = within(await screen.findByRole("dialog", { name: "Note" }));
+  fireEvent.change(sheet.getByRole("textbox"), { target: { value: "Check the school run." } });
+  fireEvent.click(sheet.getByRole("button", { name: "Save note" }));
+  await waitFor(() => expect(document.activeElement).toBe(comment));
+  expect(writes[0]?.payload).toMatchObject({ answer: { choices: [] }, body: "Check the school run." });
+  fireEvent.click(askButton("Edit note"));
+  const edit = within(await screen.findByRole("dialog", { name: "Edit note" }));
+  expect(edit.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Check the school run.");
+  fireEvent.click(edit.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(comment));
+  expect(writes).toHaveLength(1);
+});
+
+test("a removed Needs you row note stays in Comments when the new revision only has Questions", async () => {
+  saveDraft(draftKey(id, needsYouTarget("decide")), "Keep both platforms.");
+  openAsk(1280, "?tab=comments");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  const drafts = within(screen.getByRole("region", { name: "Unsaved comments" }));
+  expect(drafts.getByText("No longer asked")).toBeTruthy();
+  expect(drafts.getByText("Keep both platforms.")).toBeTruthy();
+  expect(drafts.queryByRole("button", { name: "Resume" })).toBeNull();
+  fireEvent.click(drafts.getByRole("button", { name: "Discard" }));
+  expect(listDrafts(id)).toHaveLength(0);
+  expect(screen.queryByRole("region", { name: "Unsaved comments" })).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector("[data-comments-list]"));
+});
+
+test("discarding a removed Needs you note focuses Unsaved comments while another draft remains", async () => {
+  saveDraft(draftKey(id, needsYouTarget("decide")), "Keep both platforms.");
+  saveDraft(draftKey(id, { kind: "review" }), "Check the timetable.");
+  openAsk(1280, "?tab=comments");
+  const note = (await screen.findByText("Keep both platforms.")).closest("article");
+  if (!note) throw new Error("Missing note");
+  fireEvent.click(within(note).getByRole("button", { name: "Resume" }));
+  const entry = screen.getByText("No longer asked").closest('[tabindex="-1"]');
+  if (!(entry instanceof HTMLElement)) throw new Error("Missing removed row");
+  fireEvent.click(within(entry).getByRole("button", { name: "Discard" }));
+  expect(listDrafts(id)).toHaveLength(1);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: /Unsaved comments/ }));
+});
+
+test("Needs you row preserves a local edit across a choice and typing during save", async () => {
+  const { writes } = await openRows(["decide"]);
+  fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
+  const note = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note" });
+  fireEvent.change(note, { target: { value: "Wait for repairs." } });
+  const accept = askButton("Accept");
+  await pressChoice(accept, true);
+  expect(document.activeElement).toBe(accept);
+  expect(note.value).toBe("Wait for repairs.");
+  expect(writes[0]?.payload.body).toBe("");
+  const gate = Promise.withResolvers<void>();
+  const fetch = fetchMock.getMockImplementation();
+  if (!fetch) throw new Error("Missing mock");
+  fetchMock.mockImplementationOnce(async (path, init) => {
+    await gate.promise;
+    return fetch(path, init);
+  });
+  const save = askButton("Save note");
+  save.focus();
+  fireEvent.click(save);
+  await waitFor(() => expect(accept.getAttribute("aria-disabled")).toBe("true"));
+  expect(save.disabled).toBe(false);
+  expect(save.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(save);
+  fireEvent.click(save);
+  note.focus();
+  fireEvent.change(note, { target: { value: "Wait for the inspection." } });
+  gate.resolve();
+  await waitFor(() => expect(accept.getAttribute("aria-disabled")).not.toBe("true"));
+  expect(note.value).toBe("Wait for the inspection.");
+  fireEvent.click(askButton("Save note"));
+  await waitFor(() => expect(listDrafts(id)).toHaveLength(0));
+  expect(writes.map((w) => w.payload.body)).toEqual(["", "Wait for repairs.", "Wait for the inspection."]);
 });

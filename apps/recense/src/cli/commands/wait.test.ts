@@ -18,6 +18,25 @@ import { takeFeedback } from "./wait.ts";
 const reviewId = randomUUID();
 const approve: WaitResult = { kind: "approve", reviewId, deliveryId: randomUUID(), revision: 1 };
 
+test("wait adds the readable line to each approved row", async () => {
+  const f = await commandFixture();
+  const answer = {
+    questionId: "row",
+    prompt: "Keep both trays?",
+    type: "yes-no",
+    needsYou: "decide",
+    choices: [{ id: "yes", label: "Accept" }],
+    note: "",
+  };
+  f.setResponse(async (url) =>
+    String(url).endsWith("/confirm")
+      ? new Response(null, { status: 204 })
+      : Response.json({ ...approve, answers: [answer] }),
+  );
+  expect(await run(["wait", reviewId], f.io)).toBe(0);
+  expect(JSON.parse(f.stdout.join(""))).toEqual({ ...approve, answers: [{ ...answer, line: "Accept." }] });
+});
+
 test.each([
   { features: [CONTRIBUTOR_PICKS_FEATURE], accepts: ["closed", "picks"] },
   { features: [PDF_PAGE_FEATURE, CONTRIBUTOR_CONTEXT_FEATURE], accepts: ["closed", "pdf-page", "contributor"] },

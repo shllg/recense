@@ -539,5 +539,13 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
       "CREATE INDEX `picks_owner_review_idx` ON `picks` (`owner_id`,`review_id`);",
       "CREATE INDEX `picks_owner_review_send_idx` ON `picks` (`owner_id`,`review_id`,`send_id`);"
     ]
+  },
+  {
+    "tag": "0045_flashy_moondragon",
+    "when": 1798680539447,
+    "hash": "50855989c188cb32c6a354ca58c9123d4b42e1b8088180946247f08cd00b4c2f",
+    "statements": [
+      "ALTER TABLE `revision_questions` ADD `needs_you` text;"
+    ]
   }
 ];

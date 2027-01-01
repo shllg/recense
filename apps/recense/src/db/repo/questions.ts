@@ -2,10 +2,11 @@ import {
   type AnswerInput,
   type HandoffAnswer,
   LIMITS,
+  NEEDS_YOU_PATH,
   restoreAnswerChoices,
   type StoredAnswer,
 } from "@recense/contract";
-import { and, desc, eq, isNotNull, isNull, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lte, type SQL, sql } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Queries } from "../client.ts";
 import { comments, questionSets, revisionQuestions, revisions, threads } from "../schema.ts";
@@ -13,20 +14,32 @@ import { newestRevision } from "./thread-access.ts";
 
 export async function placementQuestions(ownerId: string, q: Queries, revisionId: string) {
   const rows = await q
-    .select({ id: revisionQuestions.questionId, path: questionSets.path })
+    .select({ id: revisionQuestions.questionId, path: questionSets.path, needsYou: revisionQuestions.needsYou })
     .from(revisionQuestions)
-    .innerJoin(
+    .leftJoin(
       questionSets,
       and(eq(questionSets.ownerId, ownerId), eq(questionSets.revisionId, revisionQuestions.revisionId)),
     )
     .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, revisionId)));
-  return new Map(rows.map((row) => [row.id, row.path]));
+  const paths = new Map<string, string>();
+  for (const row of rows) {
+    if (row.needsYou) paths.set(row.id, NEEDS_YOU_PATH);
+    else if (row.path) paths.set(row.id, row.path);
+  }
+  return paths;
 }
 
-function findQuestion(ownerId: string, q: Queries, reviewId: string, questionId: string, version: SQL) {
+const threadRow = sql`rq.owner_id=threads.owner_id and rq.review_id=threads.review_id and rq.revision_id=threads.created_revision_id`;
+// The id is derived from the exact text, so the creation revision also labels a removed row.
+export const needsYouText = sql<
+  string | null
+>`(select rq.prompt from revision_questions rq where ${threadRow} and rq.question_id=threads.question_id and rq.needs_you is not null)`;
+
+function findQuestion(ownerId: string, q: Queries, reviewId: string, questionId: string, ...version: SQL[]) {
   return q
     .select({
       questionId: revisionQuestions.questionId,
+      needsYou: revisionQuestions.needsYou,
       prompt: revisionQuestions.prompt,
       type: revisionQuestions.type,
       options: revisionQuestions.options,
@@ -40,7 +53,7 @@ function findQuestion(ownerId: string, q: Queries, reviewId: string, questionId:
         eq(revisionQuestions.ownerId, ownerId),
         eq(revisionQuestions.reviewId, reviewId),
         eq(revisionQuestions.questionId, questionId),
-        version,
+        ...version,
       ),
     )
     .orderBy(desc(revisions.seq))
@@ -69,6 +82,7 @@ export async function pickQuestions(ownerId: string, q: Queries, reviewId: strin
         eq(revisionQuestions.ownerId, ownerId),
         eq(revisionQuestions.reviewId, reviewId),
         eq(revisionQuestions.revisionId, revisionId),
+        isNull(revisionQuestions.needsYou),
       ),
     );
   return new Map(rows.map((row) => [row.questionId, row]));
@@ -136,24 +150,36 @@ export function publicAnswer({ choices, dropped, fingerprint }: StoredAnswer, vi
 }
 
 export function readHandoffAnswers(ownerId: string, q: Queries, reviewId: string) {
-  const questions = new Map<string, Pick<HandoffAnswer, "prompt" | "type" | "questionChanged">>();
+  const questions = new Map<string, Pick<HandoffAnswer, "prompt" | "type" | "needsYou" | "questionChanged">>();
   return async (questionId: string, stored: StoredAnswer, note: string, revisionId: string): Promise<HandoffAnswer> => {
     const key = JSON.stringify([questionId, stored.fingerprint, revisionId]);
     let question = questions.get(key);
     if (!question) {
       const sent = await findQuestion(ownerId, q, reviewId, questionId, eq(revisionQuestions.revisionId, revisionId));
       const changed = sent?.fingerprint !== stored.fingerprint;
-      const row = changed
-        ? ((await findQuestion(
+      let row = sent;
+      if (changed) {
+        const sentSeq = q
+          .select({ seq: revisions.seq })
+          .from(revisions)
+          .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), eq(revisions.id, revisionId)));
+        row =
+          (await findQuestion(
             ownerId,
             q,
             reviewId,
             questionId,
             eq(revisionQuestions.fingerprint, stored.fingerprint),
-          )) ?? sent)
-        : sent;
+            lte(revisions.seq, sentSeq),
+          )) ?? sent;
+      }
       if (!row) throw new Error("Missing question for stored answer");
-      question = { prompt: row.prompt, type: row.type, ...(changed && { questionChanged: true }) };
+      question = {
+        prompt: row.prompt,
+        type: row.type,
+        ...(row.needsYou && { needsYou: row.needsYou }),
+        ...(changed && { questionChanged: true }),
+      };
       questions.set(key, question);
     }
     return { questionId, ...question, ...publicAnswer(stored), note };

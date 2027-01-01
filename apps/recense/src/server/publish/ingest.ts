@@ -39,6 +39,7 @@ import {
 } from "../../db/schema.ts";
 import type { BlobStore } from "../../store/blobs.ts";
 import { ApiError } from "../http/errors.ts";
+import { releaseStaleApprovals } from "../mailbox/take.ts";
 import { yieldToLoop } from "../pacing.ts";
 import { changeWork, insertChangedBlocks } from "./changed.ts";
 import { countDiffFiles } from "./counts.ts";
@@ -47,12 +48,13 @@ import { abortable, checkPublishSignal, PublishAborted, publishSlots } from "./l
 import { checkPdfSignatures, checkRecordingSignatures, fileMediaType } from "./media.ts";
 import { ownerHead } from "./media-head.ts";
 import { resolveNoteRanges } from "./notes.ts";
-import { renderQuestionSet } from "./questions.ts";
+import { renderQuestionSet, revisionQuestionRows } from "./questions.ts";
 import { renderRevision, writeupSourceJson } from "./render.ts";
 import { revisionTransition } from "./transitions.ts";
 import type { Executor, SharedSides, Work, WorkLast } from "./work.ts";
 
 type Deps = { db: Db; blobs: BlobStore; baseUrl: string; executor?: Executor; signal?: AbortSignal };
+type IngestResult = PublishResponseWire & { released: boolean };
 type FileRow = typeof files.$inferSelect;
 async function findReview(ownerId: string, instanceId: string, input: PublishRequest, q: Queries, create = true) {
   const owned = and(eq(reviews.ownerId, ownerId), eq(reviews.originInstanceId, instanceId));
@@ -104,7 +106,7 @@ export async function ingest(
   instanceId: string,
   input: PublishRequest,
   deps: Deps,
-): Promise<PublishResponseWire> {
+): Promise<IngestResult> {
   let release: (() => void) | undefined;
   try {
     release = await publishSlots.acquire(deps.signal);
@@ -124,7 +126,7 @@ async function computePublish(
   instanceId: string,
   input: PublishRequest,
   deps: Deps,
-): Promise<PublishResponseWire> {
+): Promise<IngestResult> {
   const writeupEmpty = writeupIsEmpty(input.writeup);
   const decisionCount = needsYouCount(input.writeup);
   const worker = deps.executor ? undefined : workerExecutor();
@@ -347,7 +349,7 @@ async function computePublish(
       (bytes) => deps.blobs.put(ownerId, bytes, "application/json"),
       deps.signal,
       undefined,
-      { refuseUnlistedMedia: true, writeupSourceLimit },
+      { needsYouQuestions: true, refuseUnlistedMedia: true, writeupSourceLimit },
     );
     questionRender ??= renderQuestionSet(
       input,
@@ -362,11 +364,8 @@ async function computePublish(
     );
     const questionSet = await questionRender;
     // A foreign-key retry may have rendered the writeup and docs again while the question blob was pinned.
-    if (
-      stagedQuestion &&
-      (prepared.count + stagedQuestion.blockCount > LIMITS.blocksPerRevision ||
-        prepared.bytes + stagedQuestion.size > LIMITS.renderedBytesPerRevision)
-    )
+    const questions = await revisionQuestionRows(questionSet, prepared.bytes, input.writeup.needsYou);
+    if (stagedQuestion && prepared.count + stagedQuestion.blockCount > LIMITS.blocksPerRevision)
       throw new ApiError("too_large");
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
     const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata, pdfMetadata } = prepared;
@@ -507,7 +506,7 @@ async function computePublish(
           ...(needsTopicText
             ? { topicText: new Map(input.topics.map((t) => [t.slug, { title: t.title, summary: t.summary }])) }
             : {}),
-          questions: new Map(questionSet?.rows.map((row) => [row.questionId, questionSet.path])),
+          questions: questions.paths,
           threads: workThreads,
         });
         if (result.kind !== "place") throw new Error("wrong result");
@@ -587,12 +586,17 @@ async function computePublish(
               mediaType: "application/json",
             })
             .onConflictDoNothing();
+        const scope = { ownerId, reviewId: review.id, revisionId: revision.id };
         if (questionSet) {
-          const { rows, ...set } = questionSet;
-          const scope = { ownerId, reviewId: review.id, revisionId: revision.id };
-          await q.insert(questionSets).values({ ...scope, ...set });
-          await q.insert(revisionQuestions).values(rows.map((row) => ({ ...scope, ...row })));
-          await pruneDraftChoices(ownerId, q, review.id, rows);
+          const { path, sourceBlob, renderedBlob } = questionSet;
+          await q.insert(questionSets).values({ ...scope, path, sourceBlob, renderedBlob });
+        }
+        const released = previous
+          ? (await releaseStaleApprovals(ownerId, q, review.id, revision.id, Date.now())).released
+          : false;
+        if (questions.rows.length) {
+          await q.insert(revisionQuestions).values(questions.rows.map((row) => ({ ...scope, ...row })));
+          await pruneDraftChoices(ownerId, q, review.id, questions.rows);
         }
         if (input.tags?.length)
           await writeAgentItemTags(ownerId, q, instanceId, review.id, { add: input.tags, remove: [] }, Date.now());
@@ -757,6 +761,7 @@ async function computePublish(
         await yieldToLoop("publish-finalize");
         checkPublishSignal(deps.signal);
         return {
+          released,
           reviewId: review.id,
           revision: revision.seq,
           url: `${deps.baseUrl}/r/${review.id}`,

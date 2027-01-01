@@ -5,6 +5,7 @@ import { normalizeGlossaryForm, validGlossaryForm } from "./glossary-form.ts";
 import { LIMITS } from "./limits.ts";
 import { ManifestIssueRefs, PublishLinks, RepoUrl } from "./links.ts";
 import { MediaPins } from "./media-pins.ts";
+import { NEEDS_YOU_PATH } from "./needs-you.ts";
 import { isPdfPath } from "./path-rules.ts";
 import { isPlainWriteupLine } from "./plain-text.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
@@ -423,6 +424,11 @@ export function recordingSignatureError(extension: string, head: Uint8Array): st
   }
 }
 
+export function validateQuestionFilePath(file: { role: string; path: string }, ctx: z.RefinementCtx) {
+  if (file.role === "questions" && file.path === NEEDS_YOU_PATH)
+    ctx.addIssue({ code: "custom", path: ["path"], message: "path reserved for Needs you questions" });
+}
+
 export function validateQuestionFileCount(files: { role: string }[], ctx: z.RefinementCtx) {
   const first = files.findIndex((file) => file.role === "questions");
   if (first < 0) return;
@@ -459,6 +465,7 @@ export const PublishManifest = z
             prepared: PreparedFile.optional(),
           })
           .superRefine(validateDocView)
+          .superRefine(validateQuestionFilePath)
           .refine((file) => file.role === "doc" || file.title === undefined, {
             path: ["title"],
             message: "only doc files have titles",

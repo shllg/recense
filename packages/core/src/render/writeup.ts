@@ -21,8 +21,9 @@ import type { DocLinks } from "../links.ts";
 import type { Block } from "./blocks.ts";
 import { TERM_MATCH_STEP_BUDGET, termMatcher } from "./doc-terms.ts";
 import { limitDefinition } from "./glossary-definition.ts";
-import { type RenderEffects, renderMarkdownWithBudget } from "./markdown.ts";
+import { markdownProcessor, type RenderEffects, renderMarkdownWithBudget } from "./markdown.ts";
 import type { PinOptions } from "./media-pins.ts";
+import { invalidNeedsYouRow } from "./needs-you-row.ts";
 import { normalizeText } from "./normalize.ts";
 import type { MediaSize } from "./sanitize.ts";
 
@@ -117,10 +118,16 @@ export async function renderWriteup(
     metadata: (item: T, blockIds: string[], index: number) => M,
   ): Promise<M[]> => {
     if (!items?.length) return [];
+    const effects = meta.effects;
     const blocks: Block[] = [];
     const result: M[] = [];
     const occurrences = new Map<string, number>();
     for (const [index, item] of items.entries()) {
+      if (key === "needsYou" && effects && !effects.invalidNeedsYou) {
+        const processor = await markdownProcessor();
+        const reason = invalidNeedsYouRow(processor.parse(item.text), item.text);
+        if (reason) effects.invalidNeedsYou = { index, reason };
+      }
       const rendered = await renderMarkdownWithBudget(
         item.text,
         key,
@@ -129,7 +136,7 @@ export async function renderWriteup(
         meta.media,
         meta.docs,
         "",
-        meta.effects,
+        effects,
         meta.mediaSizes,
         matcher,
         pins,

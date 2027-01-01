@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   answerLine,
   DEFAULT_MODE,
+  type HandoffAnswer,
   type HandoffComment,
   LEASE_SECONDS,
   LIMITS,
@@ -12,10 +13,19 @@ import {
 } from "@recense/contract";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
-import { readHandoffAnswers } from "../../db/repo/questions.ts";
+import { pruneDraftChoices, publicAnswer, readHandoffAnswers } from "../../db/repo/questions.ts";
 import { snoozeInEffect } from "../../db/repo/snooze.ts";
 import { commentOrder, newestRevision, requireReview } from "../../db/repo/thread-access.ts";
-import { comments, deliveries, placements, reviews, revisions, sends, threads } from "../../db/schema.ts";
+import {
+  comments,
+  deliveries,
+  placements,
+  reviews,
+  revisionQuestions,
+  revisions,
+  sends,
+  threads,
+} from "../../db/schema.ts";
 import type { Principal } from "../auth/principal.ts";
 import { ApiError } from "../http/errors.ts";
 import {
@@ -32,12 +42,120 @@ import {
 
 async function reopen(ownerId: string, q: Queries, reviewId: string, now: number, approvedRevisions: string[]) {
   if (!approvedRevisions.length) return;
-  await q
+  return q
     .update(reviews)
     .set({ state: "open", approvedRevision: null, approvedAt: null, updatedAt: now })
     .where(
       and(eq(reviews.ownerId, ownerId), eq(reviews.id, reviewId), inArray(reviews.approvedRevision, approvedRevisions)),
-    );
+    )
+    .returning({ id: reviews.id })
+    .get();
+}
+
+/** Run after releasing expired leases on take, or before carrying drafts on publish. */
+export async function releaseStaleApprovals(
+  ownerId: string,
+  q: Queries,
+  reviewId: string,
+  newestId: string,
+  now: number,
+) {
+  const stale = await q
+    .update(sends)
+    .set({ setAsideAt: now })
+    .where(
+      and(
+        eq(sends.ownerId, ownerId),
+        eq(sends.reviewId, reviewId),
+        eq(sends.kind, "approve"),
+        ne(sends.revisionId, newestId),
+        isNull(sends.deliveryId),
+        isNull(sends.setAsideAt),
+      ),
+    )
+    .returning({ id: sends.id, revisionId: sends.revisionId });
+  if (!stale.length) return { stale, released: false };
+  // Only restore the last user answer. A later Send or an existing draft supersedes the Accept.
+  const released = await q
+    .update(comments)
+    .set({ sendId: null })
+    .where(
+      and(
+        eq(comments.ownerId, ownerId),
+        eq(comments.reviewId, reviewId),
+        sql`comments.rowid in (select c.rowid from comments c
+        where c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.author = 'user' and c.answer is not null
+          and c.send_id in (select value from json_each(${JSON.stringify(stale.map((s) => s.id))}))
+          and not exists (select 1 from comments d where d.owner_id = c.owner_id and d.review_id = c.review_id
+            and d.thread_id = c.thread_id and d.author = 'user' and (d.send_id is null or d.rowid > c.rowid)))`,
+      ),
+    )
+    .returning({ threadId: comments.threadId });
+  if (released.length)
+    await q
+      .update(threads)
+      .set({ state: "open", updatedAt: now })
+      .where(
+        and(
+          eq(threads.ownerId, ownerId),
+          eq(threads.reviewId, reviewId),
+          sql`${threads.id} in (select value from json_each(${JSON.stringify(released.map((row) => row.threadId))}))`,
+        ),
+      );
+  return { stale, released: released.length > 0 };
+}
+
+// A redelivered approval cannot speak for a row the reviewer has since answered.
+// Only sent comments count here, so drafts stay private.
+const latestSentAnswer = sql`not exists (select 1 from comments later
+  where later.owner_id = ${comments.ownerId} and later.review_id = ${comments.reviewId}
+    and later.thread_id = ${comments.threadId} and later.author = 'user'
+    and later.send_id is not null and later.rowid > ${commentOrder})`;
+
+async function approvalAnswers(ownerId: string, q: Queries, reviewId: string, deliveryId: string) {
+  const rows = await q
+    .select({
+      questionId: revisionQuestions.questionId,
+      needsYou: revisionQuestions.needsYou,
+      prompt: revisionQuestions.prompt,
+      type: revisionQuestions.type,
+      answer: comments.answer,
+      note: comments.body,
+    })
+    .from(sends)
+    .innerJoin(
+      comments,
+      and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId), eq(comments.sendId, sends.id)),
+    )
+    .innerJoin(
+      threads,
+      and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId), eq(threads.id, comments.threadId)),
+    )
+    .innerJoin(
+      revisionQuestions,
+      and(
+        eq(revisionQuestions.ownerId, ownerId),
+        eq(revisionQuestions.reviewId, reviewId),
+        eq(revisionQuestions.revisionId, sends.revisionId),
+        eq(revisionQuestions.questionId, threads.questionId),
+      ),
+    )
+    .where(
+      and(
+        eq(sends.ownerId, ownerId),
+        eq(sends.reviewId, reviewId),
+        eq(sends.deliveryId, deliveryId),
+        eq(sends.kind, "approve"),
+        eq(comments.author, "user"),
+        latestSentAnswer,
+      ),
+    )
+    .orderBy(revisionQuestions.position, commentOrder);
+  const answers = new Map<string, HandoffAnswer>();
+  for (const { questionId, needsYou, prompt, type, answer, note } of rows)
+    if (needsYou && answer)
+      answers.set(questionId, { questionId, needsYou, prompt, type, ...publicAnswer(answer), note });
+  return [...answers.values()];
 }
 
 async function claimSends(
@@ -48,7 +166,7 @@ async function claimSends(
   accepts: readonly TakeAccept[],
   authorize?: (q: Queries) => Promise<void>,
   maxBytes: number = LIMITS.handoffBytes,
-): Promise<Exclude<WaitResult, { kind: "pending" }> | null> {
+): Promise<Exclude<WaitResult, { kind: "pending" }> | { kind: "pending"; revision: number } | null> {
   const ownerId = principal.ownerId;
   const byteLimit = Math.min(maxBytes, LIMITS.handoffBytes);
   // An empty poll reads committed state without waiting behind a publishing writer.
@@ -98,20 +216,29 @@ async function claimSends(
       isNull(sends.deliveryId),
       isNull(sends.setAsideAt),
     );
-    const stale = await q
-      .update(sends)
-      .set({ setAsideAt: now })
-      .where(and(unclaimed, eq(sends.kind, "approve"), ne(sends.revisionId, newest.id)))
-      .returning({ revisionId: sends.revisionId });
-    if (stale.length)
-      await reopen(
-        ownerId,
-        q,
-        reviewId,
-        now,
-        stale.map((s) => s.revisionId),
-      );
-    if (!(await q.select({ id: sends.id }).from(sends).where(unclaimed).limit(1).get())) return null;
+    const { stale, released } = await releaseStaleApprovals(ownerId, q, reviewId, newest.id, now);
+    if (released) {
+      const current = await q
+        .select()
+        .from(revisionQuestions)
+        .where(
+          and(
+            eq(revisionQuestions.ownerId, ownerId),
+            eq(revisionQuestions.reviewId, reviewId),
+            eq(revisionQuestions.revisionId, newest.id),
+          ),
+        );
+      await pruneDraftChoices(ownerId, q, reviewId, current);
+    }
+    const reopened = await reopen(
+      ownerId,
+      q,
+      reviewId,
+      now,
+      stale.map((s) => s.revisionId),
+    );
+    const pending = released || reopened ? { kind: "pending" as const, revision: newest.seq } : null;
+    if (!(await q.select({ id: sends.id }).from(sends).where(unclaimed).limit(1).get())) return pending;
     // Both the compatibility check and the guarded UPDATE select the same FIFO
     // prefix of whole Sends. A page comment beyond this window can wait.
     const nextSends = sql`
@@ -172,7 +299,7 @@ async function claimSends(
       .orderBy(sql`+sends.rowid`);
     if (!claimed.length) {
       await q.delete(deliveries).where(and(eq(deliveries.ownerId, ownerId), eq(deliveries.id, deliveryId)));
-      return null;
+      return pending;
     }
     const go = claimed.filter((row) => row.send.kind === "go");
     const latest = go.at(-1);
@@ -188,7 +315,8 @@ async function claimSends(
           .get()
       )
         throw new ApiError("too_large");
-      return { kind: "approve", reviewId, deliveryId, revision: newest.seq };
+      const answers = await approvalAnswers(ownerId, q, reviewId, deliveryId);
+      return { kind: "approve", reviewId, deliveryId, revision: newest.seq, ...(answers.length && { answers }) };
     }
     const approvalSetAside = claimed.some((row) => row.send.kind === "approve");
     if (approvalSetAside) {
@@ -235,6 +363,7 @@ async function claimSends(
       where ${sends.ownerId} = ${ownerId} and ${sends.reviewId} = ${reviewId}
         and ${sends.id} = ${comments.sendId} and ${sends.deliveryId} = ${deliveryId}
         and ${comments.ownerId} = ${ownerId} and ${comments.reviewId} = ${reviewId} and ${comments.author} = 'user'
+        ${approvalSetAside ? sql`and (${sends.kind} <> 'approve' or ${latestSentAnswer})` : sql``}
       order by +${commentOrder}`);
     const commentOrders = new Map<string, number>();
     const output: HandoffComment[] = [];
@@ -326,13 +455,20 @@ export async function takeDelivery(
   authorize?: (q: Queries) => Promise<void>,
   maxBytes: number = LIMITS.handoffBytes,
   accepts: readonly TakeAccept[] = [],
+  onPendingChange?: (revision: number) => void,
 ): Promise<Exclude<WaitResult, { kind: "pending" }> | null> {
   const claimed = await claimSends(db, principal, reviewId, now, accepts, authorize, maxBytes);
-  if (claimed) return claimed;
+  if (claimed && claimed.kind !== "pending") return claimed;
+  if (claimed) onPendingChange?.(claimed.revision);
   const review = await db.read((q) => requireReview(principal.ownerId, q, reviewId, principal));
-  if (!closing(review, now)) return null;
-  if (!accepts.includes("closed")) throw new ApiError("review_closed");
-  return closeDelivery(db, principal, reviewId, now, authorize);
+  const reason = closing(review, now);
+  const acceptsClosed = accepts.includes("closed");
+  if (reason && acceptsClosed) {
+    const closed = await closeDelivery(db, principal, reviewId, now, authorize);
+    if (closed) return closed;
+  }
+  if (reason && !acceptsClosed) throw new ApiError("review_closed");
+  return null;
 }
 
 async function closeDelivery(

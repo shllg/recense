@@ -129,10 +129,14 @@ known exceptions, not to copy.
      switches revision by itself.
    - Send and Approve are disabled on an older revision ("Revision N is newer. Switch to it to
      send or approve."). On desktop the header's button reads "Approve revision N"; on the phone it
-     reads "Approve". Approve waits for unsent comments and picks chosen for the next Send.
+     reads "Approve". A plain **Accept** on an unchanged Needs you row in the newest revision
+     goes out with approval. It has no note and no choice set aside. Every other unsent comment
+     blocks Approve. A Decline, a note or a written answer needs Send. When only row answers
+     block approval, the reason reads "Send your answers under Needs you first. The agent has to act on them."
      Choosing **Follow** disables the button and shortcut and closes any approval dialog.
-     The reason reads "Send the picks you follow first, or leave them open." When available,
-     Approve asks "Approve revision N?".
+     The reason reads "Send the picks you follow first, or leave them open."
+     Open rows allow approval. The "Approve revision N?" dialog counts open rows and
+     accepted rows going out with the approval.
    - On the phone a Send takes two taps: the bar's **Send** opens the "Send feedback" sheet, whose
      button names the count and the revision ("Send N … on revision N"). The full-screen Ask summary names the
      count on its button and sends answers and comments in one tap. Instructions stay in the
@@ -140,7 +144,7 @@ known exceptions, not to copy.
      Even when no questions remain, unsent comments keep **Send** available and **Show**
      opens Comments.
    - Every choice the reviewer picks saves immediately, including each toggle on a multiple-choice question.
-     Yes-no and single choices move on unless the note is open. A pick keeps the saved
+     In Questions, yes-no and single choices move on unless the note is open. A pick keeps the saved
      note and leaves unfinished text in the editor. **Next** only moves on.
      **Save note** and **Save changes** in Comments require a change to the answer text.
      An unsaved note or an open edit in Comments blocks **Send** and **Approve**. An empty card
@@ -393,6 +397,8 @@ included, needs the owner's approval.
   `aria-hidden` unless it carries meaning. An icon-only control is an IconButton whose `label` is
   its accessible name and tooltip (350 ms).
 - The `primary` button is the neutral main action, at most one per bar, card, dialog or sheet.
+  A pressed Accept or Decline in a Needs you row uses the same fill to show the selected
+  choice. It does not count as a main action.
   Only Send uses the accent-filled `send` button. The default is `secondary`.
   Quiet actions and Cancel use `ghost`. Approve uses `approve`. Delete, retire and revoke use `danger`.
   A destructive action confirms in a Dialog whose least destructive button has `data-autofocus`.
@@ -501,8 +507,19 @@ States. A part that can be in one of these states shows it:
   topic in importance order: rank, title, risk word, summary; each line jumps to its topic.
 - Writeup cards (`.em-writeup-card`): TL;DR, New in this revision (from revision 2) and Needs
   you, each 1 px `--border-1` on `--bg-reading-card` with a 3 px left bar (Needs you
-  `--needs-you`, New `--changed-line`). New shows four lines, then "and N more" in a fold. Needs you
-  holds at most four lines and a status line. A writeup without the field shows neither card.
+  `--needs-you`, New `--changed-line`). New shows four lines, then "and N more" in a fold.
+- **Needs you · K of N answered** counts up to four rows. The status goes from "N decisions"
+  to "K of N answered" to "All N answered". The inbox counts open rows. Rows stay in the
+  writeup, separate from Questions. Older rows without questions keep their text and topic link.
+  - Decide, Accept and Confirm drift offer **Accept** and **Decline** with thumbs, then
+    **Comment** for a note with or without a choice. One press saves an unsent answer.
+    Press the other thumb to switch or the same one to clear the choice. A saved note stays.
+    Answer rows offer **Write an answer** and require text. Mark the row's text to leave
+    an ordinary comment.
+  - After Send the row shows the answer, the agent's replies and **Change answer**.
+    An unchanged row keeps its draft. A changed row shows **Question changed** and lists
+    any choices set aside. Drafts on removed rows follow under **No longer asked** with
+    **Delete**, even when no rows remain.
 - Changes defaults to Full. Changes since an earlier revision show as `ChangedMarker` ("Changed in rev N", "revision N" for
   screen readers) with a violet line. A run's label opens the comment that asked for the change.
   With several matches it announces the count and opens the first unresolved one in reading order,
@@ -680,6 +697,8 @@ Below 768 px; check at 390×844.
   **Open comments** on the summary reaches the thread actions, including **Delete**.
   Resuming a local note for a removed question opens its **No longer asked** row in the
   summary, where the only action for the note is **Discard**.
+- The Needs you buttons stay in each row at touch size. Notes and written answers open in a
+  bottom sheet. Closing it returns focus to the button that opened it.
 - On the inbox page the view button opens a bottom sheet titled "Switch view", with 44 px view
   choices and an Open items row. Closing returns focus to the view button.
 - Bottom tabs on a review only: Writeup, Files N/M, Docs, Comments, Diff, each hidden when empty

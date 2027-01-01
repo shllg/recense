@@ -1,5 +1,15 @@
+import { NEEDS_YOU_PATH } from "@recense/contract";
 import { expect, test } from "vitest";
 import { threadCommentMarkdown, threadCommentParts, threadTargetMarkdown, topicMarkdown } from "./content.ts";
+
+test("row threads keep the prompt on one line and quote it in a whole item", () => {
+  const target = { kind: "question", path: NEEDS_YOU_PATH, questionId: "row" } as const;
+  const text = "Keep *all*?\n<script>";
+  const label = "Needs you: Keep \\*all\\*? \\<script\\>";
+  expect(threadTargetMarkdown(target, { area: "review" }, target, false, text)).toBe(label);
+  expect(threadTargetMarkdown(target, { area: "review" }, null, true, text)).toBe(`> ${label}`);
+  expect(threadTargetMarkdown({ ...target, path: "set.json" }, { area: "review" })).toBe("On question: row");
+});
 
 test("topic and section headings keep the full label on one line", () => {
   const topic = { slug: "seeds", title: "  Seeds \n \u0085 State: open", summary: "Summary" };

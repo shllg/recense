@@ -29,6 +29,7 @@ import { sharedHighlighter } from "./highlighter.ts";
 import { linkIssueRefs } from "./issue-refs.ts";
 import { commentLineBreaks } from "./line-breaks.ts";
 import type { PinOptions } from "./media-pins.ts";
+import type { NeedsYouRowReason } from "./needs-you-row.ts";
 import { limitReferences } from "./reference-limit.ts";
 import {
   FOOTNOTE_NODE,
@@ -46,6 +47,8 @@ import { markTerms } from "./terms.ts";
 export type RenderEffects = {
   docBaseUsed?: boolean;
   docPathUsed?: boolean;
+  /** The first row whose text cannot serve as a question. */
+  invalidNeedsYou?: { index: number; reason: NeedsYouRowReason };
   /** Normalized local image paths without declared media, in first-seen order. */
   unlistedMedia?: Set<string>;
   droppedPins?: DroppedPin[];
@@ -213,7 +216,7 @@ async function createProcessor() {
 
 let processorPromise: ReturnType<typeof createProcessor> | undefined;
 
-type MarkdownRoot = Parameters<ReturnType<typeof remarkRehype>>[0];
+export type MarkdownRoot = Parameters<ReturnType<typeof remarkRehype>>[0];
 type MarkdownProcessor = Pick<
   Processor<MarkdownRoot, MarkdownRoot, HtmlRoot, HtmlRoot, string>,
   "parse" | "run" | "stringify"

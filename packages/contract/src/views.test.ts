@@ -372,6 +372,22 @@ test("rendered needsYou preserves valid and empty lists and drops invalid stored
   ).toEqual([item]);
 });
 
+test("a revision can include each row's question id and open state without changing the writeup input", () => {
+  const question = { id: "needs-you-0123456789abcdef", open: false };
+  const row = { kind: "decide", blockIds: ["needsYou-0123abcd"] };
+  const writeup = { sections: [], needsYou: [{ ...row, question }] };
+  expect(contract.RevisionView.shape.writeup.parse(writeup)).toEqual(writeup);
+  const input = { kind: row.kind, text: "Keep one sample." };
+  expect(contract.NeedsYouItem.parse({ ...input, question })).toEqual(input);
+  for (const invalid of [{ ...question, id: "bad id" }, { id: question.id }, { ...question, open: 1 }]) {
+    const parsed = contract.RevisionView.shape.writeup.parse({
+      sections: [],
+      needsYou: [{ ...row, question: invalid }],
+    });
+    expect(parsed.needsYou).toBeUndefined();
+  }
+});
+
 test("rendered newInRevision preserves valid lists and drops invalid stored values", () => {
   const item = { topic: "routing", blockIds: ["newInRevision-0123abcd", "newInRevision-0123abcd-2"] };
   for (const newInRevision of [

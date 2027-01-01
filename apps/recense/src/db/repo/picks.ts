@@ -1,5 +1,5 @@
 import { currentPicks, tallyPicks } from "@recense/contract";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Queries } from "../client.ts";
@@ -42,6 +42,7 @@ export function reviewPicks(ownerId: string, q: Queries, reviewId: string, revis
         eq(original.reviewId, reviewId),
         eq(original.revisionId, threads.createdRevisionId),
         eq(original.questionId, picks.questionId),
+        isNull(original.needsYou),
       ),
     )
     .leftJoin(
@@ -51,6 +52,7 @@ export function reviewPicks(ownerId: string, q: Queries, reviewId: string, revis
         eq(revisionQuestions.reviewId, reviewId),
         eq(revisionQuestions.revisionId, revisionId),
         eq(revisionQuestions.questionId, picks.questionId),
+        isNull(revisionQuestions.needsYou),
       ),
     )
     .where(and(eq(picks.ownerId, ownerId), eq(picks.reviewId, reviewId)))
@@ -75,6 +77,7 @@ export async function answerThreads(
         eq(revisionQuestions.reviewId, reviewId),
         eq(revisionQuestions.revisionId, revisionId),
         eq(revisionQuestions.questionId, threads.questionId),
+        isNull(revisionQuestions.needsYou),
       ),
     )
     .where(and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId), inArray(threads.questionId, questionIds)));

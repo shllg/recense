@@ -1,4 +1,5 @@
 import { ERROR_STATUS, type ErrorCode, LIMITS } from "@recense/contract";
+import type { NeedsYouRowReason } from "@recense/core";
 import type { Context } from "hono";
 
 const MESSAGES: Record<ErrorCode, string> = {
@@ -120,6 +121,11 @@ const NOTE_REASONS = {
 type NoteDetail = { kind: "agent_note"; path: string; index: number; reason: keyof typeof NOTE_REASONS };
 type Detail =
   | { kind: "question_field"; field: string }
+  | {
+      kind: "needs_you_text";
+      index: number;
+      reason: NeedsYouRowReason | "repeats an earlier row";
+    }
   | keyof typeof DETAILS
   | NoteDetail
   | { kind: "recording_signature" | "pdf_signature"; path: string };
@@ -133,6 +139,8 @@ function pathMessage(prefix: string, path: string, suffix: string): string {
   return `${prefix}${shown}${suffix}`.slice(0, LIMITS.errorMessageChars);
 }
 function detailMessage(code: ErrorCode, detail?: Detail): string {
+  if (typeof detail === "object" && detail.kind === "needs_you_text")
+    return `writeup.needsYou.${detail.index}.text ${detail.reason}.`;
   if (typeof detail === "object" && detail.kind === "question_field")
     return pathMessage("Invalid question set field ", detail.field, ".");
   if (typeof detail === "object" && detail.kind === "pdf_signature" && code === "invalid_request")

@@ -15,8 +15,8 @@ import {
   threadCommentParts,
   threadTargetMarkdown,
 } from "@recense/core";
-import { and, eq, gt, sql } from "drizzle-orm";
-import { readHandoffAnswers } from "../../db/repo/questions.ts";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { needsYouText, readHandoffAnswers } from "../../db/repo/questions.ts";
 import { commentContributor, commentOrder, contributorFields } from "../../db/repo/thread-access.ts";
 import { comments, contributors, picks, placements, revisionQuestions, revisions, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
@@ -64,7 +64,7 @@ export async function readThread(
 ): Promise<LinkContent> {
   const { q, ownerId } = ctx;
   const row = await q
-    .select({ thread: threads, location: placements.location, createdSeq: revisions.seq })
+    .select({ thread: threads, location: placements.location, createdSeq: revisions.seq, needsYouText })
     .from(threads)
     .innerJoin(
       revisions,
@@ -100,7 +100,7 @@ export async function readThread(
       );
   const on = hidden
     ? threadTargetMarkdown({ kind: "review" }, where)
-    : threadTargetMarkdown(thread.target, where, location, item !== undefined);
+    : threadTargetMarkdown(thread.target, where, location, item !== undefined, row.needsYouText);
   let markdown = `${on}\n\nState: ${thread.state}`;
   // Whole items stream the same paragraphs directly to their pager. A spot
   // stops once even its UTF-16 length exceeds the UTF-8 output budget.
@@ -139,6 +139,7 @@ export async function readThread(
           // A page cursor pins the item text, but picks always compare against the latest question.
           eq(revisionQuestions.revisionId, item?.latestRevisionId ?? newest.id),
           eq(revisionQuestions.questionId, picks.questionId),
+          isNull(revisionQuestions.needsYou),
         ),
       )
       .where(

@@ -6,6 +6,7 @@ import {
   diffImageType,
   type ItemKindKey,
   LIMITS,
+  NEEDS_YOU_PATH,
   tagNameKey,
 } from "@recense/contract";
 import { and, asc, desc, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
@@ -43,7 +44,10 @@ const threadComments = sql`threads t join comments c on c.owner_id=t.owner_id an
 const commentSend = sql`left join sends s on s.owner_id=c.owner_id and s.review_id=c.review_id and s.id=c.send_id`;
 const sameReview = sql`t.owner_id=revision_questions.owner_id and t.review_id=revision_questions.review_id`;
 const answer = sql`t.question_id=revision_questions.question_id and c.author='user' and (c.send_id is null or s.revision_id=revision_questions.revision_id)`;
-export const isQuestionOpen = sql<number>`not exists(select 1 from ${threadComments} ${commentSend} where ${sameReview} and ${answer})`;
+// CommentText allows only nonblank text or "". Like publicAnswer, restore a matching draft's
+// set-aside choices on the viewed revision. Every non-text row offers the same two choices.
+const answersRow = sql`revision_questions.needs_you is null or c.body <> '' or (revision_questions.type <> 'text' and (json_array_length(c.answer, '$.choices') > 0 or (c.send_id is null and json_extract(c.answer, '$.fingerprint') = revision_questions.fingerprint and json_array_length(c.answer, '$.dropped') > 0)))`;
+export const isQuestionOpen = sql<number>`not exists(select 1 from ${threadComments} ${commentSend} where ${sameReview} and ${answer} and (${answersRow}))`;
 
 export async function overriddenPicks(ownerId: string, q: Queries, reviewId: string) {
   const original = alias(sends, "original_send");
@@ -67,6 +71,7 @@ export async function overriddenPicks(ownerId: string, q: Queries, reviewId: str
         eq(threads.ownerId, ownerId),
         eq(threads.reviewId, reviewId),
         eq(threads.questionId, picks.questionId),
+        sql`json_extract(${threads.target}, '$.path') <> ${NEEDS_YOU_PATH}`,
         eq(comments.author, "user"),
       ),
     );

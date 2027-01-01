@@ -7,6 +7,7 @@ import {
   FileStatus,
   GoMode,
   type GrantScope,
+  NeedsYouKind,
   Outcome,
   PairingPurpose,
   type PlacementLocation,
@@ -386,7 +387,7 @@ export const questionSets = sqliteTable(
   ],
 );
 
-/** Derived from the revision's questions file in publish order. */
+/** Position is relative to the questions file or the Needs you list. */
 export const revisionQuestions = sqliteTable(
   "revision_questions",
   {
@@ -399,6 +400,7 @@ export const revisionQuestions = sqliteTable(
     prompt: text("prompt").notNull(),
     type: text("type", { enum: enumValues(QuestionType.options) }).notNull(),
     options: text("options", { mode: "json" }).$type<QuestionOption[]>().notNull(),
+    needsYou: text("needs_you", { enum: enumValues(NeedsYouKind.options) }),
   },
   (t) => [
     primaryKey({ columns: [t.ownerId, t.revisionId, t.questionId] }),

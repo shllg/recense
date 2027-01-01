@@ -198,6 +198,7 @@ export type WorkResult =
   | ({ kind: "placement-doc" } & EncodedPlacementDoc)
   | ({
       kind: "writeup";
+      invalidNeedsYou?: RenderEffects["invalidNeedsYou"];
       unlistedMedia?: string[];
       unlistedMediaCount?: number;
       newsIndexes?: number[];
@@ -435,6 +436,7 @@ export const executeWork: Executor = async (work) => {
     return {
       kind: "writeup",
       ...serializeRendered(rendered, effects.docBaseUsed),
+      ...(effects.invalidNeedsYou && { invalidNeedsYou: effects.invalidNeedsYou }),
       // Bound cloned paths while retaining the exact count for the CLI diagnostic.
       unlistedMedia: unlistedMedia.slice(0, 20),
       unlistedMediaCount: unlistedMedia.length,

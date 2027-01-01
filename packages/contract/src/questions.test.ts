@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
   AddCommentRequest,
@@ -8,15 +9,21 @@ import {
   CreateThreadRequest,
   EditCommentRequest,
   effectiveQuestionOptions,
+  FilePath,
   FileView,
   HandoffAnswer,
   HandoffComment,
   HISTORICAL_ANSWER_CHOICES_FEATURE,
   InboxItem,
   ItemQueryDefinition,
+  isPlainAccept,
   itemKind,
   LIMITS,
   MODE_LABELS,
+  NEEDS_YOU_FEATURE,
+  NEEDS_YOU_OPTIONS,
+  NEEDS_YOU_PATH,
+  needsYouQuestionType,
   PublishFile,
   PublishManifest,
   PublishRequest,
@@ -62,6 +69,25 @@ test("a strict versioned set carries one to fifty questions with stable, unique 
   expect(repeated.error?.issues[0]?.path).toEqual(["questions", 3, "id"]);
   expect(Question.safeParse({ ...free, extra: true }).success).toBe(false);
   expect(Question.safeParse({ ...free, type: "number" }).success).toBe(false);
+});
+
+test("the API documents both Needs you reservations for import and attach", () => {
+  const api = readFileSync(new URL("../../../docs/api.md", import.meta.url), "utf8");
+  const reservation = api.split("\n\n").find((paragraph) => paragraph.includes("`NEEDS_YOU_PATH`"));
+  expect(reservation?.replace(/\s+/g, " ")).toMatch(/Import and attach refuse .*reserved path or a reserved id/);
+});
+
+test("file questions cannot use the exact Needs you id shape", () => {
+  const id = "needs-you-0123456789abcdef";
+  const input = (id: string) => ({ ...set, questions: [{ ...free, id }] });
+  expect(QuestionSet.safeParse(input(id)).error?.issues[0]).toMatchObject({
+    path: ["questions", 0, "id"],
+    message: "id is reserved for Needs you rows",
+  });
+  for (const other of [id.slice(0, -1), `${id}0`, `${id}-2`, "needs-you-0123456789abcdeg"])
+    expect(QuestionSet.safeParse(input(other)).success).toBe(true);
+  expect(QuestionOption.safeParse({ ...csv, id }).success).toBe(true);
+  expect(Target.safeParse({ ...target, path: NEEDS_YOU_PATH, questionId: id }).success).toBe(true);
 });
 
 test("prompts and labels are bounded single lines and preserve well-formed plain text", () => {
@@ -116,6 +142,33 @@ test("yes-no and text omit options and have fixed effective choices", () => {
     for (const options of [[], [csv, json]]) expect(Question.safeParse({ ...question, options }).success).toBe(false);
 });
 
+test("Needs you rows offer Accept and Decline unless they ask for a written answer", () => {
+  expect(NEEDS_YOU_FEATURE).toBe("needs-you-answers");
+  expect(NEEDS_YOU_OPTIONS).toEqual([
+    { id: "yes", label: "Accept" },
+    { id: "no", label: "Decline" },
+  ]);
+  for (const kind of ["decide", "accept", "confirm-drift"] as const) expect(needsYouQuestionType(kind)).toBe("yes-no");
+  expect(needsYouQuestionType("answer")).toBe("text");
+});
+
+test("only a single yes without a note or dropped choices is a plain Accept", () => {
+  const [yes, no] = NEEDS_YOU_OPTIONS;
+  const answer = { choices: [yes] };
+  expect(isPlainAccept({ body: "", answer })).toBe(true);
+  expect(isPlainAccept({ body: "", answer: { ...answer, dropped: [] } })).toBe(true);
+  for (const body of [" ", "Keep both columns."]) expect(isPlainAccept({ body, answer })).toBe(false);
+  for (const other of [
+    undefined,
+    null,
+    { choices: [] },
+    { choices: [no] },
+    { choices: [yes, no] },
+    { ...answer, dropped: [no] },
+  ])
+    expect(isPlainAccept({ body: "", answer: other })).toBe(false);
+});
+
 test("intro and context each use the UTF-8 writeup section limit", () => {
   const text = "é".repeat(LIMITS.writeupSectionBytes / 2);
   for (const input of [
@@ -168,6 +221,13 @@ test("the fingerprint covers the prompt, type and ordered effective option ids a
     expect(await questionFingerprint({ ...pick, ...patch })).not.toBe(hash);
 });
 
+test("explicit labels change a row fingerprint without changing existing yes-no fingerprints", async () => {
+  const original = await questionFingerprint(yesNo);
+  expect(original).toBe("24e2dfaa1fb0fc52f6fd43a901328a9ca6445abfcf6b42870100bf8514802377");
+  expect(await questionFingerprint(yesNo, YES_NO_OPTIONS)).toBe(original);
+  expect(await questionFingerprint(yesNo, NEEDS_YOU_OPTIONS)).not.toBe(original);
+});
+
 const writeup = { overview: "", tldr: "", decisions: null, topics: {} };
 const file = {
   role: "questions",
@@ -179,6 +239,20 @@ const file = {
 };
 const manifest = { version: 1, title: "Export", files: [file], topics: [], writeup };
 const publish = { ...manifest, repo: null, reviewKey: "b".repeat(64), base: null, head: null, branch: null };
+
+test("the Needs you path is a valid target but reserved for row questions", () => {
+  expect(FilePath.parse(NEEDS_YOU_PATH)).toBe("recense:needs-you");
+  expect(Target.parse({ ...target, path: NEEDS_YOU_PATH })).toEqual({ ...target, path: NEEDS_YOU_PATH });
+  const reserved = { ...file, path: NEEDS_YOU_PATH };
+  expect(PublishFile.safeParse(reserved).success).toBe(false);
+  for (const [schema, input] of [
+    [PublishRequest, publish],
+    [PublishManifest, manifest],
+  ] as const) {
+    expect(schema.safeParse({ ...input, files: [reserved] }).error?.issues[0]?.path).toEqual(["files", 0, "path"]);
+    expect(schema.safeParse({ ...input, files: [{ ...reserved, role: "diff" }] }).success).toBe(true);
+  }
+});
 
 test("a questions-only publish needs no main doc and accepts one set in its own namespace", () => {
   for (const [schema, input] of [
@@ -318,6 +392,24 @@ const placement = { status: "unplaced", reason: "block-gone" };
 const picked = { choices: [], dropped: [csv] };
 const handoff = { questionChanged: true, questionId: pick.id, prompt, type: pick.type, ...picked, note: "" };
 
+test("an unplaced row thread retains the row kind and single-line text", () => {
+  const needsYou = { kind: "decide", text: "Group the samples by size." };
+  const thread = {
+    id,
+    createdOn: 1,
+    target: { ...target, path: NEEDS_YOU_PATH },
+    state: "open",
+    placement,
+    needsYou,
+    questionChanged: true,
+    comments: [],
+  };
+  expect(ThreadView.parse(thread)).toEqual(thread);
+  expect(ThreadView.safeParse({ ...thread, target }).success).toBe(false);
+  for (const patch of [{ kind: "unknown" }, { text: "Two\nlines" }, { text: "a".repeat(LIMITS.needsYouChars + 1) }])
+    expect(ThreadView.safeParse({ ...thread, needsYou: { ...needsYou, ...patch } }).success).toBe(false);
+});
+
 test("thread and wait responses ignore additive fields on answers and their choices", () => {
   const answer = { choices: [csv], dropped: [json] };
   const future = { choices: [{ ...csv, extra: true }], dropped: [{ ...json, extra: true }], extra: true };
@@ -389,6 +481,12 @@ test("client answer lines preserve labels and dropped choices and bound the one-
   expect(line({ choices: [YES_NO_OPTIONS[0]], note: "Keep it." })).toBe("Yes. Note: Keep it.");
   expect(line({ type: "many", choices: [csv, json] })).toBe("CSV, JSON.");
   expect(line({ note: "Use XML." })).toBe("None of the options. Note: Use XML.");
+  const row = { needsYou: "decide", type: "yes-no", note: "Keep it." };
+  expect(line(row)).toBe("Keep it.");
+  expect(line({ ...row, choices: [NEEDS_YOU_OPTIONS[0]] })).toBe("Accept. Note: Keep it.");
+  expect(line({ ...row, dropped: [NEEDS_YOU_OPTIONS[0]] })).toBe(
+    "Set aside after the question changed: Accept. Note: Keep it.",
+  );
   expect(line({ type: "text", note: "Keep\r\nheaders." })).toBe("Keep headers.");
   expect(line({ choices: [json], dropped: [csv], note: "Keep it." })).toBe(
     "JSON. Set aside after the question changed: CSV. Note: Keep it.",

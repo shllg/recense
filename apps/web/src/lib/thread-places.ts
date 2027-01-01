@@ -1,4 +1,10 @@
-import { OTHER_TOPIC, type PlacementLocation, type RevisionView, type ThreadView } from "@recense/contract";
+import {
+  NEEDS_YOU_PATH,
+  OTHER_TOPIC,
+  type PlacementLocation,
+  type RevisionView,
+  type ThreadView,
+} from "@recense/contract";
 import type { ReviewSearch } from "../router.tsx";
 import { diffGroups } from "./diff-groups.ts";
 import type { ReadingDoc } from "./doc-view.ts";
@@ -40,10 +46,14 @@ export function threadPlaceDestination(
 ) {
   if (thread.placement.status !== "placed") return;
   const location = thread.placement.location;
-  if (location.kind === "review" || location.kind === "question") return;
+  if (location.kind === "review" || (location.kind === "question" && !thread.needsYou)) return;
   const next: ReviewSearch = { rev: search.rev };
   let hash = `thread-${thread.id}`;
-  if (location.kind === "writeup-span" || (location.kind === "topic" && writtenTopics?.has(location.slug)))
+  if (
+    location.kind === "writeup-span" ||
+    location.kind === "question" ||
+    (location.kind === "topic" && writtenTopics?.has(location.slug))
+  )
     next.tab = "writeup";
   else if (
     location.kind === "doc-span" ||
@@ -78,10 +88,11 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
       .filter((doc) => doc.kind === "markdown")
       .map((doc) => [doc.path, new Map(doc.blocks.map((block, i) => [block.id, i]))]),
   );
+  const rowBlocks = new Map(writeup.needsYou?.map((row) => [row.question?.id, row.blockIds[0]]));
   const placeKey = (location: PlacementLocation): string => {
     switch (location.kind) {
       case "question":
-        return "questions";
+        return location.path === NEEDS_YOU_PATH ? "writeup:needsYou" : "questions";
       case "review":
         return "review";
       case "topic":
@@ -121,6 +132,11 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
       case "lines":
         return [1, location.start, location.end];
       case "question":
+        if (location.path === NEEDS_YOU_PATH) {
+          const block = rowBlocks.get(location.questionId);
+          return [3, blocks.get(block ?? "")?.index ?? Number.MAX_SAFE_INTEGER, -1];
+        }
+        return [];
       case "review":
         return [];
     }

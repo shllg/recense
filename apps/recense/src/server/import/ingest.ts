@@ -208,12 +208,13 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
           if (!rendered) throw new Error("Missing rendering");
           return { ...r, ownerId, sourceBlob: rendered.sourceBlob, renderedBlob: rendered.renderedBlob };
         });
-        for (const [revisionId, { questionSet }] of prepared.rendered) {
-          if (!questionSet) continue;
-          const { rows, ...set } = questionSet;
+        for (const [revisionId, { questionSet, questions }] of prepared.rendered) {
           const scope = { ownerId, reviewId: bundle.review.id, revisionId };
-          await q.insert(t.questionSets).values({ ...scope, ...set });
-          await insert(t.revisionQuestions, rows, (row) => ({ ...scope, ...row }));
+          if (questionSet) {
+            const { path, sourceBlob, renderedBlob } = questionSet;
+            await q.insert(t.questionSets).values({ ...scope, path, sourceBlob, renderedBlob });
+          }
+          await insert(t.revisionQuestions, questions, (row) => ({ ...scope, ...row }));
         }
         // Parent documents precede assets even across batch boundaries.
         await insert(
@@ -326,8 +327,8 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
         }));
         await insert(t.picks, bundle.picks ?? [], (row) => ({ ...row, ownerId, reviewId: bundle.review.id }));
         const newest = bundle.revisions.reduce((a, b) => (a.seq > b.seq ? a : b));
-        const latestSet = prepared.rendered.get(newest.id)?.questionSet;
-        if (latestSet) await pruneDraftChoices(ownerId, q, bundle.review.id, latestSet.rows);
+        const latest = prepared.rendered.get(newest.id)?.questions;
+        if (latest?.length) await pruneDraftChoices(ownerId, q, bundle.review.id, latest);
         await q
           .update(t.reviews)
           .set({ approvedRevision: bundle.review.approvedRevision })

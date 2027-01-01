@@ -19,6 +19,7 @@ import { ReadOnlyReview } from "../../lib/read-only-review.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { blockAnchor } from "../../lib/selection.ts";
 import { CommentSurface } from "../../test/comment-surface.tsx";
+import { needsYouFixture } from "../../test/needs-you.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { BlockReader } from "./BlockReader.tsx";
 import { BlockView } from "./BlockView.tsx";
@@ -2789,6 +2790,7 @@ test.each([false, true])(
     if (!card) throw new Error("Missing Needs you card");
     expect(card.classList.contains("em-writeup-card")).toBe(true);
     expect(within(card).getByRole("heading", { name: "Needs you" })).toBeTruthy();
+    expect(within(card).queryByRole("button", { name: /^(Accept|Decline|Comment|Write an answer)$/ })).toBeNull();
     expect([...card.querySelectorAll("dt")].map((label) => label.textContent)).toEqual(["Decide", "Accept"]);
     expect([...card.querySelectorAll("[data-needs-kind]")].map((row) => row.getAttribute("data-needs-kind"))).toEqual([
       "decide",
@@ -2875,6 +2877,103 @@ test("a Needs you thread stays on its block, counts in the outline and accepts a
   fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
   expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body).target).toEqual(target);
+});
+
+test.each([false, true])("Needs you puts the controls after each proposal and topic link (phone=%s)", async (phone) => {
+  const rows = await needsYouFixture(["decide", "accept", "confirm-drift", "answer"]);
+  const { writeup } = rows.view();
+  const first = writeup.needsYou?.[0];
+  if (!first) throw new Error("Missing first row");
+  first.topic = topic.slug;
+  const { container } = mount(<Writeup {...props} writeup={writeup} phone={phone} topics={[topic]} files={[file]} />);
+  const entries = container.querySelectorAll<HTMLElement>(".em-needs-you dd");
+  expect(entries).toHaveLength(4);
+  for (const [index, entry] of entries.entries()) {
+    const block = entry.querySelector("[data-block-id]");
+    if (!block) throw new Error("Missing row text");
+    const controls = within(entry).getAllByRole("button", { name: /^(Accept|Decline|Comment|Write an answer)$/ });
+    expect(controls.map((button) => button.textContent)).toEqual(
+      index === 3 ? ["Write an answer"] : ["Accept", "Decline", "Comment"],
+    );
+    const last = index === 0 ? within(entry).getByRole("link", { name: topic.title }) : block;
+    for (const button of controls) {
+      expect(button.tabIndex).toBe(0);
+      expect(button.getAttribute("aria-describedby")).toBe(block.id);
+      expect(block.contains(button)).toBe(false);
+      expect(last.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    if (index !== 3) {
+      expect(within(entry).getByRole("button", { name: "Accept", pressed: false }).querySelector("svg")).toBeTruthy();
+      expect(within(entry).getByRole("button", { name: "Decline", pressed: false }).querySelector("svg")).toBeTruthy();
+    }
+  }
+});
+
+test("Needs you row controls leave the text selectable for an ordinary comment", async () => {
+  const rows = await needsYouFixture(["answer"]);
+  const { container } = mount(<Writeup {...props} {...rows.view()} />);
+  const paragraph = container.querySelector<HTMLElement>(".em-needs-you [data-block-id] p");
+  const text = paragraph?.firstChild;
+  if (!paragraph || !text) throw new Error("Missing row text");
+  const start = text.textContent?.indexOf("bus") ?? -1;
+  const range = document.createRange();
+  range.setStart(text, start);
+  range.setEnd(text, start + 3);
+  window.getSelection()?.addRange(range);
+  fireEvent.mouseUp(paragraph);
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "Show the route." } });
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  const saved = JSON.parse(fetchMock.mock.calls[0]?.[1].body);
+  expect(saved).toMatchObject({ body: "Show the route.", target: { kind: "writeup-span", quote: "bus" } });
+  expect(saved).not.toHaveProperty("answer");
+});
+
+test("Needs you row threads take part in the reader's comment navigation", async () => {
+  const rows = await needsYouFixture(["decide", "answer"]);
+  rows.add("answer", false, "At the pier.");
+  rows.add("decide", false, "Keep both.");
+  mount(<Writeup {...props} {...rows.view()} />);
+  const first = screen.getAllByRole("button", { name: "1 comment" })[0];
+  if (!first) throw new Error("Missing first thread");
+  fireEvent.click(first);
+  expect(within(screen.getByRole("dialog")).getByText("Needs you · Decide")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(within(screen.getByRole("dialog")).getByText("Needs you · Answer")).toBeTruthy();
+});
+
+test("a reopened Needs you row offers choices alongside the previous answer and literal reply text", async () => {
+  const rows = await needsYouFixture(["decide"]);
+  const prior = rows.add("decide", true, "Wait until spring.");
+  const body = "<img src=x onerror=alert(1)>";
+  prior.comments.push({ id: crypto.randomUUID(), author: "agent", body, html: null, sent: false, sentOn: null });
+  const view = rows.view();
+  const question = view.writeup.needsYou?.[0]?.question;
+  if (!question) throw new Error("Missing row question");
+  question.open = true;
+  const { container } = mount(<Writeup {...props} {...view} />);
+  const card = within(screen.getByRole("region", { name: "Needs you · 0 of 1 answered" }));
+  expect(card.getByText("Accepted")).toBeTruthy();
+  expect(card.getByText(body)).toBeTruthy();
+  expect(container.querySelector("img")).toBeNull();
+  expect(card.getByRole("button", { name: "Accept", pressed: false })).toBeTruthy();
+  expect(card.getByRole("button", { name: "Decline", pressed: false })).toBeTruthy();
+});
+
+test("a read-only Needs you card has no active answer or deletion controls", async () => {
+  const rows = await needsYouFixture(["decide", "answer"]);
+  rows.add("decide");
+  rows.add("accept", false, "Old answer.");
+  mount(
+    <ReadOnlyReview value={true}>
+      <Writeup {...props} {...rows.view()} />
+    </ReadOnlyReview>,
+  );
+  const card = within(screen.getByRole("region", { name: /^Needs you/ }));
+  expect(card.getByText("Accepted")).toBeTruthy();
+  expect(card.getByText(/Old answer/)).toBeTruthy();
+  expect(card.queryByRole("button")).toBeNull();
 });
 
 test.each(["diff", "empty", "unknown"] as const)(

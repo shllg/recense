@@ -122,15 +122,43 @@ test("the inbox shows a historical revision's decisions after the backfill", asy
     ],
   };
   const sourceBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(source)), "application/json");
+  const rendered = { sections: [], needsYou: source.needsYou.map(({ kind }) => ({ kind, blockIds: [] })) };
+  const renderedBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(rendered)), "application/json");
   await f.db.query((q) =>
     q
       .update(writeups)
-      .set({ sourceBlob })
+      .set({ sourceBlob, renderedBlob })
       .where(and(eq(writeups.ownerId, f.ownerId), eq(writeups.revisionId, f.revisionId))),
   );
   expect(await (await get()).json()).toMatchObject({ items: [{ id: f.reviewId, needsYouCount: null }] });
   await backfillNeedsYouCounts(f.db, f.deps.blobs);
   expect(await (await get()).json()).toMatchObject({ items: [{ id: f.reviewId, needsYouCount: 2 }] });
+  const revision = contract.RevisionView.parse(await (await get(`/${f.reviewId}/revisions/1`)).json());
+  expect(revision.writeup.needsYou).toEqual(rendered.needsYou);
+});
+
+test("inbox counts search each revision and its answer threads by index", async () => {
+  const plan: string[] = [];
+  const prepare = DatabaseSync.prototype.prepare;
+  vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, query: string) {
+    const statement = prepare.call(this, query);
+    if (!query.includes("needs_you is not null")) return statement;
+    const all = statement.all.bind(statement);
+    vi.spyOn(statement, "all").mockImplementation((...params) => {
+      const rows = prepare.call(this, `EXPLAIN QUERY PLAN ${query}`).all(...params);
+      plan.push(...rows.map((row) => String(row.detail)));
+      return all(...params);
+    });
+    return statement;
+  });
+  expect((await get()).status).toBe(200);
+  expect(
+    plan.filter((step) => /SEARCH revision_questions .*\(owner_id=\? AND revision_id=\?\)/u.test(step)).length,
+  ).toBeGreaterThanOrEqual(2);
+  expect(plan).toContainEqual(
+    expect.stringContaining("threads_owner_review_question_unique (owner_id=? AND review_id=? AND question_id=?)"),
+  );
+  expect(plan.join("\n")).not.toContain("SCAN revision_questions");
 });
 
 test("all three GETs parse their schemas and enforce reviewer scope and owner isolation", async () => {

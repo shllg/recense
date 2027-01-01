@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ItemKindKey } from "./items.ts";
 import { LIMITS } from "./limits.ts";
 import { WriteupInput } from "./manifest.ts";
+import { NEEDS_YOU_ID_PATTERN } from "./needs-you.ts";
 import { QuestionSlug, TopicSlug } from "./review.ts";
 import type { HandoffAnswer } from "./wait.ts";
 
@@ -58,6 +59,7 @@ export const QuestionFields = z
   });
 
 export const Question = QuestionFields.safeExtend({
+  id: QuestionSlug.refine((id) => !NEEDS_YOU_ID_PATTERN.test(id), "id is reserved for Needs you rows"),
   options: questionOptions(QuestionOption),
   context: WriteupInput.shape.overview.optional(),
 }).strict();
@@ -108,8 +110,11 @@ export function effectiveQuestionOptions(question: Pick<Question, "type" | "opti
   return question.options ?? [];
 }
 
-export async function questionFingerprint(question: Question): Promise<string> {
-  const options = effectiveQuestionOptions(question).map(({ id, label }) => [id, label]);
+export async function questionFingerprint(
+  question: Question,
+  effectiveOptions: readonly QuestionOption[] = effectiveQuestionOptions(question),
+): Promise<string> {
+  const options = effectiveOptions.map(({ id, label }) => [id, label]);
   const bytes = new TextEncoder().encode(JSON.stringify([question.prompt, question.type, options]));
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -149,7 +154,7 @@ export const ANSWER_LINE_CHARS = 2000;
 export function answerLine(answer: HandoffAnswer): string {
   const parts: string[] = [];
   if (answer.choices.length) parts.push(`${answer.choices.map(({ label }) => label).join(", ")}.`);
-  else if (answer.type !== "text" && !answer.dropped?.length) parts.push("None of the options.");
+  else if (!answer.needsYou && answer.type !== "text" && !answer.dropped?.length) parts.push("None of the options.");
   if (answer.dropped?.length)
     parts.push(`Set aside after the question changed: ${answer.dropped.map(({ label }) => label).join(", ")}.`);
   if (answer.note) parts.push(parts.length ? `Note: ${answer.note}` : answer.note);

@@ -34,9 +34,14 @@ export function threadTargetMarkdown(
   where: LinkRead["where"],
   location?: PlacementLocation | null,
   wholeItem = false,
+  needsYouText?: string | null,
 ) {
   const place = location ?? target;
-  if (place.kind === "question") return `On question: ${place.questionId}`;
+  if (place.kind === "question") {
+    if (!needsYouText) return `On question: ${place.questionId}`;
+    const label = `Needs you: ${literal(singleLine(needsYouText))}`;
+    return wholeItem ? blockquote(label) : label;
+  }
   const label = "path" in place ? place.path : where.area === "writeup" ? where.section : "the whole review";
   const line = singleLine(label);
   const on =

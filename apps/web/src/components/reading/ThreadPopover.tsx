@@ -169,6 +169,12 @@ export function ThreadPopover({
               reviewId={props.reviewId}
               revision={props.revision}
               target={thread.target}
+              rowKind={thread.needsYou?.kind}
+              answerEdit={
+                thread.target.kind === "question"
+                  ? { target: thread.target, threadId: thread.id, source: "comments" }
+                  : undefined
+              }
               topics={props.topics}
               threadId={thread.id}
               returnFocus={() => navigation.current?.closest<HTMLElement>('[role="dialog"]') ?? null}

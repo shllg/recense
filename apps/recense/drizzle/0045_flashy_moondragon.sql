@@ -1,0 +1,1 @@
+ALTER TABLE `revision_questions` ADD `needs_you` text;

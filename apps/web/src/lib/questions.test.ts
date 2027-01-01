@@ -1,8 +1,8 @@
-import type { QuestionSetView, ThreadView } from "@recense/contract";
+import { NEEDS_YOU_PATH, type QuestionSetView, type ThreadView } from "@recense/contract";
 import { expect, test } from "vitest";
 import { askFixture } from "../test/ask.ts";
 import { threadCounts } from "./contributors.ts";
-import { firstUnsavedNote, questionDeck } from "./question-deck.ts";
+import { firstUnsavedNote, latestSentAnswer, questionDeck, questionDrafts } from "./question-deck.ts";
 import { pickTally, questionPicks } from "./question-picks.ts";
 import { feedbackCount, sendLabel, unsentFeedback } from "./questions.ts";
 
@@ -64,6 +64,36 @@ test("one card and one removed row each keep every earlier draft in thread order
   const drafts = { draft: { id: "newest" }, earlier: [{ id: "first" }, { id: "second" }] };
   expect(deck).toMatchObject([drafts]);
   expect(removed).toMatchObject([drafts]);
+});
+
+test("Needs you drafts and replies stay available to the row and out of the Questions deck and summary", () => {
+  const reply = { id: "reply", author: "agent" as const, body: "Planted.", sent: false, sentOn: null };
+  const row: ThreadView = {
+    ...thread("plant"),
+    target: { kind: "question", path: NEEDS_YOU_PATH, questionId: "plant" },
+    needsYou: { kind: "accept", text: "Plant in pairs." },
+    comments: [answer("sent", true), reply, answer("earlier", false), answer("latest", false)],
+  };
+  expect(questionDrafts(row)).toMatchObject({ draft: { id: "latest" }, earlier: [{ id: "earlier" }] });
+  expect(latestSentAnswer(row)).toMatchObject({ answer: { id: "sent" }, replies: [reply] });
+  expect(questionDeck(undefined, [row], "plant")).toEqual({ deck: [], removed: [], answered: [] });
+  const file = [thread("draft"), thread("sent")];
+  expect(questionDeck(set, [...file, row])).toEqual(questionDeck(set, file));
+  expect(unsentFeedback([...file, row])).toEqual({ total: 3, answers: 3 });
+});
+
+test("Needs you threads never enter the file question pick tally, Take or Follow", () => {
+  const { set, threads, postPick } = askFixture();
+  postPick("start", "Robin");
+  const view = { questionSet: set, threads, seq: 1 };
+  const before = questionPicks(view, true);
+  expect(before.groups.size).toBe(1);
+  postPick("water", "Robin");
+  const row = threads.at(-1);
+  if (row?.target.kind !== "question") throw new Error("Missing pick");
+  row.target = { ...row.target, path: NEEDS_YOU_PATH, questionId: "irrigate" };
+  row.needsYou = { kind: "decide", text: "Water after sunset." };
+  expect(questionPicks(view, true)).toEqual(before);
 });
 
 test("feedback counts name comments and answers, including a stale total", () => {
@@ -188,4 +218,6 @@ test("Show finds question notes in deck order and skips regular edits", () => {
   expect(firstUnsavedNote(deck, [second, first])).toEqual({ key: "one", index: 0, prompt: "open" });
   expect(firstUnsavedNote(deck, [edit, second])).toEqual({ key: "two", index: 1, prompt: "draft" });
   expect(firstUnsavedNote(deck, [edit])).toBeUndefined();
+  const row = { key: "row", target: { kind: "question" as const, path: NEEDS_YOU_PATH, questionId: "open" } };
+  expect(firstUnsavedNote(deck, [row, second])).toEqual({ key: "two", index: 1, prompt: "draft" });
 });

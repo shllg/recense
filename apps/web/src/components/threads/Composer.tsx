@@ -1,4 +1,11 @@
-import { LIMITS, type Placement, type Target, type ThreadView, type TopicMeta } from "@recense/contract";
+import {
+  LIMITS,
+  type NeedsYouKind,
+  type Placement,
+  type Target,
+  type ThreadView,
+  type TopicMeta,
+} from "@recense/contract";
 import { Lock } from "lucide-react";
 import {
   type ReactNode,
@@ -41,6 +48,11 @@ type AnswerNote = {
   write: (text: string, choices: string[]) => Promise<void>;
 };
 
+function noteLabel(note: AnswerNote, rowKind?: NeedsYouKind) {
+  if (rowKind === "answer") return note.saved?.body ? "Edit answer" : "Write an answer";
+  return note.saved?.body ? "Edit note" : "Note";
+}
+
 export function canRestoreInlineFocus(composer: HTMLElement | null | undefined) {
   const active = document.activeElement;
   return !active || active === document.body || !!composer?.contains(active);
@@ -68,6 +80,7 @@ function WritableComposer({
   commentBody,
   answerNote,
   answerEdit,
+  rowKind,
   storageKey,
   onSaved,
   onCancel,
@@ -90,6 +103,7 @@ function WritableComposer({
   commentBody?: string;
   answerNote?: AnswerNote;
   answerEdit?: AnswerEdit;
+  rowKind?: NeedsYouKind;
   storageKey?: string;
   surface?: string;
   wrap?: (editor: ReactNode) => ReactNode;
@@ -164,6 +178,7 @@ function WritableComposer({
       commentId={commentId}
       answerNote={answerNote}
       answerEdit={answerEdit}
+      rowKind={rowKind}
       onSaved={() => {
         onSaved?.();
         const input = owner.input.current;
@@ -184,15 +199,7 @@ function WritableComposer({
       <Sheet
         side="bottom"
         title={
-          answerNote
-            ? answerNote.saved?.body
-              ? "Edit note"
-              : "Note"
-            : commentId
-              ? "Edit comment"
-              : threadId
-                ? "Reply"
-                : "New comment"
+          answerNote ? noteLabel(answerNote, rowKind) : commentId ? "Edit comment" : threadId ? "Reply" : "New comment"
         }
         open
         initialFocus={owner.input}
@@ -223,6 +230,7 @@ function DraftComposer({
   commentId,
   answerNote,
   answerEdit,
+  rowKind,
   onSaved,
   onCancel,
   onDismiss,
@@ -243,6 +251,7 @@ function DraftComposer({
   commentId?: string;
   answerNote?: AnswerNote;
   answerEdit?: AnswerEdit;
+  rowKind?: NeedsYouKind;
   onSaved?: () => void;
   onCancel?: () => void;
   onDismiss?: () => void;
@@ -260,7 +269,8 @@ function DraftComposer({
   const [error, setError] = useState<{ message: string; showCurrentAnswer: boolean }>();
   const { mutation, locked, write } = useAnswerWrite(reviewId, revision, storageKey, !!answerEdit || !!answerNote);
   const saving = mutation.isPending || locked || sending;
-  const { label, icon } = targetLabel(target, topics);
+  const savingRow = !!answerNote && !!rowKind && saving;
+  const { label, icon } = targetLabel(target, topics, rowKind);
   const answer = saved?.answer;
   const note = body.trim() ? body : "";
   const choices = answer?.choices.map((choice) => choice.id) ?? [];
@@ -273,15 +283,19 @@ function DraftComposer({
     note !== saved?.body &&
     (!!note || !!choices.length || (!!answerNote && !!saved));
   const fieldLabel = answerNote
-    ? answerNote.saved?.body
-      ? "Edit note"
-      : "Note"
+    ? noteLabel(answerNote, rowKind)
     : commentId
       ? "Edit comment"
       : threadId
         ? "Reply"
         : "Comment";
-  const saveLabel = answerNote ? "Save note" : commentId ? "Save changes" : "Save comment";
+  const saveLabel = answerNote
+    ? rowKind === "answer"
+      ? "Save answer"
+      : "Save note"
+    : commentId
+      ? "Save changes"
+      : "Save comment";
   const shortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵";
   const anchored = variant === "anchored";
   const bare = anchored || variant === "embedded";
@@ -386,7 +400,9 @@ function DraftComposer({
             anchored
               ? "Comment"
               : answerNote
-                ? "Add a note"
+                ? rowKind === "answer"
+                  ? "Write an answer"
+                  : "Add a note"
                 : commentId
                   ? undefined
                   : "Comment. Saved as unsent until you press Send."
@@ -407,7 +423,9 @@ function DraftComposer({
           <div role="alert" className="mt-2 space-y-0.5 text-13">
             <p className="text-danger-fg">{error.message}</p>
             {error.showCurrentAnswer && saved && (
-              <p className="wrap-anywhere whitespace-pre-wrap text-fg-2">Current answer · {answerText(saved)}</p>
+              <p className="wrap-anywhere whitespace-pre-wrap text-fg-2">
+                Current answer · {answerText(saved, rowKind)}
+              </p>
             )}
           </div>
         )}
@@ -433,7 +451,8 @@ function DraftComposer({
           kbd={phone ? undefined : shortcut}
           aria-label={saveLabel}
           aria-describedby={reason ? `${field}-reason` : undefined}
-          disabled={!canSave || saving}
+          aria-disabled={savingRow}
+          disabled={!savingRow && (!canSave || saving)}
         >
           {saveLabel}
         </Button>

@@ -11,19 +11,17 @@ export function publishRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     const principal = c.get("principal");
     if (!principal.instanceId) throw new ApiError("forbidden");
     const request = parseBody(c, PublishRequest);
-    const result = await ingest(principal.ownerId, principal.instanceId, request, {
+    const { released, ...result } = await ingest(principal.ownerId, principal.instanceId, request, {
       db: deps.db,
       blobs: deps.blobs,
       baseUrl: deps.config.baseUrl,
       executor: deps.publishExecutor,
       signal: c.req.raw.signal,
     });
-    deps.events?.emit(principal.ownerId, {
-      type: "publish",
-      reviewId: result.reviewId,
-      revision: result.revision,
-    });
-    if (request.tags?.length) deps.events?.emit(principal.ownerId, { type: "tags", reviewId: result.reviewId });
+    const { reviewId, revision } = result;
+    deps.events?.emit(principal.ownerId, { type: "publish", reviewId, revision });
+    if (released) deps.events?.emit(principal.ownerId, { type: "claimed", reviewId, revision });
+    if (request.tags?.length) deps.events?.emit(principal.ownerId, { type: "tags", reviewId });
     return c.json(result);
   });
 }

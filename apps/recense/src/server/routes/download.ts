@@ -30,11 +30,11 @@ import {
   routeDownloadThreads,
   themeDownloadLook,
 } from "@recense/core";
-import { and, eq, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
 import { revisionKind } from "../../db/repo/items.ts";
-import { readHandoffAnswers } from "../../db/repo/questions.ts";
+import { needsYouText, readHandoffAnswers } from "../../db/repo/questions.ts";
 import { topicView } from "../../db/repo/reviews.ts";
 import { addressedThreads, commentContributor, contributorFields } from "../../db/repo/thread-access.ts";
 import {
@@ -302,7 +302,7 @@ async function revisionDownload(
     file.mediaType === "text/html" ? "html" : file.mediaType === "text/plain" ? "source" : "markdown";
   const loadThreads = async () => {
     const threadRows = await q
-      .select({ thread: threads, createdOn: revisions.seq, placement: placements })
+      .select({ thread: threads, createdOn: revisions.seq, placement: placements, needsYouText })
       .from(threads)
       .innerJoin(
         revisions,
@@ -350,6 +350,7 @@ async function revisionDownload(
           eq(revisionQuestions.reviewId, reviewId),
           eq(revisionQuestions.revisionId, revision.id),
           eq(revisionQuestions.questionId, picks.questionId),
+          isNull(revisionQuestions.needsYou),
         ),
       )
       .leftJoin(sends, and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId), eq(sends.id, comments.sendId)))
@@ -421,8 +422,9 @@ async function revisionDownload(
     const base: DownloadFile = doc ? { kind: fileKind(doc), path: doc.path } : { kind: "writeup" };
     return routeDownloadThreads({
       importedAt: review.importedAt,
-      threads: threadRows.map(({ thread, createdOn, placement }) => ({
+      threads: threadRows.map(({ thread, createdOn, placement, needsYouText }) => ({
         target: thread.target,
+        needsYouText,
         state: thread.state,
         createdOn,
         addressedIn: addressed.get(thread.id),

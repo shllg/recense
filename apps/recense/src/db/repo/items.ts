@@ -57,7 +57,12 @@ export { requireReview as requireItem } from "./thread-access.ts";
 const openQuestionCount = sql<
   number | null
 >`case when exists(select 1 from question_sets qs where qs.owner_id=revisions.owner_id and qs.revision_id=revisions.id)
-  then (select count(*) from revision_questions where owner_id=revisions.owner_id and revision_id=revisions.id and ${isQuestionOpen}) end`;
+  then (select count(*) from revision_questions where owner_id=revisions.owner_id and revision_id=revisions.id
+    and needs_you is null and ${isQuestionOpen}) end`;
+
+// SUM returns null for a revision published before rows were questions, and zero when all are answered.
+const openRowCount = sql<number | null>`coalesce((select sum(${isQuestionOpen}) from revision_questions
+  where owner_id=revisions.owner_id and revision_id=revisions.id and needs_you is not null), revisions.needs_you_count)`;
 
 const projectName = sql<string | null>`coalesce(${reviews.project}, nullif(${repos.name}, '.git'))`;
 export const itemProject = projectName.as("project");
@@ -178,7 +183,7 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
       project: itemProject,
       revisionId: revisions.id,
       newestRevision: revisions.seq,
-      needsYouCount: revisions.needsYouCount,
+      needsYouCount: openRowCount,
       openQuestions: openQuestionCount,
       kind: revisionKind,
     })

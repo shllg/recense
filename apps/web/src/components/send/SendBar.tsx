@@ -95,6 +95,7 @@ export function SendBar({
     unsavedReason,
     retiredReason,
     pendingApprovalReason,
+    needsYou: { open, total, acceptedRows },
     sendReason,
     retryFeedback,
   } = send;
@@ -659,7 +660,23 @@ export function SendBar({
           if (!open && !sending) setConfirmApprove(false);
         }}
         title={revision === undefined ? "Approve this revision?" : `Approve revision ${revision}?`}
-        description={`The agent receives the approval, now if one is waiting and otherwise when it next picks up. The review ${lifecycle?.groupId ? "stays in its group" : "moves to Done"}.`}
+        description={
+          <>
+            The agent receives the approval, now if one is waiting and otherwise when it next picks up. The review{" "}
+            {lifecycle?.groupId ? "stays in its group" : "moves to Done"}.
+            {open > 0 && (
+              <span className="mt-2 block">
+                {open} of {total} Needs you {plural(total, "row")} {open === 1 ? "is" : "are"} still open.
+              </span>
+            )}
+            {acceptedRows > 0 && (
+              <span className="mt-2 block">
+                Your {acceptedRows} accepted {plural(acceptedRows, "row")} {acceptedRows === 1 ? "goes" : "go"} out with
+                the approval.
+              </span>
+            )}
+          </>
+        }
         actions={
           <>
             <Button data-autofocus disabled={sending} onClick={() => setConfirmApprove(false)}>

@@ -94,7 +94,7 @@ export function importPlacements(sizes: ReadonlyMap<string, number>) {
   return async (
     revision: ImportRevisionIndex,
     rendered: {
-      questionSet?: { path: string; rows: { questionId: string }[] };
+      questions?: Map<string, string>;
       renderedBlob: string;
       docBlobs: Map<string, string>;
       pdfMetadata?: ReadonlyMap<string, { pages: number | null }>;
@@ -264,7 +264,6 @@ export function importPlacements(sizes: ReadonlyMap<string, number>) {
       workThreads.push({ id, target, last, topicAnchor: state.topicAnchor, renames: steps, carried: state.carried });
     }
     const jobs: PlaceWork[] = [];
-    const { questionSet } = rendered;
     if (workThreads.length)
       jobs.push({
         kind: "place",
@@ -280,7 +279,7 @@ export function importPlacements(sizes: ReadonlyMap<string, number>) {
             .filter((f) => f.role === "asset" && f.parentDocId === null && fileMediaType(f) === "application/pdf")
             .map((f) => [f.path, rendered.pdfMetadata?.get(f.newBlob ?? "")?.pages ?? null]),
         ),
-        ...(questionSet && { questions: new Map(questionSet.rows.map((row) => [row.questionId, questionSet.path])) }),
+        ...(rendered.questions?.size && { questions: rendered.questions }),
         topics: revision.topicSlugs,
         ...(workThreads.some(({ target }) => target.kind === "topic" && target.part)
           ? { topicText: revision.topicText }

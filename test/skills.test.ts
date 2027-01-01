@@ -82,6 +82,7 @@ const surfaces = [
     self: [
       "packages/contract/src/wait.ts",
       "packages/contract/src/questions.ts",
+      "packages/contract/src/needs-you.ts",
       "apps/recense/src/cli/commands/wait.ts",
       "apps/recense/src/cli/commands/feedback.ts",
       "apps/recense/src/cli/save-feedback.ts",
@@ -486,6 +487,11 @@ test("the feedback skill handles question answers in the requested mode", () => 
     "For `one`, `many` or `yes-no`, a note with no choices means none of the options only if `dropped` is empty or absent.",
     "With `questionChanged: true`, the question changed or went away after the reviewer answered.",
     "If the question changed or a choice was dropped, confirm the answer in the next round before acting on it.",
+    "`yes` (Accept): go ahead as proposed. `no` (Decline): do not, and follow the `note`.",
+    "On a row, a note alone is a comment, not a decision. An `answer` row has only the `note`.",
+    "An `approve` may list `answers`: rows accepted with the approval. They take no reply.",
+    "drop settled rows from `needsYou` and put each outcome in `decisions`.",
+    "Keep an open row's text word for word, or its unsent answer is set aside.",
     "Each `go` sent before retirement arrives first, then the wait returns `closed` with reason `retired`.",
     "Publish follow-up rounds with `--keep-retired` and handle its refusals as asks.md shows.",
     "Never drop the flag unless the user asks.",
@@ -1238,13 +1244,18 @@ test("review guidance writes a decision brief with no verdict", () => {
     "Decide (`decide`)",
     "Accept (`accept`)",
     "Confirm drift (`confirm-drift`)",
-    "Answer (`answer`)",
+    "Answer (`answer`): a question the work waits on that accept or decline cannot settle.",
+    "make each of the three one proposal that stands alone",
+    "carry a row that is still open over word for word",
     "Name the topic slug",
     "Use `[]`",
     "with `decisions: null`, leave it out",
   ])
     expect(needsYou).toContain(rule);
   expect(text.replace(/\s+/g, " ")).toContain("With `decisions: null`, leave `needsYou` out.");
+  expect(text.replace(/\s+/g, " ")).toContain(
+    "Write a `decide`, `accept` or `confirm-drift` item as one proposal, never as a choice between two.",
+  );
   expect(decisions).toContain('"Chose X over Y because Z. Would change if W."');
   expect(decisions).toContain("**Trail:**");
 
