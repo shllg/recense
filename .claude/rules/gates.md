@@ -53,7 +53,7 @@ product-only change runs the few that read product files. `RECENSE_HARNESS=all` 
 
 ## What leaves this machine
 
-The whole list, from the installed `box` and `box-aws`. A gate that tests here sends nothing.
+The whole list, from the source of the installed `box` and `box-aws`. A gate that tests here sends nothing.
 
 - Files: the worktree's tracked and untracked, not git-ignored files, minus `BOX_SYNC_EXCLUDE` in
   `.box.conf`, never `.git`, `.env` or `.env.local`. Also the device's `box-prep` script.
@@ -65,12 +65,15 @@ The whole list, from the installed `box` and `box-aws`. A gate that tests here s
 - In the SSH session: `env` with the `RECENSE_GATE_NONCE`, `_HEAD`, `_MAIN` and `_CHANGED` ids,
   `RECENSE_HARNESS` and `RECENSE_TEST_WORKERS`, then `node scripts/gate.ts --heavy` (`--quick`). The
   worktree's folder name (or `WORKTREE_SLUG` in `.env.worktree`), from the branch name. The project
-  name, the umask, and the device's test database prefix, worker and run limits and `BOX_UNSET` names.
-  No other local environment variable.
+  name, the umask, a run nonce, `box`'s own shell functions, and the device's test database prefix,
+  worker and run limits and `BOX_UNSET` names. No other local environment variable. Set there:
+  `BOX_REMOTE`, `DB_NAME_TEST`, `PARALLEL_WORKERS`, `MISE_TRUSTED_CONFIG_PATHS`, `LANG`, `LC_ALL`, `PATH`.
+- Remote paths: `/work/crabbox/<project>/<folder>/repo`, lock, owner and slot files beside it, and
+  `~/.local/bin/box-prep`. `box-aws` also runs fixed probes there that name the project.
 - To AWS at an instance start: tags `box:managed`, `box:project`, `box:device` (short hostname) and
   `box:market`; the key pair name `box-<short hostname>`; the box SSH public key with its comment; the
   instance type; and this device's public IPv4 address (learned from `checkip.amazonaws.com`) in a
-  firewall rule named after the hostname.
+  rule of the security group `box-ssh-<short hostname>`. API calls filter by the project name.
 
 ## When
 

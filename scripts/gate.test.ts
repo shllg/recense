@@ -1172,7 +1172,35 @@ test("every refusal names the owner step, unless the step is harmless and the ag
     ["check:public: private terms list required", owner],
     ["check:public refuses commits that would go to a box:\ncommit 1111111 author email:1:1: email address", owner],
     [".gate must be a directory in the checkout", owner],
+    ["Found GIT_REPLACE_REF_BASE", owner],
+    ["Found GIT_GRAFT_FILE", owner],
+    ["Found GIT_SHALLOW_FILE", owner],
+    ["Could not check for history overrides. Nothing was sent to a box", owner],
+    ["a git identity with worktree scope is set; bin/wt checks only global and system identities", owner],
+    ["a git identity with command scope is set; bin/wt checks only global and system identities", owner],
+    ["Could not check the scope of the git identity. Nothing was changed", owner],
+    ["This is not inside a git repository", owner],
+    ["This repository layout is not supported: the git directory is not <checkout>/.git", owner],
+    ["The repository layout is not trusted. Nothing was changed", owner],
+    ["check:public: could not read git data", owner],
+    ["check:public: could not read private terms list", owner],
+    ["check:public: invalid line separator in private terms list at line 1", owner],
+    ["check:public: inline comment in private terms list at line 1", owner],
+    ["check:public: the private terms list holds no terms", owner],
+    ["check:public: invalid commit range", owner],
+    ["packing HEAD requires a full Git commit id", owner],
+    ["prepare: RECENSE_GATE_CHANGED must be a full commit id", owner],
+    ["prepare: a box copy needs pnpm gate, which sends HEAD as a full commit id", owner],
+    ["prepare: RECENSE_GATE_MAIN must be a full commit id", owner],
+    ["prepare: the packed HEAD must be a commit", owner],
+    ["prepare: the gate snapshot must have a regular marker in this directory's own .git directory", owner],
+    ["prepare: cannot prepare a gate snapshot: Git did not identify a work tree", owner],
+    ["prepare: snapshot setup failed", owner],
+    ["box would not use a box: box status named no routing", owner],
+    ["install failed, exit 69", `fix what your own change broke, else ${owner}`],
   ] as const) {
     assert.equal(refusalStep(reason), step, reason);
+    // No step but the owner's, or one on the agent's own work.
+    assert(step.includes(owner) || step === "rerun the gate at the new head", reason);
   }
 });
