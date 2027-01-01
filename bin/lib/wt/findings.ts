@@ -471,8 +471,9 @@ export function repeatFinding(repo: Repo, id: string): { added: boolean; seen: n
   return mutate(repo, () => {
     const finding = readFinding(repo, id);
     if (branch !== undefined) {
-      // A reused branch name starts counting again when its new worktree is created.
-      const createdAt = readRegistry(repo).worktrees[branch]?.createdAt;
+      // Only a new branch starts counting again. A new worktree can still belong to the same change.
+      const entry = readRegistry(repo).worktrees[branch];
+      const createdAt = entry?.newBranch === true ? entry.createdAt : undefined;
       const start = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
       const sameRun = (name: string | undefined, at: string) =>
         name === branch && (!Number.isFinite(start) || Date.parse(at) >= start);

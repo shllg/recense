@@ -393,6 +393,7 @@ export function setup(repo: Repo, o: SetupOptions): SetupResult {
     }
 
     const entry: WorktreeEntry = { path, port, issue, mode, createdAt: new Date().toISOString() };
+    if (!localExists && !originExists) entry.newBranch = true;
     if (ids) entry.findings = ids;
     r.worktrees[branch] = entry;
     try {

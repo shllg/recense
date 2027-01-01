@@ -148,6 +148,7 @@ test("setup writes .wt/worktree.json and private directories", () =>
     const entry = readRegistry(repo).worktrees["feat-a"];
     assert.equal(entry?.path, r.path);
     assert.equal(entry?.port, P0);
+    assert.equal(entry?.newBranch, true);
   }));
 
 test("setup does not set an upstream for a new branch", () =>
@@ -174,6 +175,8 @@ test("setup checks out an origin-only branch", () =>
     const r = newWorktree(repo, "only-origin");
     assert.equal(gitIn(r.path, "rev-parse", "HEAD"), sha);
     assert.equal(gitIn(r.path, "rev-parse", "--abbrev-ref", "only-origin@{upstream}"), "origin/only-origin");
+    const entry = readRegistry(repo).worktrees[r.branch];
+    assert.ok(entry && !Object.hasOwn(entry, "newBranch"));
   }));
 
 test("setup checks out an existing local branch", () =>
@@ -181,6 +184,8 @@ test("setup checks out an existing local branch", () =>
     gitIn(fx.main, "branch", "local-one");
     const r = newWorktree(repo, "local-one");
     assert.equal(gitIn(r.path, "symbolic-ref", "--short", "HEAD"), "local-one");
+    const entry = readRegistry(repo).worktrees[r.branch];
+    assert.ok(entry && !Object.hasOwn(entry, "newBranch"));
   }));
 
 test("setup refusals", () =>

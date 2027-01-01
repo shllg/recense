@@ -37,6 +37,7 @@ import {
 import { renderTriagePage } from "./findings-page.ts";
 import { stateDir, withRegistry, withStateLock } from "./registry.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
+import { setup } from "./setup.ts";
 import {
   commitFile,
   deadPid,
@@ -50,6 +51,7 @@ import {
   type TestEnv,
 } from "./test-support.ts";
 import { WtError } from "./validate.ts";
+import { cleanup } from "./worktree.ts";
 
 let env: TestEnv;
 let fx: Fixture;
@@ -529,20 +531,56 @@ for (const match of ["source", "sighting"]) {
     writeFileSync(stored(id), JSON.stringify(record));
 
     const repeat = () => runWt(join(fx.main, "bin/findings"), ["repeat", id], { cwd });
-    const register = (createdAt: string) =>
+    const register = (createdAt: string, newBranch?: true) =>
       withRegistry(repo, (registry) => {
-        registry.worktrees[branch] = { path: cwd, port: 3637, mode: "local", createdAt };
+        registry.worktrees[branch] = { path: cwd, port: 3637, mode: "local", createdAt, newBranch };
       });
     const seen = match === "source" ? 1 : 2;
     for (const start of [undefined, "unreadable", "2000-01-01T12:00:00.000Z", at]) {
-      if (start !== undefined) register(start);
+      if (start !== undefined) register(start, true);
       assert.deepEqual(await repeat(), { code: 3, stdout: `${id}\t${seen}\n`, stderr: "" }, start ?? "unregistered");
     }
 
-    register("2000-01-02T00:00:00.001Z");
+    const later = "2000-01-02T00:00:00.001Z";
+    register(later);
+    const before = readFileSync(stored(id));
+    assert.deepEqual(await repeat(), { code: 3, stdout: `${id}\t${seen}\n`, stderr: "" });
+    assert.deepEqual(readFileSync(stored(id)), before);
+
+    register(later, true);
     assert.deepEqual(await repeat(), { code: 0, stdout: `${id}\t${seen + 1}\n`, stderr: "" });
     const once = readFileSync(stored(id));
     assert.deepEqual(await repeat(), { code: 3, stdout: `${id}\t${seen + 1}\n`, stderr: "" });
+    assert.deepEqual(readFileSync(stored(id)), once);
+  });
+}
+
+for (const [branch, name] of [
+  ["local-only", "repeat keeps the count when setup reopens a local branch after cleanup"],
+  ["origin-only", "repeat keeps the count when setup restores a branch from origin after cleanup"],
+  ["reused", "repeat counts once more when setup reuses a name deleted locally and on origin"],
+] as const) {
+  test(name, async () => {
+    const { id } = addFinding(repo, input());
+    const repeat = (cwd: string) => runWt(join(fx.main, "bin/findings"), ["repeat", id], { cwd });
+    const first = setup(repo, { branch });
+    assert.deepEqual(await repeat(first.path), { code: 0, stdout: `${id}\t2\n`, stderr: "" });
+    const record = JSON.parse(readFileSync(stored(id), "utf8"));
+    record.createdAt = "2000-01-01T00:00:00.000Z";
+    record.sightings[0].at = "2000-01-02T00:00:00.000Z";
+    writeFileSync(stored(id), JSON.stringify(record));
+
+    if (branch !== "local-only") gitIn(fx.main, "push", "--quiet", "origin", branch);
+    rmSync(first.path, { recursive: true });
+    cleanup(repo, { target: branch, closeWorkspace: false, discard: false });
+    if (branch !== "local-only") gitIn(fx.main, "branch", "-D", branch);
+    if (branch === "reused") gitIn(fx.main, "push", "--quiet", "origin", "--delete", branch);
+
+    const second = setup(repo, { branch });
+    if (branch === "reused") assert.deepEqual(await repeat(second.path), { code: 0, stdout: `${id}\t3\n`, stderr: "" });
+    const once = readFileSync(stored(id));
+    const seen = branch === "reused" ? 3 : 2;
+    assert.deepEqual(await repeat(second.path), { code: 3, stdout: `${id}\t${seen}\n`, stderr: "" });
     assert.deepEqual(readFileSync(stored(id)), once);
   });
 }

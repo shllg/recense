@@ -52,6 +52,8 @@ export interface WorktreeEntry {
   landedAs?: string;
   /** The terminal returned by this worktree's hc spawn. Older entries have no terminal ownership. */
   hcAddress?: string;
+  /** `setup` created the branch, so `createdAt` is also the branch's start. */
+  newBranch?: true;
 }
 
 export interface Registry {
