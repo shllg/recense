@@ -13,7 +13,7 @@ export function PhoneTabs(props: ReviewTabsProps) {
       aria-label="Review tabs"
       className={cn(
         "grid shrink-0 grid-flow-col border-t border-line-1 bg-surface pb-[env(safe-area-inset-bottom)]",
-        props.openQuestions === undefined ? "auto-cols-fr" : "auto-cols-[minmax(max-content,1fr)]",
+        props.openQuestions === undefined ? "auto-cols-fr" : "auto-cols-[minmax(var(--touch-min),auto)]",
       )}
     >
       {reviewTabItems(props).map((tab) => (

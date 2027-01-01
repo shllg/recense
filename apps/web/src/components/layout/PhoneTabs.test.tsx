@@ -8,9 +8,9 @@ vi.mock("@tanstack/react-router", () => ({ Link: () => null }));
 afterEach(cleanup);
 
 test.each([
-  [undefined, "auto-cols-fr", "auto-cols-[minmax(max-content,1fr)]"],
-  [0, "auto-cols-[minmax(max-content,1fr)]", "auto-cols-fr"],
-  [2, "auto-cols-[minmax(max-content,1fr)]", "auto-cols-fr"],
+  [undefined, "auto-cols-fr", "auto-cols-[minmax(var(--touch-min),auto)]"],
+  [0, "auto-cols-[minmax(var(--touch-min),auto)]", "auto-cols-fr"],
+  [2, "auto-cols-[minmax(var(--touch-min),auto)]", "auto-cols-fr"],
 ])("the tab columns follow their content only with a Questions tab (open=%s)", (openQuestions, columns, other) => {
   render(
     <PhoneTabs
