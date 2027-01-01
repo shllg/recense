@@ -503,7 +503,8 @@ States. A part that can be in one of these states shows it:
 
 - The writeup runs in four layers: Decide, Frame, Topics, Trail. `DepthMarker` follows the
   scroll: in the reading tab row on desktop and tablet, compact in the header on the phone. A
-  layer without content shows at 0.4 opacity; the current one has `aria-current="step"`.
+  layer without content shows at 0.4 opacity; the current one has `aria-current="step"`. On a
+  review with a Questions tab, the marker moves to a second line when both do not fit.
 - On desktop and tablet the opening card ends with a full-width foot. A `--border-1` hairline
   separates the `--bg-sunken` well from the prose. The facts wrap in `--type-meta` and `--fg-2`
   without an accent. They show the machine, project and area, branch, commits, line totals, file
@@ -714,7 +715,8 @@ Below 768 px; check at 390×844.
   Files N/M, Docs, Questions, Comments, Diff. Each tab is 48 px tall (`--tab-touch`),
   with an 18 px icon over an 11 px label. Comments shows "unsent / not resolved / all",
   filled with accent while anything is unsent. On Questions and Comments the badge sits
-  2 px right of the icon. The icon and badge centre together.
+  2 px right of the icon. The icon and badge centre together. The tabs share the width equally.
+  With a Questions tab in the row, a badge that needs more room widens its own tab.
 - The Send bar sits above the tabs: unsent count and revision, Approve and Send at `lg`. Send
   opens the bottom sheet "Send feedback": mode cards, instructions and a full-width button that
   names the count and the revision.
