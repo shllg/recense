@@ -36,6 +36,7 @@ export function SendBar({
   revisionError = false,
   unsentCount,
   unsentAnswers = 0,
+  openQuestions = 0,
   approved = false,
   lifecycle,
   agent,
@@ -53,6 +54,7 @@ export function SendBar({
   revisionError?: boolean;
   unsentCount: number;
   unsentAnswers?: number;
+  openQuestions?: number;
   approved?: boolean;
   /** Snooze, retire and delete. Without it the bar has no actions menu. */
   lifecycle?: ReviewLifecycle;
@@ -667,6 +669,11 @@ export function SendBar({
             {open > 0 && (
               <span className="mt-2 block">
                 {open} of {total} Needs you {plural(total, "row")} {open === 1 ? "is" : "are"} still open.
+              </span>
+            )}
+            {openQuestions > 0 && (
+              <span className="mt-2 block">
+                {openQuestions} {plural(openQuestions, "question is", "questions are")} unanswered.
               </span>
             )}
             {acceptedRows > 0 && (

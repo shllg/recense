@@ -93,10 +93,13 @@ export function decodeReviewLink(params: URLSearchParams, hash: string) {
   return ReviewLink.safeParse({ search: decodeSearch(params), hash }).data;
 }
 
+export const ItemTab = z.enum(["writeup", "files", "diff", "docs", "questions", "comments"]);
+export type ItemTab = z.infer<typeof ItemTab>;
+
 // Accept the address bar's view state, refusing unknown or invalid fields instead of dropping them.
 const itemSearch = z.strictObject({
   rev: z.union([z.number(), z.string()]).transform(Number).pipe(ReviewLinkFrom).optional(),
-  tab: z.enum(["writeup", "files", "diff", "docs", "comments"]).optional(),
+  tab: ItemTab.optional(),
   doc: FilePath.optional(),
   view: z.enum(["reading", "original", "source"]).optional(),
   thread: z.guid().optional(),

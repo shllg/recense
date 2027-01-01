@@ -40,7 +40,6 @@ import { IconButton } from "../components/ui/IconButton.tsx";
 import { LazyPane } from "../components/ui/LazyPane.tsx";
 import { Menu } from "../components/ui/Menu.tsx";
 import type { MenuOrigin } from "../components/ui/menu-origin.ts";
-import { Sheet } from "../components/ui/Sheet.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
 import { Tooltip } from "../components/ui/Tooltip.tsx";
 import { CommentOfferProvider } from "../lib/comment-offer.tsx";
@@ -166,8 +165,13 @@ function LoadedReview({
       : undefined;
   const diffFiles = revision?.files.filter((file) => file.role === "diff") ?? [];
   const draft = useResumedDraft(revision);
-  const tabs = useReviewTab(revision, draft.resumed, search, diffFiles, layout, paneMode);
-  const { tab, hasDiff, hasDocs, hasWriteup, readingTab } = tabs;
+  const from = address.location;
+  const [selection, select] = useState<{ id: string; key?: string; seq: number; from: typeof from }>();
+  const requested = selection?.seq === seq ? selection : undefined;
+  const tabs = useReviewTab(revision, draft.resumed, search, diffFiles, layout, paneMode, !!requested);
+  const { tab, hasDiff, hasDocs, hasWriteup, readingTab, ask, hasQuestions, questionsTab, openQuestions } = tabs;
+  // Keep the request through the jump, but Back must not revive a discarded note's tab.
+  if (selection && selection.from !== from && (!requested || tab !== questionsTab)) select(undefined);
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
   const [depthSlot, setDepthSlot] = useState<HTMLElement | null>(null);
   const diffChrome = useMemo(() => ({ toolbarSlot }), [toolbarSlot]);
@@ -215,9 +219,7 @@ function LoadedReview({
       true,
     );
   };
-  const [selection, select] = useState<{ id: string; key?: string; seq: number }>();
   // Each press reaches mounted rows too. Keep it through the jump, never past another destination.
-  const from = address.location;
   const [rowFocus, setRowFocus] = useState<{ key: string; from: typeof from; hash: string; seq: number }>();
   const taken = useRef<typeof rowFocus>(undefined);
   if (
@@ -249,8 +251,8 @@ function LoadedReview({
       return;
     }
     setRowFocus(undefined);
-    select({ id, key, seq });
-    if (tabs.ask) navigateReading({ ...search, tab: "writeup", thread: undefined });
+    select({ id, key, seq, from });
+    navigateReading({ ...search, tab: questionsTab, thread: undefined });
   };
   const resume = (note: SavedDraft) => {
     if (note.target?.kind === "question" && !note.threadId) {
@@ -259,8 +261,8 @@ function LoadedReview({
         select(undefined);
         // A later Questions-only revision has no writeup pane. Keep its discarded row out of the deck.
         setRowFocus({ key: note.key, from, hash: "", seq });
-        draft.setResumed({ ...note, tab: tabs.ask ? "comments" : "writeup" });
-        if (!tabs.ask) navigateReading({ ...search, tab: "writeup", thread: undefined });
+        draft.setResumed({ ...note, tab: ask ? "comments" : "writeup" });
+        if (!ask) navigateReading({ ...search, tab: "writeup", thread: undefined });
       } else openQuestion(questionId, note.key, path);
     } else resumeDraft(note, { revision, search, readingTab, setResumed: draft.setResumed, navigateReading });
   };
@@ -276,8 +278,11 @@ function LoadedReview({
   };
   const tabProps = {
     id: review.id,
+    idBase: readingId,
     search: { ...search, tab },
-    ask: tabs.ask,
+    ask,
+    hasQuestions,
+    openQuestions,
     hasDocs,
     hasDiff,
     hasWriteup,
@@ -298,9 +303,7 @@ function LoadedReview({
   const reviewProps = { review, revision, layout } as const;
   const paneProps = { ...reviewProps, revision: visible, address, tabs, paneMode, readingId, draft, onViewed };
   const closeQuestions = useRef<HTMLAnchorElement>(null);
-  const showQuestions = tabs.ask && readingTab === "writeup";
-  const requested = selection?.seq === seq ? selection : undefined;
-  const sheet = !tabs.ask && !!requested;
+  const showQuestions = (ask || hasQuestions) && readingTab === questionsTab;
   const { resumed } = draft;
   const removedRowNote =
     resumed?.target?.kind === "question" && resumed.target.path === NEEDS_YOU_PATH
@@ -327,9 +330,9 @@ function LoadedReview({
           void client.invalidateQueries({ queryKey: ["review", review.id] });
         }
       : undefined;
-  const fullScreen = showQuestions && layout === "phone" && !hasDiff && !hasDocs;
+  const fullScreen = ask && showQuestions && layout === "phone" && !hasDiff && !hasDocs;
   const close = fullScreen && <CloseQuestions ref={closeQuestions} />;
-  const questions = (showQuestions || sheet) && revision && (
+  const questions = showQuestions && revision && (
     <LazyPane
       key={seq}
       load={loadQuestions}
@@ -343,7 +346,7 @@ function LoadedReview({
         phone: layout === "phone",
         close,
         selection: requested,
-        onResumed: sheet ? undefined : () => select(undefined),
+        onResumed: revision.questionSet ? () => select(undefined) : undefined,
         visible: paneMode === "split" || tab !== "diff" || !hasDiff,
         onRevisionChange: setRevision,
         onShowDrafts: showDrafts,
@@ -357,16 +360,6 @@ function LoadedReview({
   const page = (
     <DiffWorkersHold value={holdDiffWorkers}>
       {diffWorkers}
-      {sheet && questions && (
-        <Sheet
-          open
-          side={layout === "phone" ? "full" : "right"}
-          title="Questions"
-          onOpenChange={() => select(undefined)}
-        >
-          {questions}
-        </Sheet>
-      )}
       <ReviewDialogs
         {...reviewProps}
         seq={seq}
@@ -410,7 +403,6 @@ function LoadedReview({
               <ReviewTabs
                 {...tabProps}
                 docsCount={docsCount(revision)}
-                idBase={readingId}
                 toolbarSlot={setToolbarSlot}
                 depthSlot={layout !== "phone" ? setDepthSlot : undefined}
               />
@@ -421,6 +413,7 @@ function LoadedReview({
                 ready={ready}
                 query={query}
                 feedback={feedback}
+                openQuestions={openQuestions}
                 headerActions={headerActions}
                 actionsTrigger={actionsTrigger}
                 opinions={opinions}
@@ -449,11 +442,11 @@ function LoadedReview({
               />
             }
             reading={
-              showQuestions && questions ? (
+              questions ? (
                 <div
                   role="tabpanel"
                   id={`${readingId}-reading-panel`}
-                  aria-labelledby={`${readingId}-tab-writeup`}
+                  aria-labelledby={`${readingId}-tab-${questionsTab}`}
                   className="h-[calc(100%-var(--reading-tabs-height,0px))]"
                 >
                   {questions}

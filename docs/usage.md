@@ -310,7 +310,11 @@ arguments keeps the URL. Adding files inside a named folder also keeps it; chang
 input paths needs `--key` to keep one review.
 
 Use `recense publish --questions questions.json` to publish an Ask. Add doc paths to publish
-the questions with a document. The file uses the same allowed roots as published docs.
+the questions with a document. On a pub or review, the **Questions** tab shows how many
+questions are open. On a phone, look for it in the bottom row. The next **Send** delivers
+your answers together with your comments. Open questions do not block **Approve**.
+
+The questions file uses the same allowed roots as published docs.
 With `--manifest`, declare the file with role `questions`.
 
 ```json

@@ -134,7 +134,8 @@ export function resumeDraft(
       `block-${placement.location.blockId}`,
     );
   } else {
-    const destination = target.kind === "doc-span" ? "docs" : ask ? "comments" : readingTab;
+    const destination =
+      target.kind === "doc-span" ? "docs" : ask || readingTab === "questions" ? "comments" : readingTab;
     setResumed({ ...draft, tab: destination });
     navigateReading({
       ...search,

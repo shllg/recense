@@ -41,6 +41,7 @@ export const shortcutLabels: Record<ShortcutCommand, string> = {
   "tab.writeup": "Writeup tab",
   "tab.files": "Files tab",
   "tab.docs": "Docs tab",
+  "tab.questions": "Questions tab",
   "tab.comments": "Comments tab",
   "tab.diff": "Diff tab",
   "file.next": "Next file",

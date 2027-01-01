@@ -108,6 +108,7 @@ review, pub or Ask of its owner across origin instances. Reviewer and admin cred
 `recense read <link> [--next <cursor>]` and MCP `read_link({ link, next? })` accept a plain
 `/r/<reviewId>` link. The origin is ignored. The hash must be empty. Each of the optional view
 fields `rev`, `tab`, `doc`, `view` and `thread` may occur once. No other query fields are allowed.
+`tab` accepts the page's tab names (`writeup`, `files`, `docs`, `questions`, `comments` and `diff`).
 A spot link rejects `next`.
 
 The strict `ItemReadRequest` takes two optional fields. The link's `rev` becomes `linkedRevision`
@@ -1018,6 +1019,7 @@ reads the approval window and the approval cap on review reads, still without qu
 | `tab.writeup` | `1` |
 | `tab.files` | `2` |
 | `tab.docs` | `3` |
+| `tab.questions` | `q` |
 | `tab.comments` | `4` |
 | `tab.diff` | `5` |
 | `file.next` | `n` |

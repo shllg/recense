@@ -14,11 +14,16 @@ export function useReviewTab(
   diffFiles: RevisionView["files"],
   layout: ReturnType<typeof useLayout>,
   paneMode: ReturnType<typeof usePaneMode>,
+  questionRequested: boolean,
 ) {
   // A resumed editor needs its destination even when the revision has no content there.
   const hasDocs = docsCount(revision) > 0 || resumed?.tab === "docs";
-  const hasDiff = (revision?.files.some((file) => file.role === "diff") ?? false) || resumed?.tab === "diff";
+  const hasDiff = diffFiles.length > 0 || resumed?.tab === "diff";
   const ask = !!revision && revisionItemKind(revision) === "ask";
+  const questionsTab: "writeup" | "questions" = ask ? "writeup" : "questions";
+  const openQuestions = ask ? undefined : revision?.questionSet?.questions.filter((question) => question.open).length;
+  // A note on a removed set still needs its summary until the reader leaves it.
+  const hasQuestions = openQuestions !== undefined || (!ask && questionRequested && search.tab === "questions");
   const hasWriteup =
     ask ||
     (!!revision &&
@@ -27,9 +32,15 @@ export function useReviewTab(
         revision.threads.some((thread) => thread.needsYou && draftAnswer(thread)))) ||
     resumed?.tab === "writeup";
   const opening = revision && !ask ? openingView(revision) : { tab: "writeup" as const };
-  const useOpening =
-    !search.tab ||
-    !{ writeup: hasWriteup, files: diffFiles.length > 0, diff: hasDiff, docs: hasDocs, comments: true }[search.tab];
+  const available = {
+    writeup: hasWriteup,
+    files: diffFiles.length > 0,
+    diff: hasDiff,
+    docs: hasDocs,
+    questions: hasQuestions,
+    comments: true,
+  };
+  const useOpening = !search.tab || !available[search.tab];
   const tab = useOpening ? opening.tab : (search.tab ?? opening.tab);
   const [lastReadingTab, setLastReadingTab] = useState<Exclude<ReviewSearch["tab"], "diff">>();
   if (tab !== "diff" && lastReadingTab !== tab) setLastReadingTab(tab);
@@ -38,7 +49,19 @@ export function useReviewTab(
       ? (layout !== "phone" && paneMode === "tabs" && lastReadingTab) ||
         (hasWriteup ? "writeup" : hasDocs ? "docs" : "comments")
       : tab;
-  return { ask, tab, readingTab, hasDocs, hasDiff, hasWriteup, useOpening, opening };
+  return {
+    ask,
+    tab,
+    readingTab,
+    hasDocs,
+    hasDiff,
+    hasWriteup,
+    hasQuestions,
+    questionsTab,
+    openQuestions,
+    useOpening,
+    opening,
+  };
 }
 
 export type ReviewTab = ReturnType<typeof useReviewTab>;

@@ -21,7 +21,7 @@ test("accepts a plain item URL and the reader's view fields", () => {
     reviewId,
     linkedRevision: 3,
   });
-  for (const tab of ["writeup", "files", "diff", "comments"])
+  for (const tab of ["writeup", "files", "diff", "questions", "comments"])
     expect(parseItemUrl(`http://localhost:3636${link}?tab=${tab}#`)).toEqual({ reviewId });
   for (const view of ["source", "original"])
     expect(parseItemUrl(`${link}?view=${view}&doc=notes%2Fplan.md&rev=%222%22`)).toEqual({
