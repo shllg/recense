@@ -16,7 +16,7 @@ workspace scaffold implements the version command and a minimal browser shell.
 | `plugin` | The Claude Code plugin. `plugin/skills` holds the skills for creating reviews, handling reviewer feedback, publishing docs and giving second opinions. |
 | `docs` | The versioned API contract and architecture; `docs/skills` holds skills an agent reads from a link, never shipped or installed. |
 | `sync` | Surfaces shared with hunk-review-skill and synthetic fixtures. |
-| `bin` | Tools for working on this repository, outside the published package: `bin/wt`, the worktree and pull-request lifecycle tool; `bin/findings`, the local findings registry; and `bin/box`, which runs a gate's tests, build and harness on an optional remote box. `bin/wt` and `bin/findings` are Node scripts with no dependencies; their code and tests live in `bin/lib/wt`. |
+| `bin` | Tools for working on this repository, outside the published package: `bin/wt`, the worktree and pull-request lifecycle tool; `bin/findings`, the local findings registry; `bin/gemini-review`, which runs one sandboxed Gemini review of a change; and `bin/box`, which runs a gate's tests, build and harness on an optional remote box. The first three are Node scripts with no dependencies. The code and tests of `bin/wt` and `bin/findings` live in `bin/lib/wt`, those of `bin/gemini-review` in `bin/lib/gemini`. |
 
 Core has no Node-only or browser-only APIs; WebCrypto is allowed. Both apps can use it without
 introducing a runtime dependency on the other app. Contract and core expose their TypeScript

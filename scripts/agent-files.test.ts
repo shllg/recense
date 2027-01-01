@@ -261,6 +261,67 @@ test("the Opus and the performance reviewer run in whole-change rounds only", ()
   assert.ok(reviewRounds.includes("each of the two runs only for its own earlier findings"));
 });
 
+test("Gemini runs once beside the other reviewers in rounds 1 and final only", () => {
+  const manager = agentWords("recense-review-manager");
+  for (const phrase of [
+    "In rounds `1` and `final`, Gemini Neon",
+    "reads the change beside the other reviewers",
+    "`timeout: 600000`, in the same message as the dispatches",
+    "```bash <main>/bin/gemini-review review --round <round> ```",
+    "Run it once, in no other round or mode, and never again after a failure",
+  ]) {
+    assert.ok(manager.includes(phrase), phrase);
+  }
+  assert.ok(reviewRounds.includes("Gemini Neon reads the change in `1` and `final` only"));
+});
+
+test("the manager names only the script's Gemini Neon model and allows no fallback", () => {
+  const manager = agentWords("recense-review-manager");
+  assert.ok(manager.includes("only Gemini Neon, at high or xhigh effort"));
+  assert.ok(manager.includes("Never use another Gemini model, also not as a fallback"));
+  const answer = readFileSync(path.join(root, "bin/lib/gemini/answer.ts"), "utf8");
+  const model = answer.match(/^const model = "(gemini-[^"]+)";/m)?.[1];
+  assert.ok(model, "answer.ts must pin the Gemini model");
+  assert.ok(manager.includes(`The script asks for \`${model}\``));
+  assert.ok(manager.includes("gives the program no subagent"));
+  assert.ok(manager.includes("The program does not report the model it used"));
+  assert.ok(manager.includes(`"reviewer": "gemini", "model": "${model}"`));
+  for (const id of manager.match(/\bgemini-[\w.-]+\b/g) ?? []) {
+    if (id !== "gemini-review") assert.equal(id, model);
+  }
+});
+
+test("a missing Gemini review goes under Evidence and never leaves a round incomplete", () => {
+  const manager = agentWords("recense-review-manager");
+  assert.ok(manager.includes("Add `gemini: <reason>` to `unavailable`"));
+  assert.ok(manager.includes("A missing Gemini review never leaves a round incomplete"));
+  assert.ok(reviewRounds.includes("A `gemini` entry in `unavailable` never leaves a round incomplete"));
+  const evidence = readFileSync(path.join(root, ".claude/skills/e-pr/SKILL.md"), "utf8")
+    .match(/^- Evidence: .*(?:\r?\n +.+)*/m)?.[0]
+    .replace(/\s+/g, " ");
+  assert.ok(evidence?.includes("each missing one from `unavailable` with its reason"));
+});
+
+test("Codex confirms findings only Gemini raised and reviewers can name gemini", () => {
+  const manager = agentWords("recense-review-manager");
+  assert.ok(manager.includes("in its review-confirm shape. So does a finding only Gemini raised"));
+  assert.ok(manager.includes("no Claude reviewer confirms or refutes it in place of Codex"));
+  assert.ok(manager.includes("In a grouped entry, send each instance only Gemini raised to Codex as well"));
+  assert.ok(manager.includes("`reviewers` names everyone who raised the finding: `codex`, `gemini`"));
+});
+
+test("the manager keeps the reviewers of every finding in its round output", () => {
+  const manager = agentWords("recense-review-manager");
+  assert.ok(manager.includes("Every entry of `fix`, `preferences`, `followUps`, `recorded` and `private` has it"));
+  const example = agents.get("recense-review-manager")?.body.match(/^```json\n([\s\S]*?)\n```$/m)?.[1];
+  assert.ok(example, "the manager must show the round JSON");
+  const output = JSON.parse(example);
+  for (const key of ["fix", "preferences", "followUps", "recorded"]) {
+    assert.ok(Array.isArray(output[key]) && output[key].length > 0, key);
+    for (const { reviewers } of output[key]) assert.ok(Array.isArray(reviewers) && reviewers.length > 0, key);
+  }
+});
+
 test("the script command of the two reviewers keeps recense's real folders out of reach", async (t) => {
   const rule = "Never open recense's real state or config, and never call an installed `recense`.";
   const command =

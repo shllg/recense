@@ -48,7 +48,8 @@ It has a fresh Codex thread try to refute the finding. Only a confirmed false po
 - Commit before each round, so the reviewers read committed work and the log names that head.
 - **Round 1** reviews the whole change. In `1` and `final`, `recense-opus-reviewer` always runs, and
   `recense-performance-reviewer` runs when the change touches one of its paths in the manager's
-  file. In every other round, each of the two runs only for its own earlier findings.
+  file. In every other round, each of the two runs only for its own earlier findings. Gemini Neon
+  reads the change in `1` and `final` only, where it is set up; `RECENSE_GEMINI=0` turns it off.
 - The orchestrator fixes the manager's `fix` list in one batch, routing its `ui` fixes to
   `recense-ui-finisher` and `code` fixes to Codex, checking each finisher pass as `/e-work` step 2
   says. Commit code fixes first so each pass starts from a clean tree. Leave preferences as they
@@ -59,10 +60,11 @@ It has a fresh Codex thread try to refute the finding. Only a confirmed false po
   or REGRESSED, plus anything the fixes broke. A check round does not review the rest of the change.
 - Stop at a round with nothing to fix, or at the budget.
 
-When `unavailable` holds only `codex` and `stand-in: recense-reviewer` and the stand-in reviewed,
-the round counts; name the missing Codex review under Evidence in the PR body. Otherwise, any
-entry leaves the round incomplete: dispatch the manager once more for the same round; if that
-reviewer is still missing, run `<main>/bin/wt notify blocked`, name it, and wait for the owner.
+A `gemini` entry in `unavailable` never leaves a round incomplete. When the other entries are only
+`codex` and `stand-in: recense-reviewer` and the stand-in reviewed, the round counts too. Name each
+missing review under Evidence in the PR body. Any other entry leaves the round incomplete: dispatch
+the manager once more for the same round; if that reviewer is still missing, run
+`<main>/bin/wt notify blocked`, name it, and wait for the owner.
 
 A reply without exactly one parseable JSON block, with a `head` other than the reviewed commit,
 or with counts that do not match its lists is no round; dispatch the manager once more, then run

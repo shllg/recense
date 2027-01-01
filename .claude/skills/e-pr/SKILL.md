@@ -94,7 +94,7 @@ A findings bundle PR has no `Closes` line or closing reference anywhere in its t
 - Not changed: findings left as they are under `.claude/rules/review-rounds.md`, listed under
   the Summary as "Not changed", one line each with the reason.
 - Evidence: the `pnpm gate` result, the tests added or changed, the verdict of every reviewer that
-  ran, and the review rounds used.
+  ran, each missing one from `unavailable` with its reason, and the review rounds used.
 - Sync: the `Sync:` trailers of the branch's commits, or "No shared surface touched."
 
 Collect the trailers with `git log origin/main..HEAD --format=%B` and keep each distinct one.

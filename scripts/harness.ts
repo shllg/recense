@@ -10,6 +10,8 @@ import { parseTestWorkers } from "./test-workers.mjs";
 export const harnessFiles = [
   ...readdirSync(new URL("../bin/lib/wt/", import.meta.url)).filter((name) => name.endsWith(".test.ts")).sort()
     .map((name) => `bin/lib/wt/${name}`),
+  ...readdirSync(new URL("../bin/lib/gemini/", import.meta.url)).filter((name) => name.endsWith(".test.ts")).sort()
+    .map((name) => `bin/lib/gemini/${name}`),
   "scripts/agent-files.test.ts",
   "scripts/box.test.ts",
   "scripts/bundle-diff.test.ts",
