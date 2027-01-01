@@ -254,12 +254,12 @@ function writeRegistryFile(repo: Repo, registry: Registry): void {
 }
 
 let held = false;
-const heldStateLocks = new Set<string>();
+let findingsLockHeld = false;
 let afterLockHook: (() => void) | null = null;
 
-/** A separate, synchronous lock for local state; callbacks must not take the same named lock again. */
-export function withStateLock<T>(repo: Repo, name: "findings" | "groom", fn: () => T): T {
-  if (heldStateLocks.has(name)) throw new Error("withStateLock is not re-entrant per name");
+/** A separate, synchronous lock for findings. Callbacks must not take it again. */
+export function withStateLock<T>(repo: Repo, fn: () => T): T {
+  if (findingsLockHeld) throw new Error("withStateLock is not re-entrant per name");
   const dir = stateDir(repo);
   try {
     if (!lstatSync(repo.commonDir).isDirectory()) throw new Error("invalid common directory");
@@ -275,16 +275,16 @@ export function withStateLock<T>(repo: Repo, name: "findings" | "groom", fn: () 
   }
   let release: () => void;
   try {
-    release = acquireLock(join(dir, `${name}.lock`), name);
+    release = acquireLock(join(dir, "findings.lock"), "findings");
   } catch (e) {
     if (e instanceof WtError) throw e;
     throw new WtError(1, "Could not lock the local state folder. Nothing was changed.");
   }
-  heldStateLocks.add(name);
+  findingsLockHeld = true;
   try {
     return fn();
   } finally {
-    heldStateLocks.delete(name);
+    findingsLockHeld = false;
     release();
   }
 }

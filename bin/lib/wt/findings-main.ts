@@ -5,55 +5,26 @@ import {
   callerOwner,
   checkedFindingIds,
   type FindingResolution,
-  groomNext,
-  groomVisited,
   listFindings,
+  postponeFindings,
   releaseFindings,
   repeatFinding,
-  resolveFinding,
+  resolveFindings,
   showFinding,
-  skipFindings,
-  writeTriagePage,
 } from "./findings.ts";
 import { run } from "./proc.ts";
 import { assertNoLocalHooksPath, type Repo, resolveRepo } from "./repo.ts";
 import { parseFlags, readTextFile, WtError } from "./validate.ts";
 
-function options(
-  args: string[],
-  spec: Parameters<typeof parseFlags>[1],
-  max = 0,
-  store: "findings" | "groom" = "findings",
-) {
+function options(args: string[], spec: Parameters<typeof parseFlags>[1], max = 0) {
   try {
     return parseFlags(args, spec, max);
   } catch {
-    throw new WtError(2, `Invalid ${store} options.`);
+    throw new WtError(2, "Invalid findings options.");
   }
 }
 
 const commands: CommandTable = {
-  groom({ repo, args }) {
-    const [action, ...rest] = args;
-    if (action === "next") {
-      const { flags } = options(rest, { count: "string" }, 0, "groom");
-      const count = flags.count ?? "5";
-      if (typeof count !== "string" || count.trim() !== count || !/^[1-9][0-9]*$/.test(count))
-        throw new WtError(2, "Invalid groom count.");
-      process.stdout.write(`${JSON.stringify(groomNext(repo, Number(count)), null, 2)}\n`);
-      return 0;
-    }
-    if (action === "visited") {
-      const { flags, positionals } = options(rest, { blob: "string", findings: "string" }, 1, "groom");
-      if (positionals.length !== 1 || typeof flags.blob !== "string" || typeof flags.findings !== "string")
-        throw new WtError(2, "Invalid groom options.");
-      if (flags.findings.trim() !== flags.findings || !/^(0|[1-9][0-9]*)$/.test(flags.findings))
-        throw new WtError(2, "Invalid groom findings count.");
-      groomVisited(repo, positionals[0] as string, flags.blob, Number(flags.findings));
-      return 0;
-    }
-    throw new WtError(2, "Unknown groom action. Run bin/findings help.");
-  },
   add({ repo, args }) {
     const { flags } = options(args, { file: "string" });
     if (typeof flags.file !== "string") throw new WtError(2, "Invalid finding file option.");
@@ -72,14 +43,14 @@ const commands: CommandTable = {
       state: "string",
       kind: "string",
       path: "string",
-      triage: "string",
+      approved: "boolean",
       json: "boolean",
     });
     const findings = listFindings(
       repo,
       {
         state: flags.state as string | undefined,
-        triage: flags.triage as string | undefined,
+        approved: flags.approved === true,
         kind: flags.kind as string | undefined,
         path: flags.path as string | undefined,
       },
@@ -94,11 +65,6 @@ const commands: CommandTable = {
         const columns = [id, state, approval?.priority ?? "-", kind, severity, seen, place, title];
         process.stdout.write(`${columns.join("\t")}\n`);
       }
-    return 0;
-  },
-  page({ repo, args }) {
-    options(args, {});
-    process.stdout.write(`${JSON.stringify(writeTriagePage(repo))}\n`);
     return 0;
   },
   show({ repo, args }) {
@@ -119,9 +85,9 @@ const commands: CommandTable = {
     approveFindings(repo, positionals, flags.priority);
     return 0;
   },
-  skip({ repo, args }) {
+  postpone({ repo, args }) {
     const { positionals } = options(args, {}, args.length);
-    skipFindings(repo, positionals);
+    postponeFindings(repo, positionals);
     return 0;
   },
   release({ repo, args }) {
@@ -130,9 +96,12 @@ const commands: CommandTable = {
     return 0;
   },
   resolve({ repo, args }) {
-    const { flags, positionals } = options(args, { fixed: "string", dismissed: "string", stale: "boolean" }, 1);
-    const id = checkedFindingIds(positionals)[0] as string;
-    resolveFinding(repo, id, flags as FindingResolution);
+    const { flags, positionals } = options(
+      args,
+      { fixed: "string", filed: "string", dismissed: "string", stale: "boolean" },
+      args.length,
+    );
+    resolveFindings(repo, positionals, flags as FindingResolution);
     return 0;
   },
   spawn: async (ctx) => (await import("./herdr.ts")).spawnFindingsCommand(ctx),
@@ -141,29 +110,18 @@ const commands: CommandTable = {
 const HELP = `bin/findings: the local findings registry
 
 Registry:
-  add --file <file>                                record a local finding (3 when already recorded)
-                                                   follow-up and retro may omit both path and line
-  list [--state <s>] [--kind <k>] [--path <p>] [--triage approved|untriaged] [--json]
-                                                   untriaged means open with no approval, excluding follow-ups and retro notes.
-                                                   approved means an approval in any state.
-  page                                             write the main checkout's triage page (JSON)
-  show <id>
-  repeat <id>                                      record another sighting (3 if this branch already counted)
-                                                   every call from the main checkout counts
+  add --file <file>                                record a finding (3 if already recorded). Follow-ups and retro notes may omit path and line.
+  list [--state <s>] [--kind <k>] [--path <p>] [--approved] [--json]   --approved selects approved code findings in any state
+  show <id>                                        print the finding as JSON
+  repeat <id>                                      record another sighting (3 if this branch already counted). Every call from the main checkout counts.
   approve <id>... --priority P0|P1|P2              approve open findings from the main checkout
-  skip <id>...                                     dismiss untriaged findings from the main checkout
-  release <id>...
-  resolve <id> (--fixed <sha> | --dismissed <reason> | --stale)
-                                                   --fixed runs only from the main checkout
+  postpone <id>...                                 record when the owner put open findings aside for later (main checkout only)
+  release <id>...                                  reopen claimed findings
+  resolve <id>... (--fixed <sha> | --filed <issue> | --dismissed <reason> | --stale)   --filed records the GitHub issue number (--fixed and --filed only in the main checkout)
 
 Fixer:
-  spawn <id,id> --slug <slug> [--model <m>] [--effort <e>]
-                                                   start a fixer for approved findings
+  spawn <id,id> --slug <slug> [--model <m>] [--effort <e>]   start a fixer for approved findings
   A fixer's merge prints FIXED <id> for each claim it records as fixed.
-
-Groomer:
-  groom next [--count N]                           the files the groomer reads next (JSON; N from 1 to 50, default 5)
-  groom visited <path> --blob <sha> --findings N   record a groom visit (2 when the blob is not HEAD's)
 
 ${EXIT_CODES}
 `;

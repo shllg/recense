@@ -150,7 +150,7 @@ function recordFinding(repo: Repo, overrides: Partial<FindingInput> = {}): strin
     kind: "bug",
     severity: "medium",
     size: "small",
-    source: { kind: "groom", pass: "first" },
+    source: { kind: "review", branch: "recense-fixture", round: "1" },
     ...overrides,
   }).id;
 }
@@ -232,19 +232,23 @@ test("bin/findings spawn refuses an unapproved finding before creating anything"
   scenario({ withBin: true }, async ({ env, fx, repo }) => {
     const approved = recordFinding(repo);
     approveFindings(repo, [approved], "P1");
-    const untriaged = recordFinding(repo, { rule: "untriaged" });
+    const unapproved = recordFinding(repo, { rule: "unapproved" });
     const before = listFindings(repo);
     installFake(env, "herdr", herdrRules(FIXER_AGENT));
     const result = await runWt(
       join(fx.main, "bin/findings"),
-      ["spawn", `${approved},${untriaged}`, "--slug", "readme"],
+      ["spawn", `${approved},${unapproved}`, "--slug", "readme"],
       {
         cwd: fx.main,
         env: { HERDR_ENV: "1" },
       },
     );
     assert.equal(result.code, 2);
-    assert.ok(result.stderr.includes(`Finding ${untriaged} is not approved for fixing. Run /e-triage first.`));
+    assert.ok(
+      result.stderr.includes(
+        `Finding ${unapproved} is not approved for fixing. The owner approves it with bin/findings approve.`,
+      ),
+    );
     assert.deepEqual(listFindings(repo), before);
     assert.deepEqual(readRegistry(repo).worktrees, {});
     assert.equal(existsSync(repo.worktreesDir), false);

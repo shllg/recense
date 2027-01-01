@@ -43,7 +43,7 @@ function claim(repo: Repo, branch: string, worktree: string): string {
     rule: branch,
     severity: "low",
     size: "small",
-    source: { kind: "groom", pass: "first" },
+    source: { kind: "review", branch: "recense-fixture", round: "1" },
   });
   approveFindings(repo, [id], "P1");
   claimFindings(repo, [id], { branch, worktree });

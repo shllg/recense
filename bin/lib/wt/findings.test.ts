@@ -23,18 +23,16 @@ import {
   claimFindings,
   type FindingInput,
   findingsDir,
-  groomNext,
-  groomVisited,
   listFindings,
+  postponeFindings,
   readBundleFindings,
   releaseFindings,
   releaseOrphanedClaim,
   repeatFinding,
-  resolveFinding,
+  resolveFindings,
   resolveMergedFindings,
   showFinding,
 } from "./findings.ts";
-import { renderTriagePage } from "./findings-page.ts";
 import { stateDir, withRegistry, withStateLock } from "./registry.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
 import { setup } from "./setup.ts";
@@ -42,9 +40,7 @@ import {
   commitFile,
   deadPid,
   type Fixture,
-  fakeCalls,
   gitIn,
-  installFake,
   makeFixture,
   makeTestEnv,
   runWt,
@@ -90,6 +86,11 @@ function inputFile(value: unknown = input()): string {
 
 function stored(id: string): string {
   return join(findingsDir(repo), `${id}.json`);
+}
+
+function storedRecords() {
+  const dir = findingsDir(repo);
+  return Object.fromEntries(readdirSync(dir).map((name) => [name, readFileSync(join(dir, name))]));
 }
 
 function fails(code: number) {
@@ -171,12 +172,12 @@ test("input validation rejects missing, malformed and wrongly typed fields witho
     { ...input(), size: "tiny" },
     { ...input(), source: { kind: "review", branch: "main", round: "1" } },
     { ...input(), source: { kind: "review", branch: "recense-fixture", round: "1", pass: "1" } },
-    { ...input(), source: { kind: "groom", pass: "Invalid" } },
-    { ...input(), source: { kind: "groom", pass: "1", extra: true } },
+    { ...input(), source: { kind: "review", branch: "recense-fixture", round: "Invalid" } },
+    { ...input(), source: { kind: "unknown", branch: "recense-fixture", round: "1" } },
   ])
     assert.throws(() => addFinding(repo, value), fails(2));
   assert.equal(existsSync(stateDir(repo)), false);
-  const accepted = addFinding(repo, input({ title: "😀".repeat(120), source: { kind: "groom", pass: "first-pass" } }));
+  const accepted = addFinding(repo, input({ title: "😀".repeat(120) }));
   assert.equal(showFinding(repo, accepted.id).title, "😀".repeat(120));
 });
 
@@ -194,11 +195,14 @@ test("add requires regular bounded UTF-8 JSON input and safe flags", async () =>
     ["add"],
     ["add", "--file"],
     ["list", "--json=true"],
+    ["list", "--approved=true"],
     ["show"],
     ["repeat"],
     ["repeat", "f-000000000000", "f-000000000001"],
     ["repeat", "../bad"],
     ["release"],
+    ["postpone"],
+    ["resolve", "--stale"],
     ["show", "../bad"],
     ["list", "--path", "../bad"],
   ]) {
@@ -333,7 +337,7 @@ test("moving a line three lines down dedupes and leaves the original record unch
 
 test("a different bug on a fixed bug's line needs a rule to get a new open item", async () => {
   const { id } = addFinding(repo, input());
-  resolveFinding(repo, id, { fixed: gitIn(fx.main, "rev-parse", "HEAD") });
+  resolveFindings(repo, [id], { fixed: gitIn(fx.main, "rev-parse", "HEAD") });
   assert.equal(showFinding(repo, id).state, "fixed");
   const before = readFileSync(stored(id));
   const other = input({ title: "Keep keyboard focus", detail: "Switching documents loses focus." });
@@ -587,7 +591,7 @@ for (const [branch, name] of [
 
 test("repeat from main counts every call under the lock and preserves a dismissed note", async () => {
   const { id } = addFinding(repo, note("follow-up"));
-  resolveFinding(repo, id, { dismissed: "Already covered" });
+  resolveFindings(repo, [id], { dismissed: "Already covered" });
   const before = JSON.parse(readFileSync(stored(id), "utf8"));
   const calls = await Promise.all([cli("repeat", id), cli("repeat", id)]);
   assert.deepEqual(
@@ -603,13 +607,15 @@ test("repeat from main counts every call under the lock and preserves a dismisse
   assert.deepEqual(readdirSync(findingsDir(repo)), [`${id}.json`]);
 });
 
-test("repeat accepts open, stale and fixed records and leaves their resolution alone", () => {
-  const { id } = addFinding(repo, input({ source: { kind: "groom", pass: "first" } }));
+test("repeat accepts open, stale, filed and fixed records and leaves their resolution alone", () => {
+  const { id } = addFinding(repo, input());
   assert.deepEqual(repeatFinding(repo, id), { added: true, seen: 2 });
-  resolveFinding(repo, id, { stale: true });
+  resolveFindings(repo, [id], { stale: true });
   const fixed = addFinding(repo, input({ rule: "fixed" })).id;
-  resolveFinding(repo, fixed, { fixed: gitIn(fx.main, "rev-parse", "HEAD") });
-  for (const key of [id, fixed]) {
+  resolveFindings(repo, [fixed], { fixed: gitIn(fx.main, "rev-parse", "HEAD") });
+  const filed = addFinding(repo, note("retro")).id;
+  resolveFindings(repo, [filed], { filed: "1" });
+  for (const key of [id, fixed, filed]) {
     const previous = showFinding(repo, key);
     assert.deepEqual(repeatFinding(repo, key), { added: true, seen: previous.seen + 1 });
     const current = showFinding(repo, key);
@@ -658,284 +664,81 @@ test("stored sightings require a nonempty array of timestamps and optional valid
   }
 });
 
-async function triagePage(cwd = fx.main): Promise<{ page: string | null; key: string; findings: string[] }> {
-  const result = await runWt(join(fx.main, "bin/findings"), ["page"], { cwd });
-  assert.equal(result.code, 0, result.stderr);
-  return JSON.parse(result.stdout);
-}
-
-test("notes stay out of triage and fixer bundles with or without a place", async () => {
+test("notes stay out of fixer bundles with or without a place", async () => {
   const notes = [
     addFinding(repo, note("follow-up")).id,
     addFinding(repo, input({ kind: "retro", title: "Check wider screens" })).id,
   ];
-  const empty = await triagePage();
-  assert.equal(empty.page, null);
-  assert.deepEqual(empty.findings, []);
-  assert.equal(existsSync(join(fx.main, ".wt", "triage.md")), false);
-
   const code = addFinding(repo, input()).id;
-  const result = await triagePage();
-  assert.ok(result.page);
-  assert.deepEqual(result.findings, [code]);
-  const page = readFileSync(result.page, "utf8");
-  assert.doesNotMatch(page, /Check wider screens|Check the empty view/);
-  const untriaged = await cli("list", "--triage", "untriaged", "--json");
-  assert.deepEqual(JSON.parse(untriaged.stdout), [showFinding(repo, code)]);
   const before = listFindings(repo);
   for (const id of notes) {
     const approval = await cli("approve", code, id, "--priority", "P1");
     assert.equal(approval.code, 2);
     assert.match(approval.stderr, /follow-ups or retro notes/);
-    assert.equal((await cli("skip", code, id)).code, 2);
     assert.throws(() => claimFindings(repo, [id], target()), { code: 1, message: /follow-ups or retro notes/ });
     assert.throws(() => readBundleFindings(repo, [id]), { code: 2, message: /follow-ups or retro notes/ });
     assert.deepEqual(listFindings(repo), before);
   }
 });
 
-test("page groups findings in page order, fences their text and excerpts main HEAD", async () => {
-  const path = "docs/guide`/chapter.md";
-  const lines = Array.from({ length: 16 }, (_, i) => `source line ${i + 1}.`);
-  lines[7] = "````";
-  commitFile(fx.main, path, `${lines.join("\n")}\n`);
-  commitFile(fx.main, "private.md", "private excerpt marker\n");
-  function record(day: number, fields: Partial<FindingInput>): string {
-    const id = addFinding(repo, input(fields)).id;
-    const data = JSON.parse(readFileSync(stored(id), "utf8"));
-    writeFileSync(stored(id), JSON.stringify({ ...data, createdAt: `2026-01-0${day}T00:00:00.000Z` }));
-    return id;
+test("postpone timestamps open findings and notes together and replaces an earlier time", async () => {
+  const approved = addFinding(repo, input()).id;
+  approveFindings(repo, [approved], "P1");
+  const ids = [
+    approved,
+    addFinding(repo, input({ rule: "large", size: "large" })).id,
+    addFinding(repo, note("follow-up")).id,
+    addFinding(repo, note("retro")).id,
+  ];
+  const before = listFindings(repo);
+  const result = await cli("postpone", ...ids);
+  assert.equal(result.code, 0, result.stderr);
+  const postponedAt = showFinding(repo, approved).postponedAt;
+  assert.ok(postponedAt);
+  assert.equal(new Date(postponedAt).toISOString(), postponedAt);
+  const open = await cli("list", "--state", "open", "--json");
+  assert.deepEqual(
+    JSON.parse(open.stdout),
+    before.map((finding) => ({ ...finding, postponedAt })),
+  );
+  assert.equal((await cli("postpone", approved)).code, 0);
+  const shown = JSON.parse((await cli("show", approved)).stdout);
+  assert.ok(shown.postponedAt > postponedAt);
+  assert.equal(shown.state, "open");
+  assert.deepEqual(shown, showFinding(repo, approved));
+});
+
+test("repeat clears a postponement only when it adds a sighting", async () => {
+  const { id } = addFinding(repo, input());
+  const cwd = join(env.root, "linked");
+  gitIn(fx.main, "worktree", "add", "--quiet", "-b", "row-height", cwd);
+  const repeat = () => runWt(join(fx.main, "bin/findings"), ["repeat", id], { cwd });
+  postponeFindings(repo, [id]);
+  assert.ok(showFinding(repo, id).postponedAt);
+  assert.equal((await repeat()).code, 0);
+  assert.ok(!Object.hasOwn(showFinding(repo, id), "postponedAt"));
+  postponeFindings(repo, [id]);
+  const before = readFileSync(stored(id));
+  assert.equal((await repeat()).code, 3);
+  assert.deepEqual(readFileSync(stored(id)), before);
+  assert.equal((await cli("repeat", id)).code, 0);
+  assert.ok(!Object.hasOwn(showFinding(repo, id), "postponedAt"));
+});
+
+test("postpone refuses a batch containing a claimed, resolved, security, unknown or invalid finding", async () => {
+  const open = addFinding(repo, note("retro")).id;
+  const claimed = addFinding(repo, input()).id;
+  const resolved = addFinding(repo, note("follow-up")).id;
+  const security = addFinding(repo, input({ kind: "security" })).id;
+  approveFindings(repo, [claimed], "P2");
+  claimFindings(repo, [claimed], target());
+  resolveFindings(repo, [resolved], { stale: true });
+  const before = storedRecords();
+  for (const id of [claimed, resolved, security, "f-000000000000", "bad"]) {
+    const result = await cli("postpone", open, id);
+    assert.equal(result.code, id === security || id === "bad" ? 2 : 1, result.stderr);
+    assert.deepEqual(storedRecords(), before);
   }
-  const security = record(1, {
-    path: "private.md",
-    kind: "security",
-    title: "private title marker",
-    detail: "private detail marker",
-  });
-  const first = record(2, { path, line: 8, title: "`a``b`", detail: "before\n```\n### literal text" });
-  const root = record(3, {});
-  const second = record(4, { path, line: 9 });
-  const large = record(5, { size: "large", rule: "large", title: "Large change" });
-  writeFileSync(join(fx.main, path), "working tree marker\n");
-
-  const { page, findings } = await triagePage();
-  const directory = join(fx.main, ".wt");
-  assert.equal(page, join(directory, "triage.md"));
-  assert.deepEqual(readdirSync(directory), ["triage.md"]);
-  assert.equal(statSync(directory).mode & 0o777, 0o700);
-  assert.equal(statSync(page).mode & 0o777, 0o600);
-  assert.deepEqual(findings, [first, second, root, large]);
-  const text = readFileSync(page, "utf8");
-  assert.deepEqual(text.match(/^#{1,3} .+$/gm), [
-    "# Findings triage",
-    "## How to answer",
-    "## `` docs/guide` ``",
-    `### ${first}`,
-    "### literal text", // Inside the detail's text fence.
-    `### ${second}`,
-    "## `README.md`",
-    `### ${root}`,
-    "## Not for /e-fix",
-    `### ${large}`,
-  ]);
-  const block = text.slice(text.indexOf(`### ${first}`), text.indexOf(`### ${second}`));
-  assert.ok(block.includes("bug · medium · small · ``docs/guide`/chapter.md:8`` · 2026-01-02T00:00:00.000Z"));
-  assert.ok(block.includes("\n\n``` `a``b` ```\n\n````text\nbefore\n```\n### literal text\n````\n"));
-  assert.ok(block.includes(["", "", "`````", ...lines.slice(1, 14), "`````", ""].join("\n")));
-  assert.doesNotMatch(block, /source line (1|15)\./);
-  assert.doesNotMatch(text, /working tree marker|private\.md|private (title|detail|excerpt) marker/);
-  assert.ok(!text.includes(security));
-  const count =
-    "1 security findings are open. They stay on this machine: list them with `bin/findings list --state open --kind security`.";
-  assert.equal(text.split(count).length, 2);
-  assert.ok(text.indexOf("## How to answer") < text.indexOf(count) && text.indexOf(count) < text.indexOf("## `"));
-  assert.ok(text.includes("`Large change`"));
-});
-
-test("page with only security findings gives their open count and no triage ids", async () => {
-  const ids = ["first", "second", "third"].map((rule) => addFinding(repo, input({ kind: "security", rule })).id);
-  resolveFinding(repo, ids[0] as string, { stale: true });
-  const { page, findings } = await triagePage();
-  assert.ok(page);
-  assert.deepEqual(findings, []);
-  const text = readFileSync(page, "utf8");
-  assert.match(text, /^2 security findings are open\./m);
-  assert.doesNotMatch(text, /^### |f-[0-9a-f]{12}|## Not for \/e-fix|README\.md/m);
-});
-
-test("page shortens finding ids in titles, details, excerpts and paths while preserving id headings", async () => {
-  const other = addFinding(repo, input()).id;
-  const short = `${other.slice(0, 6)}…`;
-  const path = `docs/${other}/guide.md`;
-  commitFile(fx.main, path, `line ${other}\n`);
-  const id = addFinding(repo, input({ path, title: other, detail: `See ${other} and ${other}.` })).id;
-  const { page, findings } = await triagePage();
-  assert.ok(page);
-  const text = readFileSync(page, "utf8");
-  assert.deepEqual(text.match(/f-[0-9a-f]{12}/g), findings);
-  for (const heading of [other, id]) assert.ok(text.includes(`\n### ${heading}\n`));
-  assert.ok(text.includes(`\n\n\`${short}\`\n\n`));
-  assert.ok(text.includes(`\nSee ${short} and ${short}.\n`));
-  assert.ok(text.includes(`\nline ${short}\n`));
-});
-
-test("page omits untracked files present on disk and symlinks tracked by main", async () => {
-  const linked = join(env.root, "linked");
-  gitIn(fx.main, "worktree", "add", "--quiet", "-b", "recense-linked", linked);
-  const linkedRepo = resolveRepo(linked);
-  for (const path of ["local.md", "link.md"]) {
-    commitFile(linked, path, "linked excerpt marker\n");
-    addFinding(linkedRepo, input({ path }));
-  }
-  writeFileSync(join(fx.main, "local.md"), "untracked excerpt marker\n");
-  symlinkSync("local.md", join(fx.main, "link.md"));
-  gitIn(fx.main, "add", "--", "link.md");
-  gitIn(fx.main, "commit", "--quiet", "-m", "track the link");
-  const { page } = await triagePage();
-  assert.ok(page);
-  const text = readFileSync(page, "utf8");
-  assert.equal(text.split("Not tracked as a file in the main checkout's HEAD.").length - 1, 2);
-  assert.doesNotMatch(text, /excerpt marker/);
-});
-
-test("page omits excerpts for oversized blobs, NUL bytes and invalid UTF-8", async () => {
-  const files = [
-    ["large.txt", "x".repeat(1024 * 1024 + 1)],
-    ["binary.txt", "binary marker\0tail"],
-  ] as const;
-  for (const [path, content] of files) {
-    commitFile(fx.main, path, "plain text\n");
-    addFinding(repo, input({ path }));
-    commitFile(fx.main, path, content);
-  }
-  addFinding(repo, input());
-  writeFileSync(join(fx.main, "README.md"), Buffer.from([0x61, 0xff, 0x62]));
-  gitIn(fx.main, "commit", "--quiet", "-am", "store invalid UTF-8");
-  const { page } = await triagePage();
-  assert.ok(page);
-  const text = readFileSync(page, "utf8");
-  assert.equal(text.split("The file is too large or not text.").length - 1, 3);
-  assert.doesNotMatch(text, /binary marker|x{10}|plain text|\uFFFD/);
-});
-
-test("page omits the excerpt when the recorded line is past the end of HEAD", async () => {
-  commitFile(fx.main, "README.md", "first\nrecorded\n");
-  addFinding(repo, input({ line: 2 }));
-  commitFile(fx.main, "README.md", "last remaining line\n");
-  const { page } = await triagePage();
-  assert.ok(page);
-  const text = readFileSync(page, "utf8");
-  assert.ok(text.includes("Line 2 is past the end of the file in the main checkout's HEAD."));
-  assert.doesNotMatch(text, /last remaining line/);
-});
-
-test("page warns on a changed anchor and treats surrounding whitespace as the same line", async () => {
-  addFinding(repo, input());
-  commitFile(fx.main, "README.md", "\tfixture  \r\n");
-  const { page } = await triagePage();
-  assert.ok(page);
-  const warning = "The recorded line changed since the finding was recorded.";
-  assert.ok(!readFileSync(page, "utf8").includes(warning));
-  commitFile(fx.main, "README.md", "updated excerpt\n");
-  await triagePage();
-  assert.ok(readFileSync(page, "utf8").includes(`\nupdated excerpt\n\`\`\`\n\n${warning}`));
-});
-
-test("page reports a blob read failure after finding the tracked file in HEAD", () => {
-  const finding = showFinding(repo, addFinding(repo, input()).id);
-  const blob = gitIn(fx.main, "rev-parse", "HEAD:README.md");
-  rmSync(join(env.fakeBin, "git"));
-  installFake(env, "git", [
-    { match: ["ls-tree"], stdout: `100644 blob ${blob}       8\tREADME.md\0` },
-    { match: ["cat-file", "blob", blob], code: 1 },
-  ]);
-  const page = renderTriagePage(repo, [finding]);
-  assert.ok(page?.markdown.includes("Could not read the file from the main checkout's HEAD."));
-});
-
-test("page reports an invalid ls-tree size without reading the blob", () => {
-  const finding = showFinding(repo, addFinding(repo, input()).id);
-  const blob = gitIn(fx.main, "rev-parse", "HEAD:README.md");
-  rmSync(join(env.fakeBin, "git"));
-  installFake(env, "git", [{ match: ["ls-tree"], stdout: `100644 blob ${blob}     BAD\tREADME.md\0` }]);
-  const page = renderTriagePage(repo, [finding]);
-  assert.ok(page?.markdown.includes("Could not read the file from the main checkout's HEAD."));
-  assert.ok(!fakeCalls(env, "git").some((args) => args.includes("cat-file")));
-});
-
-test("page reports a read failure when HEAD names a missing directory tree", () => {
-  commitFile(fx.main, "docs/a.md", "fixture\n");
-  const finding = showFinding(repo, addFinding(repo, input({ path: "docs/a.md" })).id);
-  const tree = spawnSync("git", ["mktree", "--missing"], {
-    cwd: fx.main,
-    input: `040000 tree ${"1".repeat(40)}\tdocs\n`,
-    encoding: "utf8",
-  });
-  assert.equal(tree.status, 0, tree.stderr);
-  const commit = gitIn(fx.main, "commit-tree", tree.stdout.trim(), "-p", "HEAD", "-m", "reference a missing tree");
-  gitIn(fx.main, "update-ref", "HEAD", commit);
-
-  const page = renderTriagePage(repo, [finding]);
-  assert.ok(page);
-  assert.ok(page.markdown.includes("Could not read the file from the main checkout's HEAD."));
-  assert.ok(!page.markdown.includes("Not tracked as a file in the main checkout's HEAD."));
-});
-
-test("page reports a read failure when HEAD names a missing blob", () => {
-  const finding = showFinding(repo, addFinding(repo, input()).id);
-  const tree = spawnSync("git", ["mktree", "--missing"], {
-    cwd: fx.main,
-    input: `100644 blob ${"1".repeat(40)}\tREADME.md\n`,
-    encoding: "utf8",
-  });
-  assert.equal(tree.status, 0, tree.stderr);
-  const commit = gitIn(fx.main, "commit-tree", tree.stdout.trim(), "-p", "HEAD", "-m", "reference a missing blob");
-  gitIn(fx.main, "update-ref", "HEAD", commit);
-
-  const page = renderTriagePage(repo, [finding]);
-  assert.ok(page);
-  assert.ok(page.markdown.includes("Could not read the file from the main checkout's HEAD."));
-  assert.ok(!page.markdown.includes("Not tracked as a file in the main checkout's HEAD."));
-});
-
-test("page writes nothing without untriaged findings and returns a stable key per checkout", async () => {
-  const empty = await triagePage();
-  const key = `e-triage-${createHash("sha256").update(realpathSync(fx.main)).digest("hex").slice(0, 12)}`;
-  assert.deepEqual(empty, { page: null, key, findings: [] });
-  assert.equal(existsSync(join(fx.main, ".wt")), false);
-  const other = join(env.root, "other-main");
-  gitIn(fx.main, "clone", "--quiet", fx.main, other);
-  assert.notEqual((await triagePage(other)).key, key);
-  const id = addFinding(repo, input()).id;
-  const outside = join(env.root, "previous-page");
-  writeFileSync(outside, "preserve this file\n");
-  mkdirSync(join(fx.main, ".wt"), { mode: 0o700 });
-  symlinkSync(outside, join(fx.main, ".wt", "triage.md"));
-  const written = await triagePage();
-  assert.equal(written.key, key);
-  assert.ok(written.page);
-  assert.ok(lstatSync(written.page).isFile());
-  assert.equal(readFileSync(outside, "utf8"), "preserve this file\n");
-  const before = statSync(written.page);
-  approveFindings(repo, [id], "P2");
-  assert.deepEqual(await triagePage(), empty);
-  assert.deepEqual(statSync(written.page), before);
-});
-
-test("page refuses linked worktrees, arguments and a symlinked .wt folder", async () => {
-  addFinding(repo, input());
-  const linked = join(env.root, "linked");
-  gitIn(fx.main, "worktree", "add", "--quiet", "-b", "recense-linked", linked);
-  const result = await runWt(join(fx.main, "bin/findings"), ["page"], { cwd: linked });
-  assert.equal(result.code, 2);
-  assert.equal(result.stderr.trim(), "Only the main checkout writes the triage page. Nothing was changed.");
-  assert.equal((await cli("page", "extra")).code, 2);
-  assert.equal(existsSync(join(fx.main, ".wt")), false);
-  const outside = join(env.root, "outside");
-  mkdirSync(outside);
-  symlinkSync(outside, join(fx.main, ".wt"));
-  assert.equal((await cli("page")).code, 2);
-  assert.deepEqual(readdirSync(outside), []);
 });
 
 test("approve records a priority for every id from main and replaces the priority and time", async () => {
@@ -956,7 +759,7 @@ test("approve records a priority for every id from main and replaces the priorit
   assert.deepEqual(showFinding(repo, second).approval, approval);
 });
 
-test("approve refuses a linked worktree and leaves the finding untriaged", async () => {
+test("approve refuses a linked worktree and leaves the finding unapproved", async () => {
   const id = addFinding(repo, input()).id;
   const worktree = join(env.root, "linked");
   gitIn(fx.main, "worktree", "add", "--quiet", "-b", "recense-linked", worktree);
@@ -974,7 +777,7 @@ test("approve rejects an invalid priority or id and refuses a mixed batch atomic
   const large = addFinding(repo, input({ rule: "large", size: "large" })).id;
   approveFindings(repo, [claimed], "P2");
   claimFindings(repo, [claimed], target());
-  resolveFinding(repo, resolved, { stale: true });
+  resolveFindings(repo, [resolved], { stale: true });
   const before = listFindings(repo);
   for (const id of [claimed, resolved, security, large, "f-000000000000"]) {
     const result = await cli("approve", open, id, "--priority", "P0");
@@ -1005,61 +808,18 @@ test("approve rejects an invalid priority or id and refuses a mixed batch atomic
   }
 });
 
-test("skip dismisses untriaged findings together from main with the owner's triage reason", async () => {
-  const ids = [addFinding(repo, input()).id, addFinding(repo, input({ rule: "large", size: "large" })).id];
-  const result = await cli("skip", ...ids);
-  assert.equal(result.code, 0, result.stderr);
-  for (const id of ids) {
-    const finding = showFinding(repo, id);
-    assert.equal(finding.state, "dismissed");
-    assert.equal(finding.resolution?.reason, "skipped by the owner in triage");
-  }
-});
-
-test("skip refuses a linked worktree and leaves the finding open", async () => {
-  const id = addFinding(repo, input()).id;
-  const linked = join(env.root, "linked");
-  gitIn(fx.main, "worktree", "add", "--quiet", "-b", "recense-linked", linked);
-  const result = await runWt(join(fx.main, "bin/findings"), ["skip", id], { cwd: linked });
-  assert.equal(result.code, 2);
-  assert.equal(result.stderr.trim(), "Only the main checkout skips findings. Nothing was changed.");
-  assert.equal(showFinding(repo, id).state, "open");
-});
-
-test("skip leaves the batch unchanged for claimed, resolved, approved, unknown or invalid ids", async () => {
-  const open = addFinding(repo, input()).id;
-  const claimed = addFinding(repo, input({ rule: "claimed" })).id;
-  const resolved = addFinding(repo, input({ rule: "stale" })).id;
-  const approved = addFinding(repo, input({ rule: "approved" })).id;
-  approveFindings(repo, [claimed, approved], "P2");
-  claimFindings(repo, [claimed], target());
-  resolveFinding(repo, resolved, { stale: true });
-  const before = listFindings(repo);
-  for (const id of [claimed, resolved, approved]) {
-    const result = await cli("skip", open, id);
-    assert.equal(result.code, 1);
-    assert.equal(result.stderr.trim(), `Finding ${id} is claimed, resolved or approved. Nothing was changed.`);
-    assert.deepEqual(listFindings(repo), before);
-  }
-  const unknown = await cli("skip", open, "f-000000000000");
-  assert.equal(unknown.code, 1);
-  assert.equal(unknown.stderr.trim(), "Unknown finding.");
-  for (const args of [[], [open, open], [open, "bad"]]) assert.equal((await cli("skip", ...args)).code, 2);
-  assert.deepEqual(listFindings(repo), before);
-});
-
 test("claim rejects unapproved, security, large, non-open, unknown and invalid ids as one batch", () => {
   const open = addFinding(repo, input()).id;
   const security = addFinding(repo, input({ kind: "security" })).id;
   const large = addFinding(repo, input({ rule: "large", size: "large" })).id;
   const claimed = addFinding(repo, input({ rule: "claimed" })).id;
-  const untriaged = addFinding(repo, input({ rule: "untriaged" })).id;
+  const unapproved = addFinding(repo, input({ rule: "unapproved" })).id;
   approveFindings(repo, [open, claimed], "P2");
   claimFindings(repo, [claimed], target());
   const before = listFindings(repo);
-  assert.throws(() => claimFindings(repo, [open, untriaged], target()), {
+  assert.throws(() => claimFindings(repo, [open, unapproved], target()), {
     code: 2,
-    message: `Finding ${untriaged} is not approved for fixing. Run /e-triage first. Nothing was changed.`,
+    message: `Finding ${unapproved} is not approved for fixing. The owner approves it with bin/findings approve. Nothing was changed.`,
   });
   for (const id of [security, large, claimed, "f-000000000000"]) {
     assert.throws(() => claimFindings(repo, [open, id], target()), fails(1));
@@ -1163,7 +923,7 @@ test("claim worktree paths reject secrets, invisible text, separators and overlo
   }
 });
 
-for (const action of ["claim", "release"] as const) {
+for (const action of ["claim", "release", "resolve", "postpone"] as const) {
   for (const failure of ["staging", "rename"] as const) {
     test(`${action} restores both records after a second-record ${failure} failure`, (t) => {
       const ids = [addFinding(repo, input()).id, addFinding(repo, input({ rule: "second" })).id];
@@ -1191,7 +951,12 @@ for (const action of ["claim", "release"] as const) {
       syncBuiltinESMExports();
       try {
         assert.throws(
-          () => (action === "claim" ? claimFindings(repo, ids, target()) : releaseFindings(repo, ids)),
+          () => {
+            if (action === "claim") claimFindings(repo, ids, target());
+            if (action === "release") releaseFindings(repo, ids);
+            if (action === "resolve") resolveFindings(repo, [...ids, ...ids], { filed: "42" });
+            if (action === "postpone") postponeFindings(repo, ids);
+          },
           (error) => error instanceof WtError && error.code === 1 && error.message.includes("Nothing was changed"),
         );
       } finally {
@@ -1246,19 +1011,21 @@ test("a failed rollback reports possible changes and cleans up remaining temp fi
 
 test("resolve and release implement state transitions and clear claims", async () => {
   const fixed = addFinding(repo, input()).id;
+  const second = addFinding(repo, input({ rule: "second" })).id;
   const released = addFinding(repo, input({ rule: "released" })).id;
   const stale = addFinding(repo, input({ rule: "stale" })).id;
   const dismissed = addFinding(repo, input({ rule: "dismissed" })).id;
-  approveFindings(repo, [fixed, released, stale, dismissed], "P0");
+  approveFindings(repo, [fixed, second, released, stale, dismissed], "P0");
   const approval = showFinding(repo, fixed).approval;
   claimFindings(repo, [fixed, released], target());
   const commit = commitFile(fx.main, "fix.md", "local fix\n");
-  assert.equal((await cli("resolve", fixed, "--fixed", commit)).code, 0);
+  assert.equal((await cli("resolve", fixed, second, "--fixed", commit)).code, 0);
   assert.equal((await cli("release", released)).code, 0);
   assert.equal((await cli("resolve", stale, "--stale")).code, 0);
   assert.equal((await cli("resolve", dismissed, "--dismissed", "Covered by the existing test")).code, 0);
   for (const [id, state] of [
     [fixed, "fixed"],
+    [second, "fixed"],
     [released, "open"],
     [stale, "stale"],
     [dismissed, "dismissed"],
@@ -1269,6 +1036,7 @@ test("resolve and release implement state transitions and clear claims", async (
     assert.equal(Object.hasOwn(finding, "claim"), false);
   }
   assert.equal(showFinding(repo, fixed).resolution?.commit, commit);
+  assert.deepEqual(showFinding(repo, second).resolution, showFinding(repo, fixed).resolution);
   assert.equal(showFinding(repo, dismissed).resolution?.reason, "Covered by the existing test");
   assert.deepEqual(Object.keys(showFinding(repo, stale).resolution ?? {}), ["at"]);
   for (const id of [fixed, stale, dismissed]) {
@@ -1276,6 +1044,58 @@ test("resolve and release implement state transitions and clear claims", async (
     assert.equal((await cli("resolve", id, "--stale")).code, 1);
     assert.deepEqual(readFileSync(stored(id)), before);
   }
+});
+
+test("resolve --filed moves a batch from open and claimed to filed with one issue number", async () => {
+  const open = addFinding(repo, input({ size: "large" })).id;
+  const followUp = addFinding(repo, note("follow-up")).id;
+  const claimed = addFinding(repo, input({ rule: "claimed" })).id;
+  approveFindings(repo, [claimed], "P1");
+  claimFindings(repo, [claimed], target());
+  const ids = [open, followUp, claimed];
+  const result = await cli("resolve", ...ids, open, "--filed", "42");
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse((await cli("list", "--state", "open", "--json")).stdout), []);
+  const filed = JSON.parse((await cli("list", "--state", "filed", "--json")).stdout);
+  assert.deepEqual(filed.map(({ id }: { id: string }) => id).sort(), ids.sort());
+  const resolution = { at: new Date(filed[0].resolution.at).toISOString(), issue: 42 };
+  for (const finding of filed) {
+    assert.equal(finding.state, "filed");
+    assert.equal(Object.hasOwn(finding, "claim"), false);
+    assert.deepEqual(finding.resolution, resolution);
+    assert.deepEqual(finding, showFinding(repo, finding.id));
+  }
+  assert.deepEqual(JSON.parse((await cli("show", open)).stdout).resolution, resolution);
+});
+
+test("resolve --filed accepts only plain positive decimal safe integers", async () => {
+  const ids = [addFinding(repo, input()).id, addFinding(repo, note("retro")).id];
+  const before = storedRecords();
+  for (const issue of ["", "0", "01", "-1", "+1", "#1", " 1", "1 ", "1\n", "1.5", "1e2", "0x10", "9007199254740992"]) {
+    const result = await cli("resolve", ...ids, "--filed", issue);
+    assert.equal(result.code, 2, JSON.stringify(issue));
+    assert.deepEqual(storedRecords(), before);
+  }
+  const result = await cli("resolve", ...ids, "--filed", String(Number.MAX_SAFE_INTEGER));
+  assert.equal(result.code, 0, result.stderr);
+  for (const id of ids) assert.equal(showFinding(repo, id).resolution?.issue, Number.MAX_SAFE_INTEGER);
+});
+
+test("resolve refuses a whole batch for an invalid, missing or resolved id or a security issue", async () => {
+  const open = addFinding(repo, input()).id;
+  const filed = addFinding(repo, note("follow-up")).id;
+  const security = addFinding(repo, input({ kind: "security" })).id;
+  resolveFindings(repo, [filed], { filed: "1" });
+  const before = storedRecords();
+  for (const id of [filed, "f-000000000000", "bad", security]) {
+    const result = await cli("resolve", open, id, "--filed", "42");
+    assert.equal(result.code, id === security || id === "bad" ? 2 : 1, result.stderr);
+    if (id === security) assert.match(result.stderr, /Security findings never go into an issue/);
+    assert.deepEqual(storedRecords(), before);
+  }
+  const result = await cli("resolve", open, security, "--dismissed", "Already covered");
+  assert.equal(result.code, 0, result.stderr);
+  for (const id of [open, security]) assert.equal(showFinding(repo, id).resolution?.reason, "Already covered");
 });
 
 test("a linked worktree can release and resolve only its own claims", async () => {
@@ -1293,16 +1113,16 @@ test("a linked worktree can release and resolve only its own claims", async () =
   claimFindings(repo, [otherBranch], { branch: "other-worker", worktree });
   claimFindings(repo, [otherPath], { branch, worktree: fx.main });
   const linked = (...args: string[]) => runWt(join(fx.main, "bin/findings"), args, { cwd: worktree });
-  const before = listFindings(repo);
+  const before = storedRecords();
   const refused = async (...args: string[]) => {
     const result = await linked(...args);
     assert.equal(result.code, 1, result.stderr);
     assert.match(result.stderr, /A worktree may only resolve or release findings it claimed\. Nothing was changed\./);
-    assert.deepEqual(listFindings(repo), before);
+    assert.deepEqual(storedRecords(), before);
   };
   for (const id of [open, otherBranch, otherPath]) {
     await refused("release", own, id);
-    await refused("resolve", id, "--stale");
+    await refused("resolve", own, id, "--stale");
   }
   gitIn(worktree, "switch", "--detach");
   await refused("release", own);
@@ -1319,22 +1139,28 @@ test("a linked worktree can release and resolve only its own claims", async () =
   assert.equal((await cli("resolve", open, "--stale")).code, 0);
 });
 
-test("a linked worktree cannot resolve its claim as fixed", async () => {
+test("a linked worktree cannot fix, file or postpone a batch", async () => {
   const branch = "recense-linked";
   const worktree = join(env.root, "linked");
   gitIn(fx.main, "worktree", "add", "--quiet", "-b", branch, worktree);
-  const id = addFinding(repo, input()).id;
-  approveFindings(repo, [id], "P1");
-  claimFindings(repo, [id], { branch, worktree });
-  const claimed = showFinding(repo, id);
+  const ids = [addFinding(repo, input()).id, addFinding(repo, input({ rule: "second" })).id];
+  approveFindings(repo, ids, "P1");
+  claimFindings(repo, ids, { branch, worktree });
+  const before = storedRecords();
   const commit = gitIn(fx.main, "rev-parse", "origin/main");
-  const result = await runWt(join(fx.main, "bin/findings"), ["resolve", id, "--fixed", commit], { cwd: worktree });
-  assert.equal(result.code, 2);
-  assert.equal(
-    result.stderr.trim(),
-    "A fixer's merge records its findings as fixed. A worktree cannot resolve a finding as fixed. Nothing was changed.",
-  );
-  assert.deepEqual(showFinding(repo, id), claimed);
+  for (const [args, message] of [
+    [
+      ["resolve", ...ids, "--fixed", commit],
+      "A fixer's merge records its findings as fixed. A worktree cannot resolve a finding as fixed. Nothing was changed.",
+    ],
+    [["resolve", ...ids, "--filed", "42"], "Only the main checkout files findings as issues. Nothing was changed."],
+    [["postpone", ...ids], "Only the main checkout postpones findings. Nothing was changed."],
+  ] as const) {
+    const result = await runWt(join(fx.main, "bin/findings"), [...args], { cwd: worktree });
+    assert.equal(result.code, 2);
+    assert.equal(result.stderr.trim(), message);
+    assert.deepEqual(storedRecords(), before);
+  }
 });
 
 test("resolveMergedFindings matches listed claims by branch and path, including legacy claims", () => {
@@ -1391,13 +1217,17 @@ test("release validates the whole batch before writing", () => {
 });
 
 test("resolution rejects missing or competing choices, noncommits, and unsafe reasons", async () => {
-  const id = addFinding(repo, input()).id;
-  const before = readFileSync(stored(id));
+  const ids = [addFinding(repo, input()).id, addFinding(repo, note("retro")).id];
+  const before = storedRecords();
   const blob = gitIn(fx.main, "rev-parse", "HEAD:README.md");
   const secret = ["gh", "p_", "Ab01".repeat(9)].join("");
   for (const flags of [
     [],
     ["--stale", "--dismissed", "reason"],
+    ["--filed"],
+    ["--filed", "42", "--stale"],
+    ["--filed", "42", "--dismissed", "reason"],
+    ["--filed", "42", "--fixed", gitIn(fx.main, "rev-parse", "HEAD")],
     ["--fixed", "bad"],
     ["--fixed", "0".repeat(40)],
     ["--fixed", blob],
@@ -1406,13 +1236,13 @@ test("resolution rejects missing or competing choices, noncommits, and unsafe re
     ["--dismissed", "two\nlines"],
     ["--dismissed", secret],
   ]) {
-    const result = await cli("resolve", id, ...flags);
+    const result = await cli("resolve", ...ids, ...flags);
     assert.equal(result.code, 2, result.stderr);
     assert.equal(result.stderr.includes(secret), false);
-    assert.deepEqual(readFileSync(stored(id)), before);
+    assert.deepEqual(storedRecords(), before);
   }
   assert.equal((await cli("show", "f-000000000000")).code, 1);
-  assert.throws(() => resolveFinding(repo, "../bad", { stale: true }), fails(2));
+  assert.throws(() => resolveFindings(repo, ["../bad"], { stale: true }), fails(2));
 });
 
 test("performance is a kind to add and to list", async () => {
@@ -1484,46 +1314,37 @@ test("list is read-only when absent and filters and sorts records with orphan st
   assert.throws(() => listFindings(repo, { kind: "unknown" }), fails(2));
 });
 
-test("list filters approved and untriaged findings and prints the priority after state", async () => {
-  const approved = addFinding(repo, input()).id;
-  const open = addFinding(repo, input({ rule: "untriaged" })).id;
-  approveFindings(repo, [approved], "P1");
-  for (const [triage, id, priority] of [
-    ["approved", approved, "P1"],
-    ["untriaged", open, "-"],
-  ] as const) {
-    const args = ["list", "--state", "open", "--triage", triage];
-    const row = await cli(...args);
-    assert.equal(row.code, 0, row.stderr);
-    assert.deepEqual(row.stdout.trimEnd().split("\t").slice(0, 4), [id, "open", priority, "bug"]);
-    const json = await cli(...args, "--json");
-    assert.deepEqual(JSON.parse(json.stdout), [showFinding(repo, id)]);
-  }
-  assert.equal((await cli("list", "--triage", "unknown")).code, 2);
-});
-
-test("untriaged alone selects only open unapproved findings and approved includes any state", async () => {
+test("list --approved selects only approved code findings in any state and keeps the text columns", async () => {
   const open = addFinding(repo, input()).id;
-  const claimed = addFinding(repo, input({ rule: "legacy-claim" })).id;
+  const claimed = addFinding(repo, input({ rule: "claimed" })).id;
   const fixed = addFinding(repo, input({ rule: "fixed" })).id;
+  const filed = addFinding(repo, input({ rule: "filed" })).id;
   const dismissed = addFinding(repo, input({ rule: "dismissed" })).id;
   const stale = addFinding(repo, input({ rule: "stale" })).id;
-  approveFindings(repo, [claimed, stale], "P2");
+  const approved = [open, claimed, fixed, filed, dismissed, stale];
+  approveFindings(repo, approved, "P1");
   claimFindings(repo, [claimed], target());
-  const record = JSON.parse(readFileSync(stored(claimed), "utf8"));
-  delete record.approval;
-  writeFileSync(stored(claimed), JSON.stringify(record));
-  resolveFinding(repo, fixed, { fixed: gitIn(fx.main, "rev-parse", "HEAD") });
-  resolveFinding(repo, dismissed, { dismissed: "reviewed" });
-  resolveFinding(repo, stale, { stale: true });
-  for (const [filter, expected] of [
-    ["untriaged", open],
-    ["approved", stale],
-  ] as const) {
-    const result = await cli("list", "--triage", filter, "--json");
-    assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), [showFinding(repo, expected)]);
+  resolveFindings(repo, [fixed], { fixed: gitIn(fx.main, "rev-parse", "HEAD") });
+  resolveFindings(repo, [filed], { filed: "42" });
+  resolveFindings(repo, [dismissed], { dismissed: "reviewed" });
+  resolveFindings(repo, [stale], { stale: true });
+  addFinding(repo, input({ rule: "unapproved" }));
+  for (const kind of ["follow-up", "retro"] as const) {
+    const { id } = addFinding(repo, note(kind));
+    const record = JSON.parse(readFileSync(stored(id), "utf8"));
+    writeFileSync(stored(id), JSON.stringify({ ...record, approval: showFinding(repo, open).approval }));
   }
+  const result = await cli("list", "--approved", "--json");
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout)
+      .map(({ id }: { id: string }) => id)
+      .sort(),
+    approved.sort(),
+  );
+  const row = await cli("list", "--state", "open", "--approved");
+  assert.equal(row.code, 0, row.stderr);
+  assert.equal(row.stdout, `${open}\topen\tP1\tbug\tmedium\t1\tREADME.md:1\t${input().title}\n`);
 });
 
 test("symlinked state and findings folders are refused on reads and writes without touching targets", () => {
@@ -1548,6 +1369,34 @@ test("symlinked state and findings folders are refused on reads and writes witho
   assert.throws(() => listFindings(repo), fails(1));
 });
 
+test("stored filed resolutions require exactly a timestamp and a positive safe integer issue", () => {
+  const { id } = addFinding(repo, input());
+  const original = JSON.parse(readFileSync(stored(id), "utf8"));
+  const at = original.createdAt;
+  const resolution = { at, issue: 42 };
+  for (const patch of [
+    { state: "filed" },
+    { state: "filed", resolution: { at } },
+    { state: "filed", resolution: { issue: 42 } },
+    { state: "filed", resolution: { ...resolution, at: "later" } },
+    { state: "filed", resolution: { ...resolution, reason: "extra" } },
+    { state: "filed", resolution: { ...resolution, commit: original.commit } },
+    ...[null, "42", 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1].map((issue) => ({
+      state: "filed",
+      resolution: { at, issue },
+    })),
+    { state: "open", resolution },
+    { state: "claimed", claim: { ...target(), at }, resolution },
+    { state: "fixed", resolution: { ...resolution, commit: original.commit } },
+    { state: "dismissed", resolution: { ...resolution, reason: "reviewed" } },
+    { state: "stale", resolution },
+  ]) {
+    writeFileSync(stored(id), JSON.stringify({ ...original, ...patch }));
+    assert.throws(() => showFinding(repo, id), fails(1), JSON.stringify(patch));
+    assert.deepEqual(listFindings(repo), []);
+  }
+});
+
 test("strict stored validation rejects corruption, extra fields and invalid state metadata", () => {
   const id = addFinding(repo, input()).id;
   const original = JSON.parse(readFileSync(stored(id), "utf8"));
@@ -1561,6 +1410,10 @@ test("strict stored validation rejects corruption, extra fields and invalid stat
     { path: "elsewhere.md" },
     { commit: "bad" },
     { createdAt: "yesterday" },
+    { postponedAt: null },
+    { postponedAt: 123 },
+    { postponedAt: "later" },
+    { postponedAt: "2026-03-04T05:06:07Z" },
     { state: "unknown" },
     { approval: null },
     { approval: { priority: "P2" } },
@@ -1570,7 +1423,8 @@ test("strict stored validation rejects corruption, extra fields and invalid stat
     { approval: { priority: "P0", at: original.createdAt, extra: true } },
     { line: 0 },
     { title: "" },
-    { source: { kind: "groom", pass: "1", extra: 1 } },
+    { source: { ...original.source, extra: 1 } },
+    { source: { kind: "groom", pass: "1" } },
     { claim: { ...target(), at: original.createdAt } },
     { state: "claimed" },
     { state: "claimed", claim: { ...target(), at: original.createdAt, extra: true } },
@@ -1598,7 +1452,7 @@ test("strict stored validation rejects corruption, extra fields and invalid stat
     assert.throws(() => addFinding(repo, input()), fails(1));
     assert.throws(() => claimFindings(repo, [id], target()), fails(1));
     assert.throws(() => releaseFindings(repo, [id]), fails(1));
-    assert.throws(() => resolveFinding(repo, id, { stale: true }), fails(1));
+    assert.throws(() => resolveFindings(repo, [id], { stale: true }), fails(1));
     assert.deepEqual(readFileSync(stored(id)), before);
   }
   for (const bytes of [Buffer.from("{"), Buffer.from([0xff]), Buffer.alloc(1024 * 1024 + 1)]) {
@@ -1670,15 +1524,11 @@ test("failed atomic rename removes its temp file and releases the lock", (t) => 
   assert.equal(addFinding(repo, input()).created, true);
 });
 
-test("named state locks are independent, non-reentrant and release on error", () => {
-  assert.equal(
-    withStateLock(repo, "findings", () => withStateLock(repo, "groom", () => 7)),
-    7,
-  );
-  assert.throws(() => withStateLock(repo, "findings", () => withStateLock(repo, "findings", () => 1)), /re-entrant/);
+test("the findings lock is non-reentrant and releases on error", () => {
+  assert.throws(() => withStateLock(repo, () => withStateLock(repo, () => 1)), /re-entrant/);
   assert.throws(
     () =>
-      withStateLock(repo, "groom", () => {
+      withStateLock(repo, () => {
         throw new Error("failure");
       }),
     /failure/,
@@ -1686,33 +1536,26 @@ test("named state locks are independent, non-reentrant and release on error", ()
   assert.deepEqual(readdirSync(stateDir(repo)), []);
   writeFileSync(join(stateDir(repo), "findings.lock"), `${deadPid()}\n`);
   assert.equal(
-    withStateLock(repo, "findings", () => 3),
+    withStateLock(repo, () => 3),
     3,
   );
   assert.deepEqual(readdirSync(stateDir(repo)), []);
 });
 
-test("busy state locks name the lock and exit 69", (t) => {
+test("a busy findings lock reports its name and exits 69", (t) => {
   mkdirSync(stateDir(repo));
-  for (const name of ["findings", "groom"] as const) {
-    const lock = join(stateDir(repo), `${name}.lock`);
-    writeFileSync(lock, `${process.pid}\n`);
-    let now = 0;
-    const mocked = t.mock.method(Date, "now", () => (now += 31_000));
-    try {
-      assert.throws(
-        () => withStateLock(repo, name, () => 1),
-        (error) =>
-          error instanceof WtError &&
-          error.code === 69 &&
-          error.message === `Another bin/wt or bin/findings call holds the ${name} lock. Try again in a moment.`,
-      );
-    } finally {
-      mocked.mock.restore();
-    }
-    assert.deepEqual(readdirSync(stateDir(repo)), [`${name}.lock`]);
-    rmSync(lock);
+  writeFileSync(join(stateDir(repo), "findings.lock"), `${process.pid}\n`);
+  let now = 0;
+  const mocked = t.mock.method(Date, "now", () => (now += 31_000));
+  try {
+    assert.throws(() => withStateLock(repo, () => 1), {
+      code: 69,
+      message: "Another bin/wt or bin/findings call holds the findings lock. Try again in a moment.",
+    });
+  } finally {
+    mocked.mock.restore();
   }
+  assert.deepEqual(readdirSync(stateDir(repo)), ["findings.lock"]);
 });
 
 test("list waits for the findings lock when the findings folder exists", (t) => {
@@ -1752,7 +1595,7 @@ test("a symlinked findings lock is never read through or reaped", (t) => {
   const read = t.mock.method(fs, "readSync");
   syncBuiltinESMExports();
   try {
-    assert.throws(() => withStateLock(repo, "findings", () => assert.fail("must not run")), fails(69));
+    assert.throws(() => withStateLock(repo, () => assert.fail("must not run")), fails(69));
     assert.equal(read.mock.callCount(), 0);
   } finally {
     clock.mock.restore();
@@ -1780,7 +1623,7 @@ test("a FIFO findings lock times out without blocking", async (t) => {
     let now = 0;
     Date.now = () => (now += 31_000);
     try {
-      withStateLock(${JSON.stringify(repo)}, "findings", () => { throw new Error("must not run"); });
+      withStateLock(${JSON.stringify(repo)}, () => { throw new Error("must not run"); });
     } catch (error) {
       process.stderr.write(error.message + "\\n");
       process.exitCode = error.code ?? 1;
@@ -1806,7 +1649,7 @@ test("nonregular, oversized and malformed findings locks are left alone", (t) =>
     let now = 0;
     const mocked = t.mock.method(Date, "now", () => (now += 31_000));
     try {
-      assert.throws(() => withStateLock(repo, "findings", () => assert.fail("must not run")), fails(69));
+      assert.throws(() => withStateLock(repo, () => assert.fail("must not run")), fails(69));
     } finally {
       mocked.mock.restore();
     }
@@ -1821,11 +1664,11 @@ test("withStateLock rejects symlinked and non-directory state before calling bac
   const outside = join(env.root, "outside");
   mkdirSync(outside);
   symlinkSync(outside, stateDir(repo));
-  assert.throws(() => withStateLock(repo, "groom", () => assert.fail("must not run")), fails(1));
+  assert.throws(() => withStateLock(repo, () => assert.fail("must not run")), fails(1));
   assert.deepEqual(readdirSync(outside), []);
   rmSync(stateDir(repo));
   writeFileSync(stateDir(repo), "file");
-  assert.throws(() => withStateLock(repo, "groom", () => assert.fail("must not run")), fails(1));
+  assert.throws(() => withStateLock(repo, () => assert.fail("must not run")), fails(1));
 });
 
 test("missing git is unavailable and does not create a finding", async () => {
@@ -1835,25 +1678,20 @@ test("missing git is unavailable and does not create a finding", async () => {
   assert.equal((await cli("list")).code, 69);
 });
 
-test("bin/findings help lists every registry, fixer and groom command", async () => {
+test("bin/findings help lists every registry and fixer command", async () => {
   const result = await cli("help");
   assert.equal(result.code, 0, result.stderr);
   const lines = result.stdout.split("\n").map((line) => line.trim());
   for (const usage of [
     "add --file <file>",
-    "list [--state <s>] [--kind <k>] [--path <p>] [--triage approved|untriaged] [--json]",
-    "follow-up and retro may omit both path and line",
-    "untriaged means open with no approval, excluding follow-ups and retro notes.",
-    "approved means an approval in any state.",
-    "page ",
+    "list [--state <s>] [--kind <k>] [--path <p>] [--approved] [--json]",
     "show <id>",
     "repeat <id>",
     "approve <id>... --priority P0|P1|P2",
-    "skip <id>...",
+    "postpone <id>...",
     "release <id>...",
-    "resolve <id> (--fixed <sha> | --dismissed <reason> | --stale)",
-    "groom next [--count N]",
-    "groom visited <path> --blob <sha> --findings N",
+    "resolve <id>... (--fixed <sha> | --filed <issue> | --dismissed <reason> | --stale)",
+    "spawn <id,id> --slug <slug> [--model <m>] [--effort <e>]",
     "Exit codes:",
   ]) {
     assert.ok(
@@ -1861,16 +1699,18 @@ test("bin/findings help lists every registry, fixer and groom command", async ()
       usage,
     );
   }
+  assert.equal(lines.filter((line) => line.includes("--slug")).length, 1);
+  assert.match(result.stdout, /add .*Follow-ups and retro notes may omit path and line/);
   assert.match(result.stdout, /repeat <id>.*3 if this branch already counted/);
-  assert.deepEqual(
-    lines.filter((line) => line.includes("--slug")),
-    ["spawn <id,id> --slug <slug> [--model <m>] [--effort <e>]"],
-  );
+  assert.match(result.stdout, /list .*--approved selects approved code findings in any state/);
+  assert.match(result.stdout, /postpone <id>.*record when the owner put open findings aside for later/);
+  assert.match(result.stdout, /resolve .*--filed records the GitHub issue number/);
+  assert.doesNotMatch(result.stdout, /\b(?:groom|page|skip)\b/);
   for (const args of [[], ["--help"], ["-h"]]) assert.deepEqual(await cli(...args), result);
 });
 
 test("bin/findings rejects unknown subcommands with exit 2", async () => {
-  for (const sub of ["unknown", "toString"]) {
+  for (const sub of ["unknown", "toString", "groom", "page", "skip"]) {
     assert.deepEqual(await cli(sub), { code: 2, stdout: "", stderr: "Unknown subcommand. Run bin/findings help.\n" });
   }
   assert.equal(existsSync(stateDir(repo)), false);
@@ -1911,443 +1751,4 @@ test("bin/wt rejects the former findings commands without claiming or creating a
     assert.equal(existsSync(repo.worktreesDir), false);
     assert.equal(gitIn(fx.main, "branch", "--list", "recense-*"), "");
   }
-});
-
-function groomCli(...args: string[]) {
-  return cli("groom", ...args);
-}
-
-function visitsPath(): string {
-  return join(stateDir(repo), "groom", "visits.json");
-}
-
-function headBlob(path = "README.md"): string {
-  return gitIn(fx.main, "rev-parse", `HEAD:${path}`);
-}
-
-const GROOM_STORAGE_ERROR = "Groom storage is unreadable, corrupt or symlinked. Nothing was changed.";
-
-test("groom orders new paths by code unit, changed paths by age, then unchanged visits by age", () => {
-  const paths = ["new/a.ts", "new/Z.ts", "changed/a.ts", "changed/Z.ts", "changed/old.ts", "old/a.ts", "old/Z.ts"];
-  for (const path of paths) commitFile(fx.main, path, "before\n");
-  const candidates = groomNext(repo, 50);
-  assert.ok(candidates.length < 50);
-  const visits = new Map(
-    candidates
-      .filter(({ path }) => !path.startsWith("new/"))
-      .map(({ path, blob }) => [path, { blob, at: "2026-03-01T00:00:00.000Z", findings: 0 }]),
-  );
-  for (const [path, visit] of visits) {
-    if (path.startsWith("old/")) visit.at = "2026-01-01T00:00:00.000Z";
-    if (path === "changed/old.ts") visit.at = "2026-02-01T00:00:00.000Z";
-  }
-  mkdirSync(join(stateDir(repo), "groom"));
-  writeFileSync(visitsPath(), JSON.stringify({ version: 1, visits: Object.fromEntries(visits) }));
-  for (const path of paths.filter((path) => path.startsWith("changed/"))) commitFile(fx.main, path, "after\n");
-  const before = readFileSync(visitsPath());
-  const mtime = statSync(visitsPath()).mtimeMs;
-  const next = groomNext(repo, 50);
-  assert.deepEqual(
-    next.filter(({ path }) => paths.includes(path)).map(({ path, reason }) => [path, reason]),
-    [
-      ["new/Z.ts", "new"],
-      ["new/a.ts", "new"],
-      ["changed/old.ts", "changed"],
-      ["changed/Z.ts", "changed"],
-      ["changed/a.ts", "changed"],
-      ["old/Z.ts", "oldest"],
-      ["old/a.ts", "oldest"],
-    ],
-  );
-  assert.deepEqual(groomNext(repo, 3), next.slice(0, 3));
-  for (const { path, blob } of next) assert.equal(blob, headBlob(path));
-  assert.deepEqual(readFileSync(visitsPath()), before);
-  assert.equal(statSync(visitsPath()).mtimeMs, mtime);
-});
-
-test("groom skips generated paths, fixtures, image and font extensions, symlinks and gitlinks", () => {
-  const skipped = [
-    "pnpm-lock.yaml",
-    "nested/pnpm-lock.yaml",
-    "apps/recense/drizzle/0001.sql",
-    "docs/images/a.md",
-    "docs/vendor/a.md",
-    "fixtures/a.ts",
-    "nested/fixtures/a.ts",
-    ...["PNG", "jpg", "jpeg", "gif", "webp", "ico", "svg", "woff", "woff2", "ttf"].map((ext) => `asset.${ext}`),
-  ];
-  const kept = ["docs/imagesx/a.md", "docs/vendorx/a.md", "fixtures.md", "nested/fixturesx/a.ts", "run.sh"];
-  for (const path of [...skipped, ...kept]) {
-    mkdirSync(join(fx.main, path, ".."), { recursive: true });
-    writeFileSync(join(fx.main, path), "synthetic\n");
-  }
-  symlinkSync("README.md", join(fx.main, "linked.md"));
-  gitIn(fx.main, "add", "-A");
-  gitIn(fx.main, "update-index", "--chmod=+x", "run.sh");
-  gitIn(fx.main, "update-index", "--add", "--cacheinfo", `160000,${gitIn(fx.main, "rev-parse", "HEAD")},submodule`);
-  gitIn(fx.main, "commit", "--quiet", "-m", "candidate paths");
-  const paths = groomNext(repo, 50).map(({ path }) => path);
-  for (const path of [...skipped, "linked.md", "submodule"]) assert.equal(paths.includes(path), false, path);
-  for (const path of kept) assert.ok(paths.includes(path), path);
-});
-
-test("groom skips invalid UTF-8 and every path that findings would refuse", () => {
-  const secret = ["gh", "p_", "Ab01".repeat(9)].join("");
-  const skipped = [
-    "back\\slash",
-    "line\nbreak",
-    "hidden\u200btext",
-    "split\u2028text",
-    secret,
-    `${"a".repeat(200)}/${"b".repeat(101)}`,
-  ];
-  for (const path of skipped) {
-    mkdirSync(join(fx.main, path, ".."), { recursive: true });
-    writeFileSync(join(fx.main, path), "synthetic\n");
-  }
-  writeFileSync(Buffer.concat([Buffer.from(`${fx.main}/invalid-`), Buffer.from([0xff])]), "synthetic\n");
-  gitIn(fx.main, "add", "-A");
-  gitIn(fx.main, "commit", "--quiet", "-m", "unusual paths");
-  const paths = groomNext(repo, 50).map(({ path }) => path);
-  assert.ok(paths.includes("README.md"));
-  for (const path of skipped) assert.equal(paths.includes(path), false);
-  assert.equal(
-    paths.some((path) => path.startsWith("invalid-")),
-    false,
-  );
-});
-
-test("groom excludes leading dashes and single quotes but keeps later dashes in paths", async () => {
-  const skipped = ["-dash.md", "it's.md", "docs/it's.md"];
-  const kept = ["docs/a-b.md", "docs/-x.md"];
-  for (const path of [...skipped, ...kept]) commitFile(fx.main, path, "synthetic\n");
-  const result = await groomCli("next", "--count", "50");
-  assert.equal(result.code, 0, result.stderr);
-  const next: { path: string }[] = JSON.parse(result.stdout);
-  assert.ok(next.length < 50);
-  const paths = next.map(({ path }) => path);
-  for (const path of skipped) assert.equal(paths.includes(path), false, path);
-  for (const path of kept) assert.ok(paths.includes(path), path);
-  assert.equal(existsSync(visitsPath()), false);
-  for (const path of skipped) {
-    assert.throws(() => groomVisited(repo, path, headBlob(path), 0), {
-      code: 2,
-      message: "The path is not a groom candidate at HEAD.",
-    });
-    assert.equal(existsSync(visitsPath()), false);
-  }
-});
-
-test("groom next defaults to five JSON candidates and leaves absent groom storage absent", async () => {
-  const result = await groomCli("next");
-  assert.equal(result.code, 0, result.stderr);
-  const next = JSON.parse(result.stdout);
-  assert.equal(next.length, 5);
-  assert.deepEqual(next, groomNext(repo, 5));
-  assert.equal(result.stdout, `${JSON.stringify(next, null, 2)}\n`);
-  for (const entry of next) {
-    assert.deepEqual(Object.keys(entry), ["path", "blob", "reason"]);
-    assert.match(entry.blob, /^[0-9a-f]{40}$/);
-    assert.equal(entry.reason, "new");
-  }
-  assert.equal(existsSync(join(stateDir(repo), "groom")), false);
-  assert.deepEqual(readdirSync(stateDir(repo)), []);
-  const help = await cli("help");
-  assert.match(help.stdout, /groom next \[--count N\]/);
-  assert.match(help.stdout, /groom visited <path> --blob <sha> --findings N/);
-});
-
-test("groom visits write private version 1 storage and preserve prototype-named paths", async () => {
-  for (const path of ["__proto__", "constructor"]) commitFile(fx.main, path, "synthetic\n");
-  const start = Date.now();
-  for (const path of ["__proto__", "constructor"]) {
-    const result = await groomCli("visited", path, "--blob", headBlob(path), "--findings", "2");
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(result.stdout, "");
-  }
-  const stored = JSON.parse(readFileSync(visitsPath(), "utf8"));
-  assert.deepEqual(Object.keys(stored), ["version", "visits"]);
-  assert.equal(stored.version, 1);
-  assert.deepEqual(Object.keys(stored.visits), ["__proto__", "constructor"]);
-  for (const path of Object.keys(stored.visits)) {
-    const visit = stored.visits[path];
-    assert.deepEqual(visit, { blob: headBlob(path), at: visit.at, findings: 2 });
-    assert.equal(new Date(visit.at).toISOString(), visit.at);
-    assert.ok(Date.parse(visit.at) >= start && Date.parse(visit.at) <= Date.now());
-    assert.equal(groomNext(repo, 50).find((entry) => entry.path === path)?.reason, "oldest");
-  }
-  assert.equal(statSync(join(stateDir(repo), "groom")).mode & 0o777, 0o700);
-  assert.equal(statSync(visitsPath()).mode & 0o777, 0o600);
-  assert.deepEqual(readdirSync(join(stateDir(repo), "groom")), ["visits.json"]);
-});
-
-for (const action of ["next", "visited"] as const) {
-  test(`groom ${action} prunes deleted, renamed and no longer regular visits`, () => {
-    for (const path of ["deleted.md", "renamed.md", "linked.md"]) {
-      commitFile(fx.main, path, "synthetic\n");
-      groomVisited(repo, path, headBlob(path), 0);
-    }
-    gitIn(fx.main, "rm", "deleted.md");
-    gitIn(fx.main, "mv", "renamed.md", "new-name.md");
-    rmSync(join(fx.main, "linked.md"));
-    symlinkSync("README.md", join(fx.main, "linked.md"));
-    gitIn(fx.main, "add", "linked.md");
-    gitIn(fx.main, "commit", "--quiet", "-m", "remove old candidates");
-    const stored = JSON.parse(readFileSync(visitsPath(), "utf8"));
-    stored.visits["fixtures/old.ts"] = { blob: headBlob(), at: "2026-01-01T00:00:00.000Z", findings: 0 };
-    writeFileSync(visitsPath(), JSON.stringify(stored));
-    if (action === "visited") {
-      groomVisited(repo, "README.md", headBlob(), 1);
-      assert.deepEqual(Object.keys(JSON.parse(readFileSync(visitsPath(), "utf8")).visits), ["README.md"]);
-    }
-    const next = groomNext(repo, 50);
-    assert.equal(
-      next.some(({ path }) => ["deleted.md", "renamed.md", "linked.md"].includes(path)),
-      false,
-    );
-    assert.equal(next.find(({ path }) => path === "new-name.md")?.reason, "new");
-    assert.deepEqual(
-      Object.keys(JSON.parse(readFileSync(visitsPath(), "utf8")).visits),
-      action === "next" ? [] : ["README.md"],
-    );
-  });
-}
-
-test("groom refuses noncandidates and mismatched blobs without changing visits", async () => {
-  commitFile(fx.main, "pnpm-lock.yaml", "synthetic\n");
-  symlinkSync("README.md", join(fx.main, "linked.md"));
-  gitIn(fx.main, "add", "linked.md");
-  gitIn(fx.main, "commit", "--quiet", "-m", "linked path");
-  writeFileSync(join(fx.main, "untracked.md"), "synthetic\n");
-  groomVisited(repo, "README.md", headBlob(), 0);
-  const before = readFileSync(visitsPath());
-  for (const [path, blob, message] of [
-    ["README.md", "0".repeat(40), "The blob does not match HEAD for that path."],
-    ...["untracked.md", "pnpm-lock.yaml", "linked.md"].map((path) => [
-      path,
-      headBlob(),
-      "The path is not a groom candidate at HEAD.",
-    ]),
-  ]) {
-    const result = await groomCli("visited", path as string, "--blob", blob as string, "--findings", "0");
-    assert.equal(result.code, 2, result.stderr);
-    assert.equal(result.stderr.trim(), message);
-    assert.deepEqual(readFileSync(visitsPath()), before);
-  }
-});
-
-test("groom validates API inputs before taking the lock", () => {
-  const blob = headBlob();
-  for (const count of [0, 51, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
-    assert.throws(() => groomNext(repo, count), { code: 2, message: "Invalid groom count." });
-  for (const path of [
-    "",
-    "/README.md",
-    "a//b",
-    "a/./b",
-    "../README.md",
-    "back\\slash",
-    "line\nbreak",
-    "hidden\u200b",
-    "a".repeat(301),
-  ])
-    assert.throws(() => groomVisited(repo, path, blob, 0), { code: 2, message: "Invalid groom path." });
-  for (const value of ["", "A".repeat(40), "0".repeat(39), "g".repeat(40), `${blob}\n`])
-    assert.throws(() => groomVisited(repo, "README.md", value, 0), { code: 2, message: "Invalid groom blob." });
-  for (const count of [-1, 10001, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
-    assert.throws(() => groomVisited(repo, "README.md", blob, count), {
-      code: 2,
-      message: "Invalid groom findings count.",
-    });
-  assert.equal(existsSync(stateDir(repo)), false);
-});
-
-test("groom CLI refuses malformed counts, options and actions without changing visits", async () => {
-  const blob = headBlob();
-  groomVisited(repo, "README.md", blob, 0);
-  const before = readFileSync(visitsPath());
-  for (const count of ["0", "51", "5x", "01", "1.5", "1e1", "9007199254740992", "5\n"]) {
-    const result = await groomCli("next", "--count", count);
-    assert.equal(result.code, 2, result.stderr);
-  }
-  for (const count of ["-1", "01", "5x", "1.5", "10001", "9007199254740992", "0\n"]) {
-    const result = await groomCli("visited", "README.md", "--blob", blob, `--findings=${count}`);
-    assert.equal(result.code, 2, result.stderr);
-  }
-  for (const args of [
-    ["next", "extra"],
-    ["next", "--unknown"],
-    ["next", "--count"],
-    ["next", "--count", "5", "--count", "6"],
-    ["visited", "README.md"],
-    ["visited", "--blob", blob, "--findings", "0"],
-    ["visited", "README.md", "extra", "--blob", blob, "--findings", "0"],
-    ["visited", "README.md", "--blob", blob],
-    ["visited", "README.md", "--findings", "0"],
-  ]) {
-    const result = await groomCli(...args);
-    assert.equal(result.code, 2, result.stderr);
-    assert.equal(result.stderr.trim(), "Invalid groom options.");
-  }
-  for (const args of [[], ["unknown"]]) {
-    const result = await groomCli(...args);
-    assert.equal(result.code, 2, result.stderr);
-    assert.equal(result.stderr.trim(), "Unknown groom action. Run bin/findings help.");
-  }
-  assert.deepEqual(readFileSync(visitsPath()), before);
-});
-
-test("groom reads main HEAD from a worktree and ignores staged changes in main", async () => {
-  const blob = headBlob();
-  const worktree = join(env.root, "worktree");
-  gitIn(fx.main, "worktree", "add", "--quiet", "-b", "recense-groom", worktree);
-  commitFile(worktree, "README.md", "worktree content\n");
-  writeFileSync(join(fx.main, "README.md"), "staged content\n");
-  gitIn(fx.main, "add", "README.md");
-  const result = await runWt(join(fx.main, "bin", "findings"), ["groom", "next", "--count", "50"], { cwd: worktree });
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).find((entry: { path: string }) => entry.path === "README.md").blob, blob);
-  groomVisited(resolveRepo(worktree), "README.md", blob, 0);
-  assert.equal(JSON.parse(readFileSync(visitsPath(), "utf8")).visits["README.md"].blob, blob);
-});
-
-test("groom refuses symlinked storage and nonregular directories before writing", async () => {
-  const outside = join(env.root, "outside");
-  mkdirSync(outside);
-  const blob = headBlob();
-  const content = JSON.stringify({ version: 1, visits: {} });
-  const target = join(outside, "visits.json");
-  writeFileSync(target, content);
-  for (const path of [stateDir(repo), join(stateDir(repo), "groom"), visitsPath()]) {
-    mkdirSync(join(path, ".."), { recursive: true });
-    symlinkSync(path === visitsPath() ? target : outside, path);
-    for (const args of [["next"], ["visited", "README.md", "--blob", blob, "--findings", "0"]]) {
-      const result = await groomCli(...args);
-      assert.equal(result.code, 1, result.stderr);
-      assert.equal(result.stderr.trim(), GROOM_STORAGE_ERROR);
-    }
-    assert.equal(lstatSync(path).isSymbolicLink(), true);
-    assert.equal(readFileSync(target, "utf8"), content);
-    assert.deepEqual(readdirSync(outside), ["visits.json"]);
-    rmSync(stateDir(repo), { recursive: true });
-  }
-  for (const path of [stateDir(repo), join(stateDir(repo), "groom")]) {
-    mkdirSync(join(path, ".."), { recursive: true });
-    writeFileSync(path, "not a directory");
-    assert.throws(() => groomNext(repo, 5), { code: 1, message: GROOM_STORAGE_ERROR });
-    assert.equal(readFileSync(path, "utf8"), "not a directory");
-    rmSync(stateDir(repo), { recursive: true });
-  }
-  const commonLink = join(env.root, "common-link");
-  symlinkSync(repo.commonDir, commonLink);
-  assert.throws(() => groomNext({ ...repo, commonDir: commonLink }, 5), { code: 1, message: GROOM_STORAGE_ERROR });
-});
-
-test("groom refuses corrupt or nonregular visit storage without altering it", async () => {
-  const blob = headBlob();
-  groomVisited(repo, "README.md", blob, 0);
-  const visit = { blob, at: "2026-01-01T00:00:00.000Z", findings: 0 };
-  const values: unknown[] = [
-    null,
-    [],
-    {},
-    { version: 2, visits: {} },
-    { version: 1, visits: {}, extra: true },
-    { version: 1, visits: [] },
-  ];
-  for (const bad of [
-    null,
-    [],
-    {},
-    { ...visit, extra: true },
-    { ...visit, blob: "A".repeat(40) },
-    { ...visit, blob: `${blob}\n` },
-    { ...visit, at: "2026-01-01" },
-    { ...visit, at: "bad" },
-    { ...visit, findings: -1 },
-    { ...visit, findings: 10001 },
-    { ...visit, findings: 1.5 },
-    { ...visit, findings: "0" },
-  ])
-    values.push({ version: 1, visits: { "README.md": bad } });
-  for (const path of ["../bad", "a//b", "a\\b", "a\u200b", "a".repeat(301)])
-    values.push({ version: 1, visits: { [path]: visit } });
-  const bytes = [
-    ...values.map((value) => Buffer.from(JSON.stringify(value))),
-    Buffer.from("{"),
-    Buffer.from([0xff]),
-    Buffer.alloc(1024 * 1024 + 1),
-  ];
-  for (const content of bytes) {
-    writeFileSync(visitsPath(), content);
-    for (const call of [() => groomNext(repo, 5), () => groomVisited(repo, "README.md", blob, 0)])
-      assert.throws(call, { code: 1, message: GROOM_STORAGE_ERROR });
-    assert.deepEqual(readFileSync(visitsPath()), content);
-  }
-  writeFileSync(visitsPath(), "{bad json");
-  assert.equal((await groomCli("next")).code, 1);
-  rmSync(visitsPath());
-  mkdirSync(visitsPath());
-  assert.throws(() => groomNext(repo, 5), { code: 1, message: GROOM_STORAGE_ERROR });
-  assert.deepEqual(readdirSync(visitsPath()), []);
-});
-
-for (const failure of ["fsyncSync", "renameSync"] as const) {
-  test(`groom cleans temporary files and preserves visits after ${failure} fails`, (t) => {
-    const blob = headBlob();
-    groomVisited(repo, "README.md", blob, 0);
-    const before = readFileSync(visitsPath());
-    const mocked = t.mock.method(fs, failure, () => {
-      throw new Error("synthetic write failure");
-    });
-    syncBuiltinESMExports();
-    try {
-      assert.throws(() => groomVisited(repo, "README.md", blob, 1), { code: 1, message: GROOM_STORAGE_ERROR });
-    } finally {
-      mocked.mock.restore();
-      syncBuiltinESMExports();
-    }
-    assert.deepEqual(readFileSync(visitsPath()), before);
-    assert.deepEqual(readdirSync(join(stateDir(repo), "groom")), ["visits.json"]);
-    assert.equal(existsSync(join(stateDir(repo), "groom.lock")), false);
-  });
-}
-
-test("groom reads and writes both wait for the groom lock", (t) => {
-  const blob = headBlob();
-  mkdirSync(stateDir(repo));
-  const lock = join(stateDir(repo), "groom.lock");
-  writeFileSync(lock, `${process.pid}\n`);
-  let now = 0;
-  const mocked = t.mock.method(Date, "now", () => (now += 31_000));
-  try {
-    for (const call of [() => groomNext(repo, 5), () => groomVisited(repo, "README.md", blob, 0)])
-      assert.throws(call, {
-        code: 69,
-        message: "Another bin/wt or bin/findings call holds the groom lock. Try again in a moment.",
-      });
-  } finally {
-    mocked.mock.restore();
-  }
-  assert.deepEqual(readdirSync(stateDir(repo)), ["groom.lock"]);
-});
-
-test("groom maps unavailable git and other git failures without creating visit storage", () => {
-  const blob = headBlob();
-  gitIn(fx.main, "update-ref", "-d", "refs/heads/main");
-  assert.throws(() => groomNext(repo, 5), { code: 1, message: "Could not read HEAD of the main checkout." });
-  rmSync(join(env.fakeBin, "git"));
-  for (const call of [() => groomNext(repo, 5), () => groomVisited(repo, "README.md", blob, 0)])
-    assert.throws(call, { code: 69, message: "Git is unavailable." });
-  assert.equal(existsSync(join(stateDir(repo), "groom")), false);
-});
-
-test("groom CLI maps missing git to unavailable without creating visit storage", async () => {
-  rmSync(join(env.fakeBin, "git"));
-  const next = await groomCli("next");
-  assert.equal(next.code, 69, next.stderr);
-  assert.equal(existsSync(join(stateDir(repo), "groom")), false);
-  const visited = await groomCli("visited", "README.md", "--blob", "0".repeat(40), "--findings", "0");
-  assert.equal(visited.code, 69, visited.stderr);
-  assert.equal(existsSync(join(stateDir(repo), "groom")), false);
 });
