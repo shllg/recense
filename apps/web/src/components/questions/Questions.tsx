@@ -1,6 +1,7 @@
 import type { ReviewView, RevisionView } from "@recense/contract";
 import { type ReactNode, useId, useLayoutEffect, useMemo, useState } from "react";
 import { questionDeck } from "../../lib/question-deck.ts";
+import { answerTarget, draftAnswer } from "../../lib/questions.ts";
 import { loadReadingPosition, readingPositionKey, saveReadingPosition } from "../../lib/reading-position.ts";
 import { olderRevisionReason } from "../../lib/use-review-send.ts";
 import { RevisionReady } from "../review/ReviewHeader.tsx";
@@ -32,21 +33,28 @@ export default function Questions({
   onRevisionChange: (seq: number) => void;
 }) {
   const [initial] = useState(selection);
-  const questionId = initial?.id;
   const set = revision.questionSet;
   const positionKey = readingPositionKey(review.id, "questions");
   const summaryAnchor = `questions:summary:${revision.seq}`;
-  const [current, setCurrent] = useState<{ id?: string | null; noteKey?: string }>(() => {
-    if (questionId) {
-      return { id: set?.questions.some((q) => q.id === questionId) ? questionId : null, noteKey: initial?.key };
+  const [current, setCurrent] = useState<{ id?: string | null; noteKey?: string; requested?: string }>(() => {
+    if (initial) {
+      if (!set?.questions.some((q) => q.id === initial.id)) return { id: null };
+      return { id: initial.id, noteKey: initial.key, requested: initial.id };
     }
     const stored = loadReadingPosition(positionKey)?.id;
     if (stored === summaryAnchor) return { id: null };
-    if (stored?.startsWith("question:")) return { id: stored.slice("question:".length) };
+    if (stored?.startsWith("question:")) {
+      const id = stored.slice("question:".length);
+      const question = set?.questions.find((q) => q.id === id);
+      if (!question || question.open) return { id: question?.id };
+      // Drafts already have a card. Only reopen an answer the deck would skip.
+      const thread = revision.threads.findLast((t) => !t.needsYou && answerTarget(t)?.questionId === id);
+      return { id, requested: draftAnswer(thread) ? undefined : id };
+    }
     return {};
   });
-  // Comments can reopen a sent question. Leave it out of Later once the reader moves on.
-  const requested = current.id === questionId ? questionId : undefined;
+  // Keep a reopened answer through tab switches, only until the reader moves on.
+  const { requested } = current;
   const model = useMemo(() => questionDeck(set, revision.threads, requested), [set, revision.threads, requested]);
   const { deck } = model;
   const position =

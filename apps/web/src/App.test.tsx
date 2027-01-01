@@ -298,6 +298,32 @@ test.each([
   expect(screen.queryByTestId("diff-pane") !== null).toBe(tab === "Diff");
 });
 
+test.each([
+  { kind: "review", size: 1280 },
+  { kind: "ask", size: 900 },
+] as const)("no tab is selected during a pending or failed revision load ($kind)", async ({ kind, size }) => {
+  width = size;
+  review = { ...item, kind, unsentCount: 0, openQuestions: kind === "ask" ? 2 : undefined };
+  const delayed = Promise.withResolvers<Response>();
+  const fallback = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path.endsWith("/revisions/1")) return delayed.promise;
+    if (!fallback) throw new Error("Missing fetch fixture");
+    return fallback(path, init);
+  });
+  mount(`/r/${id}`);
+  const pane = within(await screen.findByTestId("reading-pane"));
+  const selected = () =>
+    itemTabs()
+      .all.filter((tab) => tab.getAttribute("aria-selected") === "true")
+      .map((tab) => tab.textContent);
+  await pane.findByText("Loading revision…");
+  const loading = selected();
+  delayed.resolve(Response.json({ error: { code: "internal", message: "Synthetic failure" } }, { status: 500 }));
+  await pane.findByText("Could not load this revision.");
+  expect({ loading, failed: selected() }).toEqual({ loading: [], failed: [] });
+});
+
 test.each([390, 1280])("empty Writeup and absent Diff tabs are hidden at %s px", async (size) => {
   width = size;
   openingRevision({ docs: [{ path: "plan.md", kind: "markdown", blocks: [] }] });
@@ -5211,6 +5237,20 @@ function questionThread(questionId: string, sent = false): ThreadView {
   };
 }
 
+function planDoc(): FileView {
+  return {
+    ...diffFile,
+    id: crypto.randomUUID(),
+    role: "doc",
+    path: "plan.md",
+    mediaType: "text/markdown",
+    status: null,
+    flag: null,
+    topic: null,
+    hasNew: true,
+  };
+}
+
 function openAsk(
   size: number,
   tab = "",
@@ -5227,17 +5267,7 @@ function openAsk(
     openQuestions: fixture.set.questions.filter((q) => q.open).length,
   });
   review = { ...item, kind, ...counts() };
-  const doc: FileView = {
-    ...diffFile,
-    id: crypto.randomUUID(),
-    role: "doc",
-    path: "plan.md",
-    mediaType: "text/markdown",
-    status: null,
-    flag: null,
-    topic: null,
-    hasNew: true,
-  };
+  const doc = planDoc();
   openingRevision((seq) => ({
     ...fixture.view(seq),
     ...(kind === "review" ? { writeupEmpty: false } : { writeup: { sections: [] } }),
@@ -6294,15 +6324,12 @@ test("the Comments tab on a phone Ask keeps its navigation", async () => {
   expect(screen.queryByRole("link", { name: "Close questions" })).toBeNull();
 });
 
+const askResources = [{ path: "notes.pdf", title: null, bytes: 12, pages: 1, url: `/api/v1/media/${"a".repeat(64)}` }];
+
 test.each(["Diff", "Docs"])("a phone Ask with %s keeps the Questions and content tabs", async (label) => {
   width = 390;
   review = { ...item, kind: "ask", unsentCount: 0 };
-  const content =
-    label === "Diff"
-      ? { files: [{ ...diffFile, topic: null }] }
-      : {
-          resources: [{ path: "notes.pdf", title: null, bytes: 12, pages: 1, url: `/api/v1/media/${"a".repeat(64)}` }],
-        };
+  const content = label === "Diff" ? { files: [{ ...diffFile, topic: null }] } : { resources: askResources };
   openingRevision({ questionSet: askFixture().set, writeup: { sections: [] }, ...content });
   mount(`/r/${id}`);
   await askCard(1);
@@ -6632,6 +6659,41 @@ test("the phone revision banner stays above the card and the disabled summary an
   await waitFor(() => expect(askButton("Send 1 answer").disabled).toBe(false));
 });
 
+test.each([
+  { from: "ask", to: "publish" },
+  { from: "ask", to: "review" },
+  { from: "ask", to: "ask" },
+  { from: "publish", to: "ask" },
+] as const)("Show keeps the current question from $from to $to", async ({ from, to }) => {
+  newest = 2;
+  review = { ...item, kind: to, unsentCount: 0, openQuestions: 5 };
+  const questionSet = askFixture().set;
+  const ask = { questionSet, writeup: { sections: [] } };
+  const pub = { ...ask, docs: revision.docs, files: [planDoc()] };
+  const views = { ask, publish: pub, review: { questionSet, writeupEmpty: false } };
+  openingRevision(views[to], views[from]);
+  const { history } = mount(`/r/${id}?rev=1${from === "publish" ? "&tab=questions" : ""}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  await askCard(2);
+  fireEvent.click(askButton("Show"));
+  await screen.findByRole("button", { name: "Revision 2 of 2" });
+  await screen.findByRole("tab", { name: /^Questions/ });
+  expect(itemTabs().current().textContent).toContain("Questions");
+  expect((await askCard(2)).textContent).toContain("What comes first?");
+  expect(history.location.search).toContain("tab=questions");
+});
+
+test("Show keeps Diff open on an Ask", async () => {
+  newest = 2;
+  review = { ...item, kind: "ask", unsentCount: 0 };
+  openingRevision({ questionSet: askFixture().set, writeup: { sections: [] }, files: revision.files });
+  mount(`/r/${id}?rev=1&tab=diff`);
+  await screen.findByRole("tab", { name: "Diff", selected: true });
+  fireEvent.click(askButton("Show"));
+  await screen.findByRole("button", { name: "Revision 2 of 2" });
+  await screen.findByRole("tab", { name: "Diff", selected: true });
+});
+
 test.each(["summary", "question"])(
   "a new revision restores a remembered %s only if it still applies",
   async (stoppedAt) => {
@@ -6679,6 +6741,34 @@ test("the card link opens a closed question for another answer without changing 
   expect(writes[0]?.path).toBe(`/api/v1/threads/${thread.id}/comments`);
   expect(thread.comments[0]?.answer?.choices[0]?.id).toBe("yes");
 });
+
+test.each(["publish", "ask"] as const)(
+  "Questions remembers a reopened sent answer across Docs until Later (%s)",
+  async (kind) => {
+    const fixture = askFixture();
+    twoQuestions(fixture);
+    for (const q of fixture.set.questions) if (q.id === "start") q.open = false;
+    fixture.threads.push(questionThread("start", true));
+    review = { ...item, kind, unsentCount: 0, openQuestions: 1 };
+    const content = kind === "publish" ? { docs: revision.docs, files: [planDoc()] } : { resources: askResources };
+    openingRevision({ ...fixture.view(1), writeup: { sections: [] }, ...content });
+    mount(`/r/${id}?tab=comments`);
+    fireEvent.click(await screen.findByRole("button", { name: "Answer on the card" }));
+    await screen.findByRole("heading", { name: "Start planting?" });
+    const visitDocs = async () => {
+      fireEvent.click(itemTabs().get(/^Docs/));
+      await screen.findByRole("tab", { name: /^Docs/, selected: true });
+      fireEvent.click(itemTabs().get(/^Questions/));
+      return screen.findByRole("region", { name: /^Question \d+ of/ });
+    };
+    expect(within(await visitDocs()).getByRole("heading").textContent).toBe("Start planting?");
+    fireEvent.click(askButton("Later"));
+    await screen.findByRole("heading", { name: "Water now?" });
+    const remaining = await visitDocs();
+    expect(remaining.getAttribute("aria-label")).toBe("Question 1 of 1");
+    expect(within(remaining).getByRole("heading").textContent).toBe("Water now?");
+  },
+);
 
 test("resuming a local note for a dropped question offers only Discard in the summary", async () => {
   const key = draftKey(id, { kind: "question", path: "round.json", questionId: "removed" });
@@ -8296,6 +8386,11 @@ test("the revision's base gives Questions its own tab even when there are no dif
   await waitFor(() => expect(client.getQueryData(["revision", id, 1])).toBeTruthy());
   const tab = screen.getByRole("tab", { name: "Questions 5 open questions" });
   expect(tab.getAttribute("aria-selected")).toBe("false");
+  expect(
+    itemTabs()
+      .get(/^Comments/)
+      .getAttribute("aria-selected"),
+  ).toBe("false");
   fireEvent.click(tab);
   await askCard(1);
 });
@@ -8484,6 +8579,7 @@ test("split mode shows Questions beside the diff at tab=diff", async () => {
   mount(`/r/${id}?tab=diff`);
   await waitFor(() => expect(document.querySelector(".em-diff-pane")).toBeTruthy());
   expect(screen.getByTestId("reading-pane").contains(await askCard(1))).toBe(true);
+  expect(itemTabs().current()).toBe(itemTabs().get("Questions"));
 });
 
 test("a full-screen phone Ask returns focus to the summary heading after Send with a question left for later", async () => {

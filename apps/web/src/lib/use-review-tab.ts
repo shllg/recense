@@ -21,9 +21,11 @@ export function useReviewTab(
   const hasDiff = diffFiles.length > 0 || resumed?.tab === "diff";
   const ask = !!revision && revisionItemKind(revision) === "ask";
   const questionsTab: "writeup" | "questions" = ask ? "writeup" : "questions";
-  const openQuestions = ask ? undefined : revision?.questionSet?.questions.filter((question) => question.open).length;
-  // A note on a removed set still needs its summary until the reader leaves it.
-  const hasQuestions = openQuestions !== undefined || (!ask && questionRequested && search.tab === "questions");
+  // Zero keeps the tab, including while a note on a removed set still needs its summary.
+  const openQuestions = ask
+    ? undefined
+    : (revision?.questionSet?.questions.filter((question) => question.open).length ??
+      (questionRequested && search.tab === "questions" ? 0 : undefined));
   const hasWriteup =
     ask ||
     (!!revision &&
@@ -37,11 +39,11 @@ export function useReviewTab(
     files: diffFiles.length > 0,
     diff: hasDiff,
     docs: hasDocs,
-    questions: hasQuestions,
+    questions: openQuestions !== undefined,
     comments: true,
   };
-  const useOpening = !search.tab || !available[search.tab];
-  const tab = useOpening ? opening.tab : (search.tab ?? opening.tab);
+  const selected = search.tab && available[search.tab] ? search.tab : undefined;
+  const tab = selected ?? opening.tab;
   const [lastReadingTab, setLastReadingTab] = useState<Exclude<ReviewSearch["tab"], "diff">>();
   if (tab !== "diff" && lastReadingTab !== tab) setLastReadingTab(tab);
   const readingTab =
@@ -56,10 +58,9 @@ export function useReviewTab(
     hasDocs,
     hasDiff,
     hasWriteup,
-    hasQuestions,
     questionsTab,
     openQuestions,
-    useOpening,
+    useOpening: !selected,
     opening,
   };
 }

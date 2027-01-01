@@ -169,7 +169,7 @@ function LoadedReview({
   const [selection, select] = useState<{ id: string; key?: string; seq: number; from: typeof from }>();
   const requested = selection?.seq === seq ? selection : undefined;
   const tabs = useReviewTab(revision, draft.resumed, search, diffFiles, layout, paneMode, !!requested);
-  const { tab, hasDiff, hasDocs, hasWriteup, readingTab, ask, hasQuestions, questionsTab, openQuestions } = tabs;
+  const { tab, hasDiff, hasDocs, hasWriteup, readingTab, ask, questionsTab, openQuestions } = tabs;
   // Keep the request through the jump, but Back must not revive a discarded note's tab.
   if (selection && selection.from !== from && (!requested || tab !== questionsTab)) select(undefined);
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
@@ -180,7 +180,10 @@ function LoadedReview({
   const target = useReadingTarget(review, revision, address, tabs, paneMode);
   const { docsVisible, openDoc } = target;
   const setRevision = (rev: number) => {
-    void navigate({ state: keepItemsOrigin, search: { ...leaveReviewSpot(search), tab, rev } });
+    void navigate({
+      state: keepItemsOrigin,
+      search: { ...leaveReviewSpot(search), tab: ask && tab === "writeup" ? "questions" : tab, rev },
+    });
   };
   const navigation = useReadingIntent({
     routeId,
@@ -281,7 +284,6 @@ function LoadedReview({
     idBase: readingId,
     search: { ...search, tab },
     ask,
-    hasQuestions,
     openQuestions,
     hasDocs,
     hasDiff,
@@ -303,7 +305,7 @@ function LoadedReview({
   const reviewProps = { review, revision, layout } as const;
   const paneProps = { ...reviewProps, revision: visible, address, tabs, paneMode, readingId, draft, onViewed };
   const closeQuestions = useRef<HTMLAnchorElement>(null);
-  const showQuestions = (ask || hasQuestions) && readingTab === questionsTab;
+  const showQuestions = (ask || openQuestions !== undefined) && readingTab === questionsTab;
   const { resumed } = draft;
   const removedRowNote =
     resumed?.target?.kind === "question" && resumed.target.path === NEEDS_YOU_PATH

@@ -18,7 +18,6 @@ export interface ReviewTabsProps {
   idBase: string;
   search: ReviewSearch;
   ask?: boolean;
-  hasQuestions?: boolean;
   openQuestions?: number;
   hasDocs: boolean;
   hasWriteup: boolean;
@@ -33,7 +32,6 @@ export function reviewTabItems({
   hasDocs,
   hasWriteup,
   hasDiff,
-  hasQuestions,
   openQuestions,
   threadCounts,
   filesCount = 0,
@@ -61,7 +59,7 @@ export function reviewTabItems({
       tooltip: "Show questions",
       icon: MessageCircleQuestion,
       label: "Questions",
-      hidden: !hasQuestions,
+      hidden: openQuestions === undefined,
       count: openQuestions || undefined,
       countLabel: openQuestions ? `${openQuestions} open ${plural(openQuestions, "question")}` : undefined,
       accent: true,
@@ -81,6 +79,14 @@ export function reviewTabItems({
   return items.filter((item) => !item.hidden);
 }
 
+function useTabShortcut(
+  tab: ItemTab,
+  tabId: (name: string) => ItemTab | undefined,
+  changeTab: (tab: string) => boolean,
+) {
+  useShortcut(`tab.${tab}`, () => changeTab(tab), { enabled: !!tabId(tab) });
+}
+
 export function ReviewTabs(
   props: ReviewTabsProps & {
     docsCount: number;
@@ -88,24 +94,14 @@ export function ReviewTabs(
     depthSlot?: (element: HTMLDivElement | null) => void;
   },
 ) {
-  const {
-    id,
-    idBase,
-    search,
-    hasWriteup,
-    hasDocs,
-    hasQuestions = false,
-    filesCount = 0,
-    docsCount,
-    toolbarSlot,
-    depthSlot,
-  } = props;
+  const { id, idBase, search, docsCount, toolbarSlot, depthSlot } = props;
   const hint = useShortcutHints();
   const navigate = useNavigate();
-  const showDiff = usePaneMode() === "tabs" && props.hasDiff;
-  const items = reviewTabItems({ ...props, hasDiff: showDiff });
-  const tabId = (name?: string) => items.find((item) => item.id === name)?.id;
-  const value = tabId(search.tab) ?? (hasWriteup ? "writeup" : hasDocs ? "docs" : "comments");
+  const items = reviewTabItems({ ...props, hasDiff: usePaneMode() === "tabs" && props.hasDiff });
+  const tabId = (name: string) => items.find((item) => item.id === name)?.id;
+  const { tab } = search;
+  const active = tab === "diff" || tab === "files" ? tabId(tab) : tab;
+  const value = active ?? tabId("writeup") ?? tabId("docs") ?? "comments";
   const changeTab = (name: string) => {
     const tab = tabId(name);
     if (!tab) return false;
@@ -118,12 +114,12 @@ export function ReviewTabs(
     });
     return true;
   };
-  useShortcut("tab.writeup", () => changeTab("writeup"), { enabled: hasWriteup });
-  useShortcut("tab.files", () => changeTab("files"), { enabled: filesCount > 0 });
-  useShortcut("tab.docs", () => changeTab("docs"), { enabled: hasDocs });
-  useShortcut("tab.questions", () => changeTab("questions"), { enabled: hasQuestions });
-  useShortcut("tab.comments", () => changeTab("comments"));
-  useShortcut("tab.diff", () => changeTab("diff"), { enabled: showDiff });
+  useTabShortcut("writeup", tabId, changeTab);
+  useTabShortcut("files", tabId, changeTab);
+  useTabShortcut("docs", tabId, changeTab);
+  useTabShortcut("questions", tabId, changeTab);
+  useTabShortcut("comments", tabId, changeTab);
+  useTabShortcut("diff", tabId, changeTab);
   return (
     <div
       className={cn(
