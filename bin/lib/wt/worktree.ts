@@ -2,6 +2,7 @@ import { type Dirent, existsSync, lstatSync, readdirSync, realpathSync, rmSync }
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { agentInside, agentInventory, closeWorkspace, detectedBackend, isInside, locatedAgents } from "./agents.ts";
+import { archiveReview } from "./archive.ts";
 import type { Command, CommandTable } from "./command.ts";
 import { listFindings, releaseOrphanedClaim } from "./findings.ts";
 import { PrLookupPrivacyError, prForBranch } from "./pr-lookup.ts";
@@ -359,8 +360,9 @@ function removeReviewRoot(repo: Repo, branch: string): boolean {
 }
 
 /**
- * Removes a registered worktree after the safety guard, frees its port and registry entry, and deletes
- * the local branch (best effort). After removing the worktree, it also removes the worktree's review folders.
+ * Archives the review record after the safety guard and any discard confirmation. An archive failure
+ * stops cleanup before removal. Otherwise removes the worktree, frees its port and registry entry,
+ * deletes the local branch (best effort) and removes the worktree's review folders.
  * `discard` needs a terminal and the typed branch name, skips only the clean and containment checks,
  * and never the agent and listener checks. `closeWorkspace` closes the herdr workspace linked to the
  * removed worktree, as the very last step.
@@ -399,6 +401,7 @@ export function cleanup(repo: Repo, o: { target: string; closeWorkspace: boolean
     throw new WtError(1, "Not confirmed. Nothing was removed.");
   }
 
+  const archived = archiveReview(repo, entry.path, branch);
   git(repo, ["worktree", "remove", ...(o.discard ? ["--force"] : []), "--", entry.path]);
   try {
     withRegistry(repo, (r) => {
@@ -410,6 +413,7 @@ export function cleanup(repo: Repo, o: { target: string; closeWorkspace: boolean
   const deleted = plainBranch(branch) && gitTry(repo, ["branch", "-D", "--", branch]).code === 0;
   say(`Removed ${entry.path}; port ${entry.port} is free.`);
   say(deleted ? `Deleted local branch ${branch}.` : `The local branch ${branch} was not deleted.`);
+  if (archived) say(`Archived the review record in ${archived}.`);
   if (removeReviewRoot(repo, branch)) say(`Removed the review folders ${reviewRoot(repo, branch)}.`);
   // Last: closing the workspace can end the caller's own session.
   // A discarded worktree was not merged, so the workspace closes without the "merged" notification.
