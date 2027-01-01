@@ -624,17 +624,21 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
   // box prints why the command did not start on the line before.
   else if (said.refusal?.startsWith("the command did not start") && said.box) refusal = `${said.box}; ${said.refusal}`;
   // 69 is box's refusal. A line from an earlier run of this dispatch is no verdict then, unless its stage exited 69.
-  const ownExit = (result?.kind === "red" && result.code === code) ||
-    (result?.kind === "unavailable" && result.reason === `install failed, exit ${code}`);
-  const told = count === 1 && (code !== 69 || ownExit);
+  const told = count === 1 && (code !== 69 || (result !== undefined && ownExit(result, code)));
   return { code, result: told ? result : undefined, refusal };
+}
+
+// The result line stands for the exit code itself: the stage, or the install, ended with it.
+function ownExit(result: HeavyResult, code: number): boolean {
+  return (result.kind === "red" && result.code === code) ||
+    (result.kind === "unavailable" && result.reason === `install failed, exit ${code}`);
 }
 
 // A lost session or a final spot reclaim ends a remote run with no result line, or after one with 75 or
 // 255 instead of the line's own exit. Exit 69 without a line is a refusal.
 function lost({ code, result }: { code: number; result?: HeavyResult }): boolean {
   if (!result) return code !== 69;
-  return (code === 75 || code === 255) && !(result.kind === "red" && result.code === code);
+  return (code === 75 || code === 255) && !ownExit(result, code);
 }
 
 async function checkedHeavy(command: Command, local: boolean, head?: string, main?: string): Promise<Red | undefined> {

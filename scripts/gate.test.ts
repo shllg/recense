@@ -573,6 +573,7 @@ case "$REPLY" in
     echo "box: no AWS box (box-aws exit 69); not running locally" >&2; exit 69;;
   red-69) echo "gate-heavy: $nonce red verify:build 69"; exit 69;;
   install-69) echo "gate-heavy: $nonce unavailable install failed, exit 69"; exit 69;;
+  install-255) echo "gate-heavy: $nonce unavailable install failed, exit 255"; exit 255;;
   inconsistent) echo "gate-heavy: $nonce green"; exit 23;;
 esac
 echo "\${BOX_NO_LOCAL:-unset}" >> .wt/no-local
@@ -720,6 +721,12 @@ test("a refusal after an earlier result line is a refusal, unless the line's own
   const install = dispatcherFixture(t).run(["--force"], { REPLY: "install-69" });
   assert.equal(install.status, 69, install.stderr);
   assert(install.stderr.includes("gate: the box could not set up its copy (install failed, exit 69); "), install.stderr);
+  // 255 and 75 also end a lost session. With the install's own line they are the install's.
+  const gate = dispatcherFixture(t);
+  const failed = gate.run(["--force"], { REPLY: "install-255" });
+  assert.equal(failed.status, 255, failed.stderr);
+  assert(failed.stderr.includes("gate: the box could not set up its copy (install failed, exit 255); "), failed.stderr);
+  assert.equal(dispatched(gate).length, 1);
 });
 
 test("a dispatch meant for a box never counts a run in this checkout", (t) => {
