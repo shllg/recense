@@ -33,8 +33,8 @@ For builds, start a fresh workspace-write session at the repository root. Always
 `sandbox: "workspace-write"` for builds and `"read-only"` for reviews; never `danger-full-access`.
 Decline every escalation request Codex raises, and report it instead. Reply to, steer or fork only
 threads you started in this session. Preserve unrelated dirty work, and require changes that follow
-`AGENTS.md`, with focused verification (`pnpm gate --quick`, or the narrower check the commission
-names).
+`AGENTS.md`, with focused verification (`pnpm verify:static`, or the narrower check the commission
+names). Codex never commits, and a gate takes a committed tree: the worker runs it afterwards.
 
 For reviews, start a fresh read-only session and point Codex at the working tree and the base the
 commission names (`origin/main` by default) instead of pasting a diff or the author's summary.

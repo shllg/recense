@@ -2651,6 +2651,8 @@ export function checkPublic(
     files?: string[];
     texts?: (string | { field: string; text: string })[];
     commits?: string;
+    /** Also check the commits' author and committer names and emails, as a push does. */
+    identities?: boolean;
     env?: NodeJS.ProcessEnv;
   },
 ): PublicResult {
@@ -2678,7 +2680,7 @@ export function checkPublic(
       }
     }
     const range = options.commits ?? branchRange(cwd, env);
-    if (range !== undefined) hits.push(...checkMessages(cwd, commits(cwd, range), terms));
+    if (range !== undefined) hits.push(...checkMessages(cwd, commits(cwd, range), terms, options.identities));
   }
   return { hits, notes: terms.notes };
 }

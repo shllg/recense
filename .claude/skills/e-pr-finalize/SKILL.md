@@ -80,7 +80,7 @@ followed by the end of the URL, `/`, `?` or `#`. Compare owner and name without 
 Otherwise stop and report the link's host and repository without following it. Take the run id
 only from that checked link. Never use `gh run list --repo github.com/<owner>/<name> --branch`, which also lists runs of fork PRs
 with the same branch name. Read its failed log with `gh run view --repo github.com/<owner>/<name> <id> --log-failed`, reproduce it locally, fix the root
-cause, run `pnpm gate --quick`, commit, push, watch again. CI is the full gate from here on, as
+cause, commit, run `pnpm gate --quick`, push, watch again. CI is the full gate from here on, as
 `.claude/rules/gates.md` says. A pending check is not green. A missing or
 errored check is not green either; say so and look again.
 

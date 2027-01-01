@@ -1,52 +1,64 @@
-// Run the local static checks before dispatching a full gate's heavy checks.
+// Run the local static checks before dispatching a gate's tests and build.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { constants, devNull } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
+import { assertNoHistoryOverrides, requireGlobalIdentity, resolveRepo } from "../bin/lib/wt/repo.ts";
+import { mainMergeBase } from "./check-bundle.ts";
+import { checkPublic } from "./check-public.ts";
 import { changedPaths, git, harnessFiles, selectHarness, type HarnessSelection } from "./harness.ts";
 
 const usage = "Usage: pnpm gate [--quick] [--force]\n       node scripts/gate.ts --heavy";
 type Mode = "full" | "quick";
-type Options = { mode: Mode | "heavy"; force: boolean; help: boolean };
+type Options = { mode: Mode | "heavy"; force: boolean; help: boolean; quick?: true };
 type Command = { step: string; argv: [string, ...string[]]; env?: Record<string, string> };
 const boxCheck: Command = { step: "bin/box", argv: ["bin/box", "--check"] };
 
-function withBoxHead(command: Command, head?: string): Command {
+function withBoxHead(command: Command, head?: string, main?: string): Command {
   if (head === undefined || command.argv[0] !== "bin/box" || command.argv[1] !== "env") return command;
-  return { ...command, argv: ["bin/box", "env", `RECENSE_GATE_HEAD=${head}`, ...command.argv.slice(2)] };
+  // Without a packed base the box has nothing to compare with, so it runs every Vitest file.
+  const rest = command.argv.slice(2).filter((arg) => main !== undefined || !arg.startsWith("RECENSE_GATE_CHANGED="));
+  const ids = [`RECENSE_GATE_HEAD=${head}`, ...(main === undefined ? [] : [`RECENSE_GATE_MAIN=${main}`])];
+  return { ...command, argv: ["bin/box", "env", ...ids, ...rest] };
 }
 
 export function parseArgs(argv: string[]): Options {
+  // --heavy is what the gate dispatches: alone for a full gate, with --quick for a quick one.
+  const heavy = argv.includes("--heavy");
   if (argv.some((arg) => !["--quick", "--force", "--heavy", "--help"].includes(arg)) ||
-      (argv.includes("--heavy") && argv.length !== 1)) throw new Error(usage);
-  return { mode: argv.includes("--heavy") ? "heavy" : argv.includes("--quick") ? "quick" : "full",
-    force: argv.includes("--force"), help: argv.includes("--help") };
+      (heavy && argv.some((arg) => arg !== "--heavy" && arg !== "--quick"))) throw new Error(usage);
+  return { mode: heavy ? "heavy" : argv.includes("--quick") ? "quick" : "full",
+    force: argv.includes("--force"), help: argv.includes("--help"),
+    ...(heavy && argv.includes("--quick") ? { quick: true as const } : {}) };
 }
 
 export function commandPlan(mode: Options["mode"], options: {
-  checkout?: Checkout; base?: string; harness?: HarnessSelection; workers?: string; boxHead?: string;
+  checkout?: Checkout; base?: string; harness?: HarnessSelection; workers?: string; boxHead?: string; quick?: boolean;
 }): Command[] {
   const verify = (step: string): Command => ({ step, argv: ["pnpm", step] });
   if (mode === "heavy") {
     const install: Command = { step: "install", argv: ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"] };
-    const stages = ["verify:test", "verify:build", "verify:harness"].map(verify);
-    if (options.checkout === "plain" || options.checkout === "snapshot") stages.unshift(install);
-    return stages;
+    const vitest: Command["argv"] = ["pnpm", "exec", "vitest", "run"];
+    if (options.base) vitest.push(`--changed=${options.base}`);
+    const stages = options.quick
+      ? [{ step: "vitest", argv: vitest }, verify("verify:harness")]
+      : ["verify:test", "verify:build", "verify:harness"].map(verify);
+    if (options.checkout !== "plain" && options.checkout !== "snapshot") return stages;
+    // Only a box runs a copy: use every core unless the caller chose. box shares a box only at its limit.
+    const env = options.workers === undefined ? { RECENSE_TEST_WORKERS: "100%" } : undefined;
+    return [install, ...stages.map((stage) => ({ ...stage, env }))];
   }
   const harness = options.harness ?? "all";
-  const selection = harness === "all" ? harness : harness.join(",");
-  if (mode === "quick") {
-    const vitest: Command["argv"] = ["pnpm", "exec", "vitest", "run"];
-    if (options.base) vitest.push("--changed", options.base);
-    return [verify("verify:static"), verify("check:budget"), { step: "vitest", argv: vitest },
-      { ...verify("verify:harness"), env: { RECENSE_HARNESS: selection } }];
-  }
-  const env = [`RECENSE_HARNESS=${selection}`];
+  const env = [`RECENSE_HARNESS=${harness === "all" ? harness : harness.join(",")}`];
   if (options.workers !== undefined) env.push(`RECENSE_TEST_WORKERS=${options.workers}`);
-  const dispatch: Command = { step: "bin/box", argv: ["bin/box", "env", ...env, "node", "scripts/gate.ts", "--heavy"] };
-  return [verify("verify:static"), boxCheck, withBoxHead(dispatch, options.boxHead)];
+  const quick = mode === "quick";
+  if (quick && options.base) env.push(`RECENSE_GATE_CHANGED=${options.base}`);
+  const dispatch: Command = { step: "bin/box",
+    argv: ["bin/box", "env", ...env, "node", "scripts/gate.ts", "--heavy", ...(quick ? ["--quick"] : [])] };
+  return [verify("verify:static"), ...(quick ? [verify("check:budget")] : []), boxCheck,
+    withBoxHead(dispatch, options.boxHead)];
 }
 
 interface Snapshot { head: string; tree: string; clean: boolean }
@@ -162,22 +174,66 @@ function entry(path: string): Entry {
   return "other";
 }
 
-export function writeHeadPack(cwd: string, head: string): void {
-  if (!validSha(head)) throw new Error("packing HEAD requires a full Git commit id");
+// What main holds is public: origin's, or the local branch without it.
+function publicMain(cwd: string): string {
+  const origin = "refs/remotes/origin/main";
+  return spawnSync("git", ["show-ref", "--exists", origin], { cwd, stdio: "ignore" }).status === 2 ? "refs/heads/main" : origin;
+}
+
+// Only a base that HEAD builds on and main already holds may send its tree to a box.
+function publishedBase(cwd: string, head: string, base: string): boolean {
+  const run = (...args: string[]) => spawnSync("git", ["--no-replace-objects", ...args], {
+    cwd, env: { ...process.env, GIT_GRAFT_FILE: "/dev/null/recense-no-grafts" }, stdio: "ignore",
+  }).status;
+  const main = publicMain(cwd);
+  return run("merge-base", "--is-ancestor", base, head) === 0 && run("merge-base", "--is-ancestor", base, main) === 0;
+}
+
+// verify:static and CI leave identities to the push, and these commits leave the machine before it.
+// So they pass the push's checks: no history overrides, the owner's identity and the private terms list.
+function checkSentCommits(cwd: string, head: string): void {
+  const repo = resolveRepo(cwd);
+  assertNoHistoryOverrides(repo, "Nothing was sent to a box.");
+  requireGlobalIdentity(repo, cwd);
+  const ref = publicMain(cwd);
+  const known = spawnSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd, stdio: "ignore" }).status === 0;
+  const { hits } = checkPublic({ cwd, root: repo.mainRoot, requireTerms: true,
+    commits: known ? `${ref}..${head}` : `${head}^!`, identities: true });
+  if (!hits.length) return;
+  // The hits come first, so that the gate's one line with the reason and the step ends the output.
+  console.error(hits.join("\n"));
+  throw new Error("check:public refuses commits that would go to a box");
+}
+
+/** Writes .gate/head.pack and returns the base it packed with HEAD, if any. */
+export function writeHeadPack(cwd: string, head: string, base?: string): string | undefined {
+  if (!validSha(head) || (base !== undefined && !validSha(base))) throw new Error("packing HEAD requires a full Git commit id");
+  const main = base !== undefined && publishedBase(cwd, head, base) ? base : undefined;
   const dir = join(cwd, ".gate");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (entry(dir) !== "directory") throw new Error(".gate must be a directory in the checkout");
 
-  // Enumerating the pinned tree includes every tree and blob without walking the commit's parents.
-  const objects = execFileSync("git", ["--no-replace-objects", "rev-list", "--objects", "--no-object-names", `${head}^{tree}`], {
-    cwd, encoding: "utf8", maxBuffer: Infinity, stdio: ["ignore", "pipe", "inherit"],
+  const list = (...args: string[]) => execFileSync("git", ["--no-replace-objects", "rev-list", ...args], {
+    cwd, env: { ...process.env, GIT_GRAFT_FILE: "/dev/null/recense-no-grafts" }, encoding: "utf8",
+    maxBuffer: Infinity, stdio: ["ignore", "pipe", "inherit"],
   });
+  // Enumerating the pinned tree includes every tree and blob without walking the commit's parents.
+  const trees = [head, ...(main === undefined ? [] : [main])].map((commit) => `${commit}^{tree}`);
+  const objects = list("--objects", "--no-object-names", ...trees);
+  // A merge base needs the commits from it to HEAD. Their parents go along as the shallow boundary.
+  const commits = new Set([head]);
+  if (main !== undefined) {
+    commits.add(main);
+    for (const line of list("--parents", `${main}..${head}`).split("\n")) {
+      for (const id of line.split(" ")) if (id) commits.add(id);
+    }
+  }
   const temp = join(dir, `head-${randomUUID()}.tmp`);
   const fd = openSync(temp, "wx", 0o600);
   try {
     try {
       execFileSync("git", ["--no-replace-objects", "pack-objects", "--stdout"], {
-        cwd, input: `${head}\n${objects}`, stdio: ["pipe", fd, "inherit"],
+        cwd, input: `${[...commits].join("\n")}\n${objects}`, stdio: ["pipe", fd, "inherit"],
       });
     } finally {
       closeSync(fd);
@@ -186,6 +242,7 @@ export function writeHeadPack(cwd: string, head: string): void {
   } finally {
     rmSync(temp, { force: true });
   }
+  return main;
 }
 
 function workTreeGitDir(): string | undefined {
@@ -209,21 +266,41 @@ function snapshotGit(gitDir: string, ...args: string[]): string {
   return execFileSync("git", args, { env: snapshotEnvironment(gitDir), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 }
 
+const mainRef = "refs/remotes/origin/main";
+const snapshotRecord = /^head ([\da-f]{40}|[\da-f]{64}) commits ([1-9]\d*)$/m;
+
+function commitsIn(dir: string): string[] {
+  const rows = snapshotGit(dir, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)");
+  return rows.split("\n").filter((row) => row.startsWith("commit ")).map((row) => row.slice(7));
+}
+
+// A shallow boundary is every packed commit with a parent the pack leaves out.
+function shallowBoundary(dir: string, commits: string[]): string[] {
+  const present = new Set(commits);
+  return commits.filter((id) => {
+    const headers = snapshotGit(dir, "cat-file", "commit", id).split("\n\n", 1)[0]!;
+    return headers.split("\n").some((line) => line.startsWith("parent ") && !present.has(line.slice(7)));
+  });
+}
+
 function verifyOldSnapshot(dir: string) {
-  const shallow = join(dir, "shallow");
+  const marker = join(dir, snapshotMarker);
   const head = join(dir, "HEAD");
-  if (entry(join(dir, snapshotMarker)) === "file" && entry(shallow) === "file" && entry(head) === "file") {
-    const boundary = readFileSync(shallow, "utf8");
-    const id = boundary.trimEnd();
-    if (validSha(id) && boundary === `${id}\n` && readFileSync(head, "utf8") === boundary &&
+  if (entry(marker) === "file" && entry(head) === "file") {
+    const id = readFileSync(head, "utf8").trimEnd();
+    const record = snapshotRecord.exec(readFileSync(marker, "utf8"));
+    // A snapshot without a record holds one commit, which is also its shallow boundary, and no ref.
+    const shallow = join(dir, "shallow");
+    const single = !record && entry(shallow) === "file" && readFileSync(shallow, "utf8") === `${id}\n`;
+    const refs = snapshotGit(dir, "for-each-ref", "--format=%(refname)");
+    if (validSha(id) && readFileSync(head, "utf8") === `${id}\n` && (record ? record[1] === id : single) &&
         snapshotGit(dir, "rev-parse", "--verify", "HEAD^{commit}").trim() === id &&
-        snapshotGit(dir, "for-each-ref") === "") {
+        (refs === "" || (record !== null && refs === `${mainRef}\n`))) {
       // A detached commit can survive a reset only in the reflog or object store.
-      const types = snapshotGit(dir, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)");
-      if (types.split("\n").filter((type) => type === "commit").length === 1) return;
+      if (commitsIn(dir).length === Number(record?.[2] ?? 1)) return;
     }
   }
-  throw new Error("refusing to replace .git: expected a detached, single-commit gate snapshot with no refs");
+  throw new Error("refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD");
 }
 
 function prepareCheckout(): Checkout {
@@ -237,6 +314,8 @@ function prepareCheckout(): Checkout {
 
   const head = process.env.RECENSE_GATE_HEAD?.toLowerCase();
   if (!validSha(head)) throw new Error("a box copy needs pnpm gate, which sends HEAD as a full commit id");
+  const main = process.env.RECENSE_GATE_MAIN?.toLowerCase();
+  if (main !== undefined && !validSha(main)) throw new Error("RECENSE_GATE_MAIN must be a full commit id");
   const pack = join(".gate", "head.pack");
   if (entry(".gate") !== "directory" || entry(pack) !== "file") throw new Error(".gate/head.pack must be a regular file");
   const fd = openSync(pack, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
@@ -247,13 +326,18 @@ function prepareCheckout(): Checkout {
     try {
       snapshotGit(staged, "init", "-q", `--object-format=${head.length === 64 ? "sha256" : "sha1"}`);
       execFileSync("git", ["index-pack", "--stdin"], { env: snapshotEnvironment(staged), stdio: [fd, "ignore", "inherit"] });
-      writeFileSync(join(staged, "shallow"), `${head}\n`);
+      const commits = commitsIn(staged);
+      const boundary = shallowBoundary(staged, commits);
+      if (boundary.length) writeFileSync(join(staged, "shallow"), boundary.map((id) => `${id}\n`).join(""));
       snapshotGit(staged, "update-ref", "--no-deref", "HEAD", head);
       if (snapshotGit(staged, "cat-file", "-t", head).trim() !== "commit") throw new Error("the packed HEAD must be a commit");
+      // The box has no history of its own: its origin/main is the merge base the sender computed.
+      if (main !== undefined) snapshotGit(staged, "update-ref", mainRef, main);
       snapshotGit(staged, "read-tree", "HEAD");
       snapshotGit(staged, "update-index", "-q", "--refresh");
       writeFileSync(join(staged, snapshotMarker),
-        "The gate made this shallow snapshot for the checks. Its index comes from HEAD and the gate made no commit.\n");
+        "The gate made this shallow snapshot for the checks. Its index comes from HEAD and the gate made no commit.\n" +
+        `head ${head} commits ${commits.length}\n`);
       if (checkout === "snapshot") {
         verifyOldSnapshot(localGitDir);
         rmSync(localGitDir, { recursive: true });
@@ -269,7 +353,7 @@ function prepareCheckout(): Checkout {
 }
 
 export function boxExcludes(recipe: string): Set<string> {
-  const allowed = ["BOX_APT", "BOX_BOOTSTRAP", "BOX_UPLOAD", "BOX_SYNC_EXCLUDE"];
+  const allowed = ["BOX_APT", "BOX_BOOTSTRAP", "BOX_UPLOAD", "BOX_SYNC_EXCLUDE", "BOX_GIT_REFS"];
   const assignments = new Map<string, string>();
   for (const [index, line] of recipe.split("\n").entries()) {
     if (/^[ \t]*$/.test(line) || /^[ \t]*#/.test(line)) continue;
@@ -280,9 +364,13 @@ export function boxExcludes(recipe: string): Set<string> {
     if (!allowed.includes(name)) throw new Error(`${location} uses ${name}. Allowed names are ${allowed.join(", ")}`);
     if (assignments.has(name)) throw new Error(`${location} repeats ${name}`);
     if (name === "BOX_UPLOAD" && value !== "") throw new Error(`${location} must set BOX_UPLOAD=""`);
+    // box would send a bundle of these refs' history, which no check covers.
+    if (name === "BOX_GIT_REFS" && value !== "") throw new Error(`${location} must set BOX_GIT_REFS=""`);
     assignments.set(name, value);
   }
   if (!assignments.has("BOX_UPLOAD")) throw new Error('missing BOX_UPLOAD=""');
+  // The empty value overrides a device config that names refs.
+  if (!assignments.has("BOX_GIT_REFS")) throw new Error('missing BOX_GIT_REFS=""');
   const excludes = assignments.get("BOX_SYNC_EXCLUDE");
   if (excludes === undefined) throw new Error("missing BOX_SYNC_EXCLUDE");
   const words = excludes.split(" ").filter(Boolean);
@@ -332,6 +420,9 @@ export function boxSkipReason(cwd = process.cwd()): string | undefined {
     for (const [index, path] of paths.entries()) {
       // --directory also lists untracked parent directories before their ignored descendants.
       if (path.endsWith("/") && paths[index + 1]?.startsWith(path)) continue;
+      // Claude Code's write logs appear in any folder, plugin/ too. They are not sent, so the checks that list
+      // every untracked plugin file see them here and not on the box.
+      if (path.split("/").includes(".cc-writes") && boxExcludesPath(excludes, path)) continue;
       if (path.startsWith("plugin/")) return `${path} is ignored under plugin/ and the build checks untracked plugin files`;
       if (boxExcludesPath(excludes, path)) continue;
       if (path === ".gate/") {
@@ -348,11 +439,75 @@ export function boxSkipReason(cwd = process.cwd()): string | undefined {
   }
 }
 
+type Route = { remote: true } | { remote: false; why: string } | { refused: string; code: number };
+
+// Tests run on a box wherever this device has one set up. They run here only without a recense box
+// config or an AWS profile, and RECENSE_GATE_LOCAL=1 is the owner's switch.
+function boxRoute(): Route {
+  if (process.env.RECENSE_GATE_LOCAL === "1") return { remote: false, why: "RECENSE_GATE_LOCAL=1" };
+  const refused = (reason: string, code = 69) => ({ refused: reason, code });
+  const check = run(boxCheck);
+  if (check === 1) {
+    const config = join(process.env.XDG_CONFIG_HOME || join(process.env.HOME ?? "", ".config"), "box", "recense.conf");
+    if (entry(config) === "missing") return { remote: false, why: "this device has no recense box config" };
+    return refused(process.env.RECENSE_BOX === "0" ? "RECENSE_BOX=0 turns the box off" : "box is not on PATH");
+  }
+  if (check !== 0) return refused("bin/box --check failed", check);
+  const status = spawnSync("bin/box", ["status"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).stdout ?? "";
+  const [, route, why] = /^routing:\s+(\w+)(?: \((.*)\))?/m.exec(status) ?? [];
+  if (route === "REMOTE") return { remote: true };
+  // box reports whether it is enabled before it looks for the profile, so read the profile line too.
+  // BLOCKED is the device forbidding local runs.
+  const profile = /^profile:\s+(\S+) \(missing\)$/m.exec(status)?.[1];
+  if (route === "LOCAL" && profile !== undefined) {
+    // box also calls the profile missing when aws cannot run or cannot read it, so ask aws itself.
+    const aws = spawnSync("aws", ["configure", "list-profiles"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    if (aws.error) return refused("the aws command is not on PATH");
+    if (aws.status !== 0) return refused("the aws command fails");
+    if (aws.stdout.split("\n").includes(profile)) return refused(`box cannot read the AWS profile ${profile}`);
+    return { remote: false, why: `this device has no AWS profile ${profile}` };
+  }
+  return refused(`box would not use a box: ${reasonOnly(why ?? "box status named no routing")}`);
+}
+
+// box words some reasons with advice on the owner's setup. The gate names its own step, so it keeps the reason.
+function reasonOnly(text: string): string {
+  return text.replace(/ \((?:run|see) [^()]*\)|(?: —|;) (?:add|clear|fix|install|lift|reissue|remove|run|set|start|unset) .*$/g, "");
+}
+
+// A refusal names the owner step unless it is listed here as a step an agent can do without touching
+// anyone else's work or setup. So a new refusal is the owner's until someone decides otherwise.
+const ownerStep = "run <main>/bin/wt notify blocked and report this reason";
+
+export function refusalStep(reason: string): string {
+  if (reason === "HEAD moved during the run") return "rerun the gate at the new head";
+  if (reason === "the tree has uncommitted changes") return `commit your own changes; for any other, ${ownerStep}`;
+  if (reason.includes("under plugin/") || reason.endsWith("is ignored here but would be copied") || reason.includes("not valid UTF-8")) {
+    return `remove it only if you made it, else ${ownerStep}`;
+  }
+  if (reason === "the box refused this run" || reason === "the box gave no result twice") {
+    return `rerun the gate once later; if it happens again, ${ownerStep}`;
+  }
+  if (reason.startsWith("install failed")) return `fix what your own change broke, else ${ownerStep}`;
+  if (reason.endsWith("head.pack must be a regular file")) {
+    return `${ownerStep}, with the note that the device's recense.conf may lack BOX_SYNC_KEEP_IGNORED=".gate/head.pack"`;
+  }
+  return ownerStep;
+}
+
+// Every red line of a run that no box took, or that must not go to one.
+function refuse(reason: string, shown = reason): void {
+  console.error(`gate: ${shown}; ${refusalStep(reason)}. No tests run here`);
+}
+
 function run(command: Command): number {
   const [program, ...args] = command.argv;
   const env = { ...process.env, ...command.env };
-  // Only the pack successfully produced by this gate supplies a HEAD to the dispatcher.
-  if (program === "bin/box") delete env.RECENSE_GATE_HEAD;
+  // Only the pack successfully produced by this gate supplies commit ids to the dispatcher.
+  if (program === "bin/box") {
+    delete env.RECENSE_GATE_HEAD;
+    delete env.RECENSE_GATE_MAIN;
+  }
   const child = spawnSync(program, args, { stdio: "inherit", env });
   if (child.error) throw child.error;
   return child.status ?? (child.signal ? 128 + constants.signals[child.signal] : 1);
@@ -367,7 +522,7 @@ function elapsed(start: number): string {
   return `${Math.floor(seconds / 60)}m${seconds % 60}s`;
 }
 
-function heavy(): number {
+function heavy(quick: boolean): number {
   const nonce = process.env.RECENSE_GATE_NONCE;
   delete process.env.RECENSE_GATE_NONCE;
   const start = Date.now();
@@ -375,12 +530,20 @@ function heavy(): number {
   let code = 1;
   let result = "green";
   try {
+    const changed = process.env.RECENSE_GATE_CHANGED;
+    if (changed !== undefined && !validSha(changed)) throw new Error("RECENSE_GATE_CHANGED must be a full commit id");
     const checkout = prepareCheckout();
-    for (const command of commandPlan("heavy", { checkout })) {
+    // Only a remote dispatch names a HEAD. In a checkout, box ran the command where the gate started.
+    if (checkout === "worktree" && process.env.RECENSE_GATE_HEAD !== undefined) {
+      throw new Error("expected a box copy, but box ran the command in this checkout");
+    }
+    const plan = commandPlan("heavy", { checkout, quick, base: changed,
+      workers: process.env.RECENSE_TEST_WORKERS });
+    for (const command of plan) {
       step = command.step;
       code = run(command);
       if (code !== 0) {
-        result = step === "install" ? "unavailable install failed" : `red ${step} ${code}`;
+        result = step === "install" ? `unavailable install failed, exit ${code}` : `red ${step} ${code}`;
         break;
       }
     }
@@ -412,20 +575,40 @@ function parseHeavyResult(line: string): HeavyResult | undefined {
 }
 
 // Forward the original bytes. Decode lines separately to authenticate exactly one heavy result.
-async function dispatch(command: Command, local: boolean): Promise<{ code: number; result?: HeavyResult }> {
+async function dispatch(command: Command, local: boolean): Promise<{ code: number; result?: HeavyResult; refusal?: string }> {
   const nonce = randomUUID();
   const prefix = `gate-heavy: ${nonce} `;
   const env = { ...process.env };
   delete env.RECENSE_GATE_HEAD;
+  delete env.RECENSE_GATE_MAIN;
+  delete env.RECENSE_GATE_CHANGED;
   delete env.RECENSE_GATE_NONCE;
   if (local) env.RECENSE_BOX = "0";
+  // A run meant for a box must not fall back to this machine, whatever box finds out after the probe.
+  else env.BOX_NO_LOCAL = "1";
   const child = spawn("bin/box", ["env", `RECENSE_GATE_NONCE=${nonce}`, ...command.argv.slice(2)], {
-    stdio: ["inherit", "pipe", "inherit"], env,
+    stdio: ["inherit", "pipe", local ? "inherit" : "pipe"], env,
   });
+  // The box says why on stderr. Its refusal line wins; when that only names box-aws's exit status, the
+  // last box-aws line holds the cause. Progress lines and the routing line are not reasons.
+  const said: { refusal?: string; aws?: string; box?: string } = {};
+  if (child.stderr) {
+    child.stderr.pipe(process.stderr, { end: false });
+    createInterface({ input: child.stderr, crlfDelay: Infinity }).on("line", (line) => {
+      const [, from, text] = /^(box-aws|box): (.+)$/.exec(line.replace(/\p{Cc}/gu, "")) ?? [];
+      if (!text) return;
+      const refusal = /^not running locally \(BOX_NO_LOCAL\): (.+)$|^(.+); not running locally$/.exec(text);
+      // A usage error ends with the usage text, which is not the reason.
+      if (from === "box-aws") said.aws = text.startsWith("usage: ") ? said.aws : reasonOnly(text);
+      else if (refusal) said.refusal = reasonOnly((refusal[1] ?? refusal[2])!);
+      else if (!text.startsWith("routing to ")) said.box = reasonOnly(text);
+    });
+  }
   let count = 0;
   let result: HeavyResult | undefined;
-  child.stdout.pipe(process.stdout, { end: false });
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const stdout = child.stdout!; // Always a pipe; a conditional stdio entry widens the type.
+  stdout.pipe(process.stdout, { end: false });
+  const lines = createInterface({ input: stdout, crlfDelay: Infinity });
   lines.on("line", (line) => {
     if (line.startsWith(prefix)) {
       count++;
@@ -439,18 +622,52 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
     });
     child.once("close", (status, signal) => resolve(status ?? (signal ? 128 + constants.signals[signal] : 1)));
   });
-  return { code, result: count === 1 ? result : undefined };
+  let refusal = said.refusal ?? said.box;
+  if (said.refusal?.startsWith("no AWS box ")) refusal = said.aws ?? said.refusal;
+  // box prints why the command did not start on the line before.
+  else if (said.refusal?.startsWith("the command did not start") && said.box) refusal = `${said.box}; ${said.refusal}`;
+  // 69 is box's refusal. A line from an earlier run of this dispatch is no verdict then, unless its stage exited 69.
+  const told = count === 1 && (code !== 69 || (result !== undefined && ownExit(result, code)));
+  return { code, result: told ? result : undefined, refusal };
 }
 
-async function checkedHeavy(command: Command, local: boolean, head?: string): Promise<Red | undefined> {
-  let attempt = await dispatch(withBoxHead(command, head), local);
-  if (!local && (!attempt.result || attempt.result.kind === "unavailable")) {
-    const reason = attempt.result?.reason ?? `exit ${attempt.code}`;
-    console.log(`gate: the box gave no result (${reason}); running the heavy checks here`);
-    local = true;
-    attempt = await dispatch(command, local);
+// The result line stands for the exit code itself: the stage, or the install, ended with it.
+function ownExit(result: HeavyResult, code: number): boolean {
+  return (result.kind === "red" && result.code === code) ||
+    (result.kind === "unavailable" && result.reason === `install failed, exit ${code}`);
+}
+
+// A lost session or a final spot reclaim ends a remote run with no result line, or after one with 75 or
+// 255 instead of the line's own exit. Exit 69 without a line is a refusal.
+function lost({ code, result }: { code: number; result?: HeavyResult }): boolean {
+  if (!result) return code !== 69;
+  return (code === 75 || code === 255) && !ownExit(result, code);
+}
+
+async function checkedHeavy(command: Command, local: boolean, head?: string, main?: string): Promise<Red | undefined> {
+  const sent = local ? command : withBoxHead(command, head, main);
+  let attempt = await dispatch(sent, local);
+  // One more run, for which box leases again. It uploads the tree again, so it is checked again.
+  if (!local && lost(attempt)) {
+    const changed = currentHead() === head ? boxSkipReason() : "HEAD moved during the run";
+    if (changed) {
+      refuse(changed, `the box gave no result (exit ${attempt.code}) and ${changed}`);
+      return red("bin/box", attempt.code || 1);
+    }
+    console.log(`gate: the box gave no result (exit ${attempt.code}); running once more on a box`);
+    attempt = await dispatch(sent, local);
+    if (lost(attempt)) {
+      refuse("the box gave no result twice", `the box gave no result twice (exit ${attempt.code}: ${attempt.refusal ?? "no reason given"})`);
+      return red("bin/box", attempt.code || 1);
+    }
   }
   if (attempt.result?.kind === "green" && attempt.code === 0) return;
+  if (!local && (!attempt.result || attempt.result.kind === "unavailable")) {
+    const said = attempt.refusal ?? "no reason given";
+    if (!attempt.result) refuse("the box refused this run", `the box refused this run (${said})`);
+    else refuse(attempt.result.reason, `the box could not set up its copy (${attempt.result.reason})`);
+    return red("bin/box", attempt.code || 1);
+  }
   if (attempt.result?.kind === "unavailable" && attempt.result.reason.startsWith("prepare: ")) return red("prepare", attempt.code || 1);
   if (attempt.result?.kind === "red") {
     if (!local || attempt.result.code === attempt.code) return attempt.result;
@@ -464,7 +681,7 @@ async function main(options: Options): Promise<number> {
     console.log(usage);
     return 0;
   }
-  if (options.mode === "heavy") return heavy();
+  if (options.mode === "heavy") return heavy(options.quick === true);
   delete process.env.RECENSE_GATE_NONCE;
   const start = Date.now();
   const mode = options.mode;
@@ -500,20 +717,45 @@ async function main(options: Options): Promise<number> {
     }
 
     let local = true;
+    let main: string | undefined;
     for (const command of commandPlan(mode, { base: changes.base, harness, workers: env.RECENSE_TEST_WORKERS })) {
       step = command.step;
       if (command === boxCheck) {
-        const code = run(command);
-        if (code === 1) continue;
-        if (code !== 0) return failed(red(step, code));
-        const skip = boxSkipReason();
-        if (skip) console.log(`gate: box skipped: ${skip}; running here`);
-        else if (head) {
-          writeHeadPack(process.cwd(), head);
-          local = false;
+        const route = boxRoute();
+        if ("refused" in route) {
+          refuse(route.refused);
+          return failed(red(step, route.code));
         }
+        if (!route.remote) {
+          console.log(`gate: running the tests here: ${route.why}`);
+          continue;
+        }
+        const skip = boxSkipReason() ?? (!head ? "HEAD has no commit" : currentHead() === head ? undefined : "HEAD moved during the run");
+        if (skip || !head) {
+          refuse(skip ?? "", `the box cannot take this tree: ${skip}`);
+          return failed(red(step, 1));
+        }
+        // A quick gate's box needs the base its Vitest selection compares with.
+        if (mode === "quick") main = changes.base;
+        else {
+          try {
+            main = mainMergeBase(process.cwd());
+          } catch (error) {
+            // check:bundle fails on the box then, so say here why it will.
+            console.error(`gate: no merge base for check:bundle: ${(error as Error).message}`);
+          }
+        }
+        try {
+          checkSentCommits(process.cwd(), head);
+          main = writeHeadPack(process.cwd(), head, main);
+        } catch (error) {
+          // bin/wt's own messages go on to say what to remove. Keep what they found.
+          refuse((error as Error).message.replace(/\. (?:bin\/wt does not|Remove).*$/s, "").replace(/\.$/, ""));
+          return failed(red(step, 1));
+        }
+        local = false;
       } else if (step === "bin/box") {
-        const failure = await checkedHeavy(command, local, local ? undefined : head);
+        const failure = await checkedHeavy(command, local, local ? undefined : head, main);
         if (failure) return failed(failure);
       } else {
         const code = run(command);

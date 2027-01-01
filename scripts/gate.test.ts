@@ -5,14 +5,16 @@ import { devNull, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { boxExcludes, boxSkipReason, canRecord, classifyCheckout, commandPlan, covers, parseArgs, validSha, writeHeadPack } from "./gate.ts";
+import { mainMergeBase } from "./check-bundle.ts";
+import { boxExcludes, boxSkipReason, canRecord, classifyCheckout, commandPlan, covers, parseArgs, validSha, refusalStep, writeHeadPack } from "./gate.ts";
 
 test("gate arguments default to full and distinguish the public and internal modes", () => {
   assert.deepEqual(parseArgs([]), { mode: "full", force: false, help: false });
   assert.deepEqual(parseArgs(["--force", "--quick"]), { mode: "quick", force: true, help: false });
   assert.deepEqual(parseArgs(["--heavy"]), { mode: "heavy", force: false, help: false });
   assert(parseArgs(["--help"]).help);
-  for (const args of [["--other"], ["quick"], ["--heavy", "--quick"]])
+  assert.deepEqual(parseArgs(["--heavy", "--quick"]), { mode: "heavy", force: false, help: false, quick: true });
+  for (const args of [["--other"], ["quick"], ["--heavy", "--force"]])
     assert.throws(() => parseArgs(args), /Usage: pnpm gate/);
 });
 
@@ -40,6 +42,16 @@ test("heavy installs before the verify steps on both fresh and previously indexe
   }
 });
 
+test("heavy uses every core on a box copy unless the caller chose, and keeps the default elsewhere", () => {
+  const workers = (checkout: "worktree" | "plain" | "snapshot", chosen?: string) =>
+    commandPlan("heavy", { checkout, workers: chosen }).filter((step) => step.argv[1] !== "install").map((step) => step.env);
+  for (const checkout of ["plain", "snapshot"] as const) {
+    assert.deepEqual(workers(checkout), Array(3).fill({ RECENSE_TEST_WORKERS: "100%" }));
+    assert.deepEqual(workers(checkout, "3"), Array(3).fill(undefined));
+  }
+  assert.deepEqual(workers("worktree"), Array(3).fill(undefined));
+});
+
 test("heavy classifies plain directories, real repositories, gitfiles and gate-owned snapshots", () => {
   const localGitDir = "/copy/.git";
   const plain = { localGitDir, dotGit: "missing", marker: "missing" } as const;
@@ -61,13 +73,15 @@ test("heavy classifies plain directories, real repositories, gitfiles and gate-o
   }
 });
 
-test("quick checks locally and falls back to all Vitest tests without a base", () => {
+test("quick keeps static here and dispatches its tests with the base Vitest compares with", () => {
   const harness = ["scripts/box.test.ts"];
   for (const base of [undefined, "abc1234"]) {
     const steps = commandPlan("quick", { base, harness });
-    assert.deepEqual(steps.map((step) => step.argv), [["pnpm", "verify:static"],
-      ["pnpm", "check:budget"], ["pnpm", "exec", "vitest", "run", ...(base ? ["--changed", base] : [])], ["pnpm", "verify:harness"]]);
-    assert.deepEqual(steps[3]?.env, { RECENSE_HARNESS: harness[0] });
+    assert.deepEqual(steps.map((step) => step.argv), [["pnpm", "verify:static"], ["pnpm", "check:budget"],
+      ["bin/box", "--check"], ["bin/box", "env", `RECENSE_HARNESS=${harness[0]}`,
+        ...(base ? [`RECENSE_GATE_CHANGED=${base}`] : []), "node", "scripts/gate.ts", "--heavy", "--quick"]]);
+    assert.deepEqual(commandPlan("heavy", { checkout: "worktree", quick: true, base }).map((step) => step.argv),
+      [["pnpm", "exec", "vitest", "run", ...(base ? [`--changed=${base}`] : [])], ["pnpm", "verify:harness"]]);
   }
 });
 
@@ -136,14 +150,21 @@ echo "$* $RECENSE_HARNESS" >> steps
 if [ "$1" = "$FAIL" ]; then printf '%s' "$PARTIAL_OUTPUT"; exit 41; fi
 if [ "$1" = "$DIRTY_STEP" ]; then : > dirty; fi
 if [ "$1" = "$MOVE_STEP" ]; then : > moved; fi
+if [ "$1" = "$COMMIT_STEP" ]; then git -c user.name=Fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit -q --allow-empty -m moved; fi
 if [ "$1" = "$TREE_STEP" ]; then : > changed-tree; fi
 if [ "\${RECENSE_GATE_NONCE+x}" = x ]; then exit 56; fi
 `, { mode: 0o755 });
+  if (!realGit) {
+    symlinkSync(process.execPath, join(bin, "node"));
+    symlinkSync("/usr/bin/env", join(bin, "env"));
+    symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(cwd, "scripts"), "dir");
+    writeFileSync(join(bin, "box"), '#!/bin/sh\nif [ "$1" = --check ]; then exit 1; fi\nexec "$@"\n', { mode: 0o755 });
+  }
   const env = {
     ...(realGit ? {
       PATH: [bin, process.env.PATH].join(delimiter), HOME: cwd,
       GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_CEILING_DIRECTORIES: tmpdir(),
-    } : { PATH: bin }),
+    } : { PATH: bin, HOME: cwd }),
     ...(process.env.NODE_COMPILE_CACHE === undefined ? {} : { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE }),
   };
   const gitBytes = (...args: string[]) => execFileSync("git", args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -176,7 +197,7 @@ test("quick writes a receipt, uses it on a clean tree and ignores it when forced
   const first = gate.run(["--quick"]);
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout.trimEnd(), /gate: green quick 1111111 in \d+m\d+s$/);
-  assert.deepEqual(gate.steps(), ["verify:static ", "check:budget ", `exec vitest run --changed ${head} `,
+  assert.deepEqual(gate.steps(), ["verify:static ", "check:budget ", `exec vitest run --changed=${head} bin/lib/wt/hygiene.test.ts,scripts/polling-waits.test.ts`,
     "verify:harness bin/lib/wt/hygiene.test.ts,scripts/polling-waits.test.ts"]);
   const cached = JSON.parse(readFileSync(gate.receiptPath, "utf8"));
   assert(covers(cached, before, "quick", false, cached.harness, head));
@@ -192,9 +213,6 @@ test("quick writes a receipt, uses it on a clean tree and ignores it when forced
 test("the full gate dispatches heavy once and a scoped receipt cannot satisfy a request for all files", (t) => {
   const gate = fixture(t);
   const bin = join(gate.cwd, "bin");
-  symlinkSync(process.execPath, join(bin, "node"));
-  symlinkSync("/usr/bin/env", join(bin, "env"));
-  symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(gate.cwd, "scripts"), "dir");
   writeFileSync(join(bin, "box"), `#!/bin/sh
 if [ "$1" = --check ]; then exit 1; fi
 echo dispatched >> boxes
@@ -266,7 +284,7 @@ for (const format of ["sha1", "sha256"] as const) {
   test(`heavy restores the exact ${format} HEAD and tree, and keeps HEAD as the index on each run`, (t) => {
     const { source, parent, id } = committedFixture(t, format);
     const index = readFileSync(join(source.cwd, ".git/index"));
-    const real = source.run(["--heavy"], { RECENSE_GATE_HEAD: "irrelevant" });
+    const real = source.run(["--heavy"]);
     assert.equal(real.status, 0, real.stderr);
     assert.deepEqual(readFileSync(join(source.cwd, ".git/index")), index);
     assert(!existsSync(join(source.cwd, ".gate")));
@@ -310,6 +328,131 @@ for (const format of ["sha1", "sha256"] as const) {
     assert.deepEqual(copy.steps().map((row) => row.trim()), [...withInstall, ...withInstall]);
   });
 }
+
+test("a box copy finds the same merge base with main as the checkout it came from, also on a rerun", (t) => {
+  const source = fixture(t, { realGit: true });
+  const git = (...args: string[]) => source.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "-c", "commit.gpgsign=false", ...args).trim();
+  const commit = (name: string) => {
+    writeFileSync(join(source.cwd, name), `${name}\n`);
+    git("add", name);
+    git("commit", "-qm", name);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(source.cwd, ".git/info/exclude"), "/.gate/\n/bin/\nsteps\nstdout\nstderr\n");
+  const old = commit("base-file");
+  git("checkout", "-qb", "topic");
+  commit("topic-file");
+  git("checkout", "-q", "main");
+  const merged = commit("main-file");
+  git("checkout", "-q", "topic");
+  git("merge", "-q", "--no-ff", "-m", "merge main", "main");
+  git("checkout", "-q", "main");
+  commit("later-main-file");
+  git("checkout", "-q", "topic");
+  const head = commit("after-merge");
+  const base = mainMergeBase(source.cwd);
+  assert.equal(base, merged);
+  writeHeadPack(source.cwd, head, base);
+  const copy = fixture(t, { realGit: true });
+  cpSync(source.cwd, copy.cwd, { recursive: true, filter: (path) => basename(path) !== ".git" });
+  for (const run of ["first", "second"]) {
+    const result = copy.run(["--heavy"], { RECENSE_GATE_HEAD: head, RECENSE_GATE_MAIN: base });
+    assert.equal(result.status, 0, `${run}: ${result.stderr}`);
+    assert.equal(copy.git("rev-parse", "HEAD").trim(), head);
+    assert.equal(copy.git("rev-parse", "origin/main").trim(), base);
+    assert.equal(mainMergeBase(copy.cwd), base);
+    assert.equal(copy.git("show", `${base}:main-file`), "main-file\n");
+    // Nothing older than the boundary, and nothing main gained since, leaves the source.
+    assert.throws(() => copy.git("cat-file", "-e", `${old}^{tree}`));
+    assert.throws(() => copy.git("cat-file", "-e", git("rev-parse", "main")));
+  }
+});
+
+test("the pack takes a base only when HEAD builds on it and main already holds it", (t) => {
+  const gate = dispatcherFixture(t);
+  const head = gate.git("rev-parse", "HEAD").trim(), parent = gate.git("rev-parse", "HEAD~1").trim();
+  const side = gate.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
+    "commit-tree", "-p", parent, "-m", "side", `${parent}^{tree}`).trim();
+  assert.equal(writeHeadPack(gate.cwd, head, parent), undefined, "no main ref");
+  gate.git("update-ref", "refs/heads/main", head);
+  assert.equal(writeHeadPack(gate.cwd, head, parent), parent);
+  gate.git("update-ref", "refs/heads/main", side);
+  assert.equal(writeHeadPack(gate.cwd, head, side), undefined, "main holds it and HEAD does not build on it");
+  gate.git("update-ref", "refs/heads/main", head);
+  gate.git("update-ref", "refs/remotes/origin/main", parent);
+  assert.equal(writeHeadPack(gate.cwd, head, parent), parent);
+  assert.equal(writeHeadPack(gate.cwd, head, head), undefined, "only local main holds it");
+});
+
+test("nothing is packed for commits that a push would refuse", (t) => {
+  const email = ["someone", "private.invalid-host.io"].join("@");
+  const commit = (gate: ReturnType<typeof dispatcherFixture>) => gate.git("-c", "user.name=Someone", "-c", `user.email=${email}`,
+    "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "other");
+  for (const [spoil, reason] of [
+    [commit, "author email"],
+    // The repository's own identity would exempt the same address from the check.
+    [(gate) => { commit(gate); gate.git("config", "user.email", email); }, "a git identity with local scope is set"],
+    [(gate) => { gate.git("replace", "HEAD~1", "HEAD~2"); }, "Found replace refs"],
+    [(gate) => { rmSync(join(gate.cwd, ".private-terms")); }, "private terms list required"],
+  ] as [(gate: ReturnType<typeof dispatcherFixture>) => void, string][]) {
+    const gate = dispatcherFixture(t);
+    gate.git("update-ref", "refs/heads/main", "HEAD");
+    gate.git("checkout", "-qb", "topic");
+    spoil(gate);
+    const result = gate.run(["--force"]);
+    assert.equal(result.status, 1, `${reason}: ${result.stderr}`);
+    assert(result.stderr.includes(reason), result.stderr);
+    assert(result.stderr.includes("No tests run here"), result.stderr);
+    assert(!result.stderr.includes(".."), result.stderr);
+    assert(result.stderr.includes("; run <main>/bin/wt notify blocked and report this reason. No tests run here\n"), result.stderr);
+    assert.doesNotMatch(result.stderr, /Remove |remove |global git config/);
+    if (reason === "author email") {
+      const line = "gate: check:public refuses commits that would go to a box; run <main>/bin/wt notify blocked and report this reason. No tests run here\n";
+      assert(result.stderr.includes(line), result.stderr);
+      assert(result.stderr.indexOf(reason) < result.stderr.indexOf(line), result.stderr);
+    }
+    assert.deepEqual(dispatched(gate), []);
+    assert(!existsSync(join(gate.cwd, ".gate/head.pack")));
+  }
+});
+
+test("a HEAD that moves during the static checks is not sent", (t) => {
+  const gate = dispatcherFixture(t);
+  const result = gate.run(["--force"], { COMMIT_STEP: "verify:static" });
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes("gate: the box cannot take this tree: HEAD moved during the run; rerun the gate at the new head. No tests run here\n"), result.stderr);
+  assert.deepEqual(dispatched(gate), []);
+});
+
+test("a quick gate whose base main does not hold sends HEAD alone", (t) => {
+  const gate = dispatcherFixture(t);
+  const head = gate.git("rev-parse", "HEAD").trim();
+  gate.git("update-ref", "refs/remotes/origin/main", gate.git("rev-parse", "HEAD~1").trim());
+  const sent = gate.run(["--quick", "--force"], { RECENSE_GATE_BASE: head, RECENSE_HARNESS: "all" });
+  assert.equal(sent.status, 0, sent.stderr);
+  const argv = readFileSync(join(gate.cwd, ".wt/box-argv"), "utf8");
+  assert(argv.includes(`RECENSE_GATE_HEAD=${head}\n`));
+  assert.doesNotMatch(argv, /RECENSE_GATE_(MAIN|CHANGED)=/);
+});
+
+test("heavy refuses a Vitest base that is not a commit id before any stage", (t) => {
+  const gate = fixture(t);
+  const result = gate.run(["--heavy", "--quick"], { RECENSE_GATE_CHANGED: "--reporter=verbose" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /RECENSE_GATE_CHANGED must be a full commit id/);
+  assert(!existsSync(join(gate.cwd, "steps")));
+});
+
+test("a box copy refuses a main that is not a commit id before any stage", (t) => {
+  const { copy, env } = copiedFixture(t);
+  const result = copy.run(["--heavy"], { ...env, RECENSE_GATE_MAIN: "--all" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /RECENSE_GATE_MAIN must be a full commit id/);
+  assert(!existsSync(join(copy.cwd, "steps")));
+  assert(!existsSync(join(copy.cwd, ".git")));
+});
 
 test("a box copy stops before install for a missing or invalid id, unusable pack or absent commit", (t) => {
   const copy = fixture(t, { realGit: true });
@@ -375,21 +518,26 @@ test("help and invalid arguments have distinct channels and exit codes", (t) => 
   assert.match(invalid.stderr, /Usage:/);
 });
 
-const fixtureExcludes = "bin steps stdout stderr .git .wt scripts dist node_modules .env .env.local /.claude/settings.local.json /root-cache";
-const recipe = `BOX_UPLOAD=""\nBOX_SYNC_EXCLUDE="${fixtureExcludes}"\n`;
+const fixtureExcludes = "bin steps stdout stderr .git .wt scripts dist node_modules .env .env.local /.claude/settings.local.json .private-terms /root-cache";
+const recipe = `BOX_UPLOAD=""\nBOX_GIT_REFS=""\nBOX_SYNC_EXCLUDE="${fixtureExcludes}"\n`;
 
 function dispatcherFixture(t: TestContext, boxRecipe = recipe) {
   const { source } = committedFixture(t, "sha1");
   source.git("restore", "nested/file");
   rmSync(join(source.cwd, "new"));
   writeFileSync(join(source.cwd, ".box.conf"), boxRecipe);
-  writeFileSync(join(source.cwd, ".gitignore"), "/.gate/\n/.wt/\nbin/\nscripts\nsteps\nstdout\nstderr\ndist/\n*.local-only\n.env\n.env.local\nsettings.local.json\n");
+  writeFileSync(join(source.cwd, ".gitignore"), "/.gate/\n/.wt/\nbin/\nscripts\nsteps\nstdout\nstderr\ndist/\n*.local-only\n.env\n.env.local\nsettings.local.json\n.private-terms\n");
   source.git("add", ".gitignore", ".box.conf");
   source.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "box recipe");
   mkdirSync(join(source.cwd, ".wt"));
+  // A dispatch needs the list a push needs. This one is the fixture's own.
+  writeFileSync(join(source.cwd, ".private-terms"), "synthetic-private-term\n");
   symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(source.cwd, "scripts"), "dir");
   writeFileSync(join(source.cwd, "bin/box"), `#!/bin/sh
 if [ "$1" = --check ]; then echo probe >> steps; exit "\${PROBE:-0}"; fi
+if [ "$1" = status ]; then
+  echo "profile:  boxes (\${PROFILE:-present})"; echo "routing:  \${ROUTING:-REMOTE (AWS box leased per run)}"; exit 0
+fi
 for arg do
   case "$arg" in RECENSE_GATE_NONCE=*) nonce=\${arg#*=};; esac
 done
@@ -400,16 +548,48 @@ if [ "$RECENSE_BOX" = 0 ]; then
   exec "$@"
 fi
 echo "remote $nonce" >> .wt/dispatch
+if [ -n "$DIRTY" ]; then echo "written during the run" > during-run; fi
+if [ -n "$MOVE" ]; then git -c user.name=Fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit -q --allow-empty -m moved; fi
 printf '%s\\n' "$@" > .wt/box-argv
+if [ -n "$ONCE" ] && [ -f .wt/once ]; then REPLY=; fi
+if [ -n "$ONCE" ]; then : > .wt/once; fi
 case "$REPLY" in
+  refused) echo "box-aws: started i-synthetic (test), waiting for SSH" >&2
+    echo "box-aws: the account is at its box limit" >&2
+    echo "box: no AWS box (box-aws exit 69); not running locally" >&2; exit 69;;
+  setup) echo "box-aws: started i-synthetic (test), waiting for SSH" >&2
+    echo "box: routing to 192.0.2.1 — env synthetic command" >&2
+    echo "box: mise install failed" >&2
+    echo "box: the command did not start on i-synthetic; not running locally" >&2; exit 69;;
+  blocked) echo "box: invalid config/recipe: synthetic; not running locally" >&2; exit 69;;
+  no-local) echo "box: not running locally (BOX_NO_LOCAL): the box stayed silent; start the box or fix the connection" >&2; exit 69;;
+  budget) echo "box-aws: AWS refused run-instances: UnauthorizedOperation: the budget stop is active; lift it from the other account (a readme)" >&2
+    echo "box: no AWS box (box-aws exit 69); not running locally" >&2; exit 69;;
+  reclaimed) echo "box: spot box was reclaimed, run again" >&2; exit 75;;
   missing) exit 0;;
   forged) echo "gate-heavy: wrong-nonce green"; exit 0;;
   duplicate) echo "gate-heavy: $nonce green"; echo "gate-heavy: $nonce green"; exit 0;;
   unavailable) echo "gate-heavy: $nonce unavailable install failed"; exit 0;;
+  green-lost) echo "gate-heavy: $nonce green"; exit 255;;
+  red-reclaimed) echo "gate-heavy: $nonce red verify:test 143"; exit 75;;
+  green-refused|red-refused)
+    if [ "$REPLY" = green-refused ]; then echo "gate-heavy: $nonce green"; else echo "gate-heavy: $nonce red verify:test 143"; fi
+    echo "box-aws: the account is at its box limit" >&2
+    echo "box: no AWS box (box-aws exit 69); not running locally" >&2; exit 69;;
+  red-69) echo "gate-heavy: $nonce red verify:build 69"; exit 69;;
+  install-69) echo "gate-heavy: $nonce unavailable install failed, exit 69"; exit 69;;
+  install-255) echo "gate-heavy: $nonce unavailable install failed, exit 255"; exit 255;;
   inconsistent) echo "gate-heavy: $nonce green"; exit 23;;
 esac
+echo "\${BOX_NO_LOCAL:-unset}" >> .wt/no-local
 if [ -n "$BOX_COPY" ]; then
   cp .gate/head.pack "$BOX_COPY/.gate/head.pack" && cd "$BOX_COPY" || exit 1
+elif [ -z "$RAN_HERE" ]; then
+  # The stub runs the command in the checkout, so it drops the ids a box copy would read.
+  for arg do
+    shift
+    case "$arg" in RECENSE_GATE_HEAD=*|RECENSE_GATE_MAIN=*) ;; *) set -- "$@" "$arg";; esac
+  done
 fi
 "$@" || :
 `, { mode: 0o755 });
@@ -435,6 +615,71 @@ test("a failed box probe is red and a successful probe sends the checked HEAD on
   assert(existsSync(gate.receiptPath));
 });
 
+test("the gate sends the box the merge base with main beside HEAD", (t) => {
+  const gate = dispatcherFixture(t);
+  const main = gate.git("rev-parse", "HEAD~1").trim();
+  gate.git("update-ref", "refs/remotes/origin/main", main);
+  const sent = gate.run(["--force"], { RECENSE_GATE_MAIN: "stale" });
+  assert.equal(sent.status, 0, sent.stderr);
+  const argv = readFileSync(join(gate.cwd, ".wt/box-argv"), "utf8").split("\n");
+  assert(argv.includes(`RECENSE_GATE_MAIN=${main}`), argv.join(" "));
+});
+
+test("the quick gate sends its tests to the box with the base they compare with, and stops on their failure", (t) => {
+  const gate = dispatcherFixture(t);
+  const base = gate.git("rev-parse", "HEAD~1").trim();
+  gate.git("update-ref", "refs/remotes/origin/main", base);
+  const sent = gate.run(["--quick", "--force"], { RECENSE_HARNESS: "all", RECENSE_GATE_CHANGED: "stale" });
+  assert.equal(sent.status, 0, sent.stderr);
+  const argv = readFileSync(join(gate.cwd, ".wt/box-argv"), "utf8").trimEnd().split("\n");
+  assert.deepEqual(argv.toSpliced(1, 1), ["env", `RECENSE_GATE_HEAD=${gate.git("rev-parse", "HEAD").trim()}`,
+    `RECENSE_GATE_MAIN=${base}`, "RECENSE_HARNESS=all", `RECENSE_GATE_CHANGED=${base}`,
+    "node", "scripts/gate.ts", "--heavy", "--quick"]);
+  assert(existsSync(join(gate.cwd, ".gate/head.pack")));
+  assert.deepEqual(gate.steps().map((row) => row.split(" ").slice(0, 2).join(" ")),
+    ["verify:static all", "check:budget all", "probe", "exec vitest", "verify:harness all"]);
+  const failed = gate.run(["--quick", "--force"], { FAIL: "exec", RECENSE_HARNESS: "all" });
+  assert.equal(failed.status, 41);
+  assert.match(failed.stderr, /gate: red quick at vitest \(exit 41\)/);
+  assert(!failed.stdout.includes("running the heavy checks here"));
+});
+
+const dispatched = (gate: { cwd: string }) => existsSync(join(gate.cwd, ".wt/dispatch"))
+  ? readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8").trim().split("\n") : [];
+
+function assertNoTests(gate: ReturnType<typeof dispatcherFixture>) {
+  assert(!gate.steps().some((step) => /^(verify:test|verify:build|verify:harness|exec vitest)/.test(step)));
+  assert(!existsSync(gate.receiptPath));
+}
+
+// A device whose box is set up has this file; the fixtures' own HOME has none.
+function boxConfig(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "recense-gate-config-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "box"));
+  writeFileSync(join(dir, "box/recense.conf"), "");
+  return { XDG_CONFIG_HOME: dir };
+}
+
+test("a box that refuses the run makes both gates red with its reason and runs no tests here", (t) => {
+  for (const args of [["--force"], ["--quick", "--force"]]) {
+    for (const [reply, reason] of [["refused", "the account is at its box limit"], ["blocked", "invalid config/recipe: synthetic"],
+      ["setup", "mise install failed; the command did not start on i-synthetic"],
+      ["no-local", "the box stayed silent"],
+      ["budget", "AWS refused run-instances: UnauthorizedOperation: the budget stop is active"]] as const) {
+      const gate = dispatcherFixture(t);
+      const result = gate.run(args, { REPLY: reply });
+      assert.equal(result.status, 69, result.stderr);
+      assert(result.stderr.includes(`gate: the box refused this run (${reason}); rerun the gate once later; if it happens again, run <main>/bin/wt notify blocked and report this reason. No tests run here\n`), result.stderr);
+      assert.match(result.stderr, /gate: red (full|quick) at bin\/box \(exit 69\)/);
+      assert.match(result.stderr, /^box: .*not running locally/m, "the box's own lines still show");
+      assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\n$/);
+      assert(!gate.steps().some((step) => /^(verify:test|verify:build|verify:harness|exec vitest)/.test(step)));
+      assert(!existsSync(gate.receiptPath));
+    }
+  }
+});
+
 test("a dispatcher swallowing a real failing stage's exit still gives a red gate and invalidates the receipt", (t) => {
   const gate = dispatcherFixture(t);
   assert.equal(gate.run([]).status, 0);
@@ -447,21 +692,180 @@ test("a dispatcher swallowing a real failing stage's exit still gives a red gate
   assert(!existsSync(gate.receiptPath));
 });
 
-for (const reply of ["missing", "forged", "duplicate", "unavailable"]) {
-  test(`${reply} box result reruns heavy locally with a fresh nonce`, (t) => {
-    const gate = dispatcherFixture(t);
-    const result = gate.run([], { REPLY: reply });
-    assert.equal(result.status, 0, result.stderr);
-    const reason = reply === "unavailable" ? "install failed" : "exit 0";
-    assert(result.stdout.includes(`gate: the box gave no result (${reason}); running the heavy checks here`));
-    const attempts = readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8").trim().split("\n");
-    assert.equal(attempts.length, 2);
-    assert.match(attempts[0]!, /^remote [a-f0-9-]+$/);
-    assert.match(attempts[1]!, /^local [a-f0-9-]+$/);
-    assert.notEqual(attempts[0]!.split(" ")[1], attempts[1]!.split(" ")[1]);
-    assert(existsSync(gate.receiptPath));
+for (const [reply, exit, status] of [["missing", 0, 1], ["forged", 0, 1], ["duplicate", 0, 1], ["reclaimed", 75, 75],
+  ["green-lost", 255, 255], ["red-reclaimed", 75, 75]] as const) {
+  test(`${reply} box result runs once more on a box, then is red in both gates`, (t) => {
+    for (const args of [["--force"], ["--quick", "--force"]]) {
+      const gate = dispatcherFixture(t);
+      const result = gate.run(args, { REPLY: reply });
+      assert.equal(result.status, status, result.stderr);
+      assert(result.stdout.includes(`gate: the box gave no result (exit ${exit}); running once more on a box\n`), result.stdout);
+      assert(result.stderr.includes(`gate: the box gave no result twice (exit ${exit}: `), result.stderr);
+      assert(result.stderr.includes("); rerun the gate once later; if it happens again, run <main>/bin/wt notify blocked and report this reason. No tests run here\n"));
+      const attempts = dispatched(gate);
+      assert.equal(attempts.length, 2);
+      assert(attempts.every((row) => row.startsWith("remote ")));
+      assert.notEqual(attempts[0], attempts[1]);
+      assertNoTests(gate);
+    }
   });
 }
+
+test("a refusal after an earlier result line is a refusal, unless the line's own stage exited 69", (t) => {
+  for (const reply of ["green-refused", "red-refused"]) {
+    const gate = dispatcherFixture(t);
+    const result = gate.run(["--force"], { REPLY: reply });
+    assert.equal(result.status, 69, result.stderr);
+    assert(result.stderr.includes("gate: the box refused this run (the account is at its box limit); rerun the gate once later; if it happens again, run <main>/bin/wt notify blocked and report this reason. No tests run here\n"), result.stderr);
+    assert.match(result.stderr, /gate: red full at bin\/box \(exit 69\)/);
+    assert.equal(dispatched(gate).length, 1);
+    assert(!existsSync(gate.receiptPath));
+  }
+  const stage = dispatcherFixture(t).run(["--force"], { REPLY: "red-69" });
+  assert.match(stage.stderr, /gate: red full at verify:build \(exit 69\)/);
+  const install = dispatcherFixture(t).run(["--force"], { REPLY: "install-69" });
+  assert.equal(install.status, 69, install.stderr);
+  assert(install.stderr.includes("gate: the box could not set up its copy (install failed, exit 69); "), install.stderr);
+  // 255 and 75 also end a lost session. With the install's own line they are the install's.
+  const gate = dispatcherFixture(t);
+  const failed = gate.run(["--force"], { REPLY: "install-255" });
+  assert.equal(failed.status, 255, failed.stderr);
+  assert(failed.stderr.includes("gate: the box could not set up its copy (install failed, exit 255); "), failed.stderr);
+  assert.equal(dispatched(gate).length, 1);
+});
+
+test("a dispatch meant for a box never counts a run in this checkout", (t) => {
+  const gate = dispatcherFixture(t);
+  const result = gate.run(["--force"], { RAN_HERE: "1" });
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes("expected a box copy, but box ran the command in this checkout"), result.stderr);
+  assert.equal(readFileSync(join(gate.cwd, ".wt/no-local"), "utf8"), "1\n");
+  assertNoTests(gate);
+});
+
+test("a tree that changes during the first run is not sent a second time", (t) => {
+  const gate = dispatcherFixture(t);
+  const result = gate.run(["--force"], { REPLY: "missing", DIRTY: "1" });
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes("gate: the box gave no result (exit 0) and the tree has uncommitted changes; commit your own changes; for any other, run <main>/bin/wt notify blocked and report this reason. No tests run here\n"), result.stderr);
+  assert.equal(dispatched(gate).length, 1);
+  assertNoTests(gate);
+});
+
+test("a HEAD that moves during the first run is not sent a second time", (t) => {
+  const gate = dispatcherFixture(t);
+  const result = gate.run(["--force"], { REPLY: "missing", MOVE: "1" });
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes("gate: the box gave no result (exit 0) and HEAD moved during the run; rerun the gate at the new head. No tests run here\n"), result.stderr);
+  assert.equal(dispatched(gate).length, 1);
+  assertNoTests(gate);
+});
+
+test("a second run on a box that gives its result counts", (t) => {
+  const gate = dispatcherFixture(t);
+  const result = gate.run([], { REPLY: "reclaimed", ONCE: "1" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(dispatched(gate).length, 2);
+  assert(existsSync(gate.receiptPath));
+});
+
+test("a box that cannot set up its copy makes both gates red with its reason", (t) => {
+  for (const args of [["--force"], ["--quick", "--force"]]) {
+    const gate = dispatcherFixture(t);
+    const result = gate.run(args, { REPLY: "unavailable" });
+    assert.equal(result.status, 1, result.stderr);
+    assert(result.stderr.includes("gate: the box could not set up its copy (install failed); fix what your own change broke, else run <main>/bin/wt notify blocked and report this reason. No tests run here\n"), result.stderr);
+    assert.equal(dispatched(gate).length, 1);
+    assertNoTests(gate);
+  }
+});
+
+test("a box copy without the pack names the device setting that sends it", (t) => {
+  const gate = dispatcherFixture(t);
+  const copy = fixture(t, { realGit: true });
+  cpSync(gate.cwd, copy.cwd, { recursive: true, filter: (path) => !/\/(\.git|\.gate|scripts)(\/|$)/.test(path) });
+  symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(copy.cwd, "scripts"), "dir");
+  mkdirSync(join(copy.cwd, ".gate"));
+  // The stub copies the pack to the box; a directory in its place stands for a device that never sent it.
+  mkdirSync(join(copy.cwd, ".gate/head.pack"));
+  writeFileSync(join(gate.cwd, "bin/box"), readFileSync(join(gate.cwd, "bin/box"), "utf8")
+    .replace('cp .gate/head.pack "$BOX_COPY/.gate/head.pack" && ', ""));
+  gate.git("add", "-f", "bin/box");
+  gate.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "stub");
+  const result = gate.run(["--force"], { BOX_COPY: copy.cwd });
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes('.gate/head.pack must be a regular file); run <main>/bin/wt notify blocked and report this reason, with the note that the device\'s recense.conf may lack BOX_SYNC_KEEP_IGNORED=".gate/head.pack". No tests run here\n'), result.stderr);
+});
+
+test("a device with a box set up never runs the tests here, unless the owner's switch says so", (t) => {
+  const gate = dispatcherFixture(t);
+  const config = boxConfig(t);
+  for (const [env, reason] of [
+    [{ PROBE: "1", RECENSE_BOX: "0" }, "RECENSE_BOX=0 turns the box off"],
+    [{ PROBE: "1" }, "box is not on PATH"],
+    [{ ROUTING: "LOCAL (recense not enabled on this machine (run box up))" },
+      "box would not use a box: recense not enabled on this machine"],
+    [{ ROUTING: "BLOCKED (rsync missing)" }, "box would not use a box: rsync missing"],
+  ] as const) {
+    for (const args of [["--force"], ["--quick", "--force"]]) {
+      const result = gate.run(args, { ...config, ...env });
+      assert.equal(result.status, 69, result.stderr);
+      assert(result.stderr.includes(`gate: ${reason}; run <main>/bin/wt notify blocked and report this reason. No tests run here\n`), result.stderr);
+      assert.deepEqual(dispatched(gate), []);
+      assertNoTests(gate);
+    }
+  }
+  writeFileSync(join(gate.cwd, "new-file"), "local change\n");
+  const owner = gate.run(["--force"], { ...config, RECENSE_GATE_LOCAL: "1", ROUTING: "BLOCKED (rsync missing)" });
+  assert.equal(owner.status, 0, owner.stderr);
+  assert(owner.stdout.includes("gate: running the tests here: RECENSE_GATE_LOCAL=1\n"));
+  assert.match(dispatched(gate).join("\n"), /^local \S+$/);
+});
+
+test("a device without a box config or without an AWS profile runs the tests here and says why", (t) => {
+  const noProfile = "this device has no AWS profile boxes";
+  for (const [env, why] of [
+    [{ PROBE: "1" }, "this device has no recense box config"],
+    [{ PROFILE: "missing", ROUTING: "LOCAL (no AWS profile boxes)" }, noProfile],
+    [{ PROFILE: "missing", ROUTING: "LOCAL (recense not enabled on this machine (run box up))" }, noProfile],
+  ] as const) {
+    const gate = dispatcherFixture(t);
+    writeFileSync(join(gate.cwd, "bin/aws"), "#!/bin/sh\n", { mode: 0o755 });
+    const result = gate.run([], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert(result.stdout.includes(`gate: running the tests here: ${why}\n`), result.stdout);
+    assert.match(dispatched(gate).join("\n"), /^local \S+$/);
+    assert(!existsSync(join(gate.cwd, ".gate")));
+  }
+});
+
+test("a missing aws command or a device that forbids local runs is not read as no AWS profile", (t) => {
+  const gate = dispatcherFixture(t);
+  // Only the tools the gate needs before the refusal, and no aws.
+  const tools = mkdtempSync(join(tmpdir(), "recense-gate-tools-"));
+  t.after(() => rmSync(tools, { recursive: true, force: true }));
+  for (const tool of ["git", "sh"]) {
+    symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(tools, tool));
+  }
+  const broken = mkdtempSync(join(tmpdir(), "recense-gate-aws-"));
+  t.after(() => rmSync(broken, { recursive: true, force: true }));
+  writeFileSync(join(broken, "aws"), '#!/bin/sh\n[ "$AWS_REPLY" = fails ] && exit 255\necho boxes\n', { mode: 0o755 });
+  const withAws = { PATH: [broken, join(gate.cwd, "bin"), process.env.PATH].join(delimiter), PROFILE: "missing",
+    ROUTING: "LOCAL (no AWS profile boxes)" };
+  for (const [env, reason] of [
+    [{ ...withAws, AWS_REPLY: "fails" }, "the aws command fails"],
+    [withAws, "box cannot read the AWS profile boxes"],
+    [{ PATH: [join(gate.cwd, "bin"), tools].join(delimiter), PROFILE: "missing", ROUTING: "LOCAL (no AWS profile boxes)" },
+      "the aws command is not on PATH"],
+    [{ PROFILE: "missing", ROUTING: "BLOCKED (no AWS profile boxes; BOX_NO_LOCAL)" },
+      "box would not use a box: no AWS profile boxes; BOX_NO_LOCAL"],
+  ] as const) {
+    const result = gate.run(["--force"], env);
+    assert.equal(result.status, 69, result.stderr);
+    assert(result.stderr.includes(`gate: ${reason}; run <main>/bin/wt notify blocked and report this reason. No tests run here\n`), result.stderr);
+    assert.deepEqual(dispatched(gate), []);
+  }
+});
 
 test("green requires a matching result and zero exit, including on the local path", (t) => {
   const gate = dispatcherFixture(t);
@@ -476,11 +880,15 @@ test("green requires a matching result and zero exit, including on the local pat
 test("the recipe resets uploads and gives rsync literal component names or root-anchored excludes", () => {
   const actual = boxExcludes(readFileSync(new URL("../.box.conf", import.meta.url), "utf8"));
   assert.deepEqual(actual, new Set(["node_modules", ".git", ".wt", ".tsbuild", "dist", "coverage", ".env", ".env.local",
-    ".mcp.json", ".private-terms", ".sync-counterpart-path", "/.claude/settings.local.json"]));
+    ".mcp.json", ".private-terms", ".sync-counterpart-path", "/.claude/settings.local.json", ".cc-writes",
+    "/.claude/scheduled_tasks.lock", "/.claude/worktrees/", "/apps/web/.claude/", "/.ovis/", "/.pnpm-store/",
+    "/.superpowers/", "/spikes/"]));
   assert.deepEqual(boxExcludes(" \t\n\t # comment ends in a backslash \\\n" + recipe), new Set(fixtureExcludes.split(" ")));
   for (const bad of ["nested/file", "*.log", "name?", "name[1]", "..", "two\u00a0names", "/a/*", "/a/../b", "/a/\uFFFD"])
-    assert.throws(() => boxExcludes(`BOX_UPLOAD=""\nBOX_SYNC_EXCLUDE="${bad}"`), /plain names or literal root-anchored paths/);
-  assert.throws(() => boxExcludes('BOX_UPLOAD=""'), /missing BOX_SYNC_EXCLUDE/);
+    assert.throws(() => boxExcludes(`BOX_UPLOAD=""\nBOX_GIT_REFS=""\nBOX_SYNC_EXCLUDE="${bad}"`), /plain names or literal root-anchored paths/);
+  assert.throws(() => boxExcludes('BOX_UPLOAD=""\nBOX_GIT_REFS=""'), /missing BOX_SYNC_EXCLUDE/);
+  assert.throws(() => boxExcludes('BOX_UPLOAD=""\nBOX_SYNC_EXCLUDE="dist"'), /missing BOX_GIT_REFS=""/);
+  assert.throws(() => boxExcludes('BOX_UPLOAD=""\nBOX_GIT_REFS="HEAD"'), /line 2 must set BOX_GIT_REFS=""/);
 });
 
 test("every non-comment recipe line must be a unique literal assignment to an allowed name", () => {
@@ -488,25 +896,26 @@ test("every non-comment recipe line must be a unique literal assignment to an al
     "declare BOX_UPLOAD=x", 'export BOX_UPLOAD=""', 'BOX_BOOTSTRAP="$other"', "BOX_APT='git'",
     'BOX_APT="git"\r', 'BOX_APT="git\trs"', 'BOX_APT="git\\rs"', 'BOX_APT="`other`"', 'BOX_APT="git" ',
     'BOX_SYNC_EXCLUDE="dist" && false', 'BOX_SYNC_EXCLUDE="/a/$other"']) {
-    assert.throws(() => boxExcludes(recipe + line), /\.box\.conf line 3 is not a comment or a NAME="literal" line/);
+    assert.throws(() => boxExcludes(recipe + line), /\.box\.conf line 4 is not a comment or a NAME="literal" line/);
   }
   assert.throws(() => boxExcludes(recipe + 'OTHER="value"'),
-    /\.box\.conf line 3 uses OTHER\. Allowed names are BOX_APT, BOX_BOOTSTRAP, BOX_UPLOAD, BOX_SYNC_EXCLUDE/);
+    /\.box\.conf line 4 uses OTHER\. Allowed names are BOX_APT, BOX_BOOTSTRAP, BOX_UPLOAD, BOX_SYNC_EXCLUDE, BOX_GIT_REFS/);
   for (const name of ["BOX_APT", "BOX_BOOTSTRAP", "BOX_UPLOAD", "BOX_SYNC_EXCLUDE"]) {
     assert.throws(() => boxExcludes(`${name}=""\n${name}=""`), { message: `.box.conf line 2 repeats ${name}` });
   }
   assert.throws(() => boxExcludes(recipe.replaceAll("\n", "\r\n")), /\.box\.conf line 1 /);
 });
 
-function assertRunsHere(gate: ReturnType<typeof dispatcherFixture>, reason: string) {
+function assertRefusesTree(gate: ReturnType<typeof dispatcherFixture>, reason: string, fix: string) {
   const result = gate.run(["--force"]);
-  assert.equal(result.status, 0, result.stderr);
-  assert(result.stdout.includes(`gate: box skipped: ${reason}; running here`), result.stdout);
-  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^local \S+\n$/);
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes(`gate: the box cannot take this tree: ${reason}; ${fix}. No tests run here\n`), result.stderr);
+  assert.deepEqual(dispatched(gate), []);
   assert(!existsSync(join(gate.cwd, ".gate/head.pack")));
+  assert(!existsSync(gate.receiptPath));
 }
 
-test("a missing, non-empty or reassigned BOX_UPLOAD keeps a clean gate local", (t) => {
+test("a missing, non-empty or reassigned BOX_UPLOAD makes a clean gate red", (t) => {
   for (const [upload, reason] of [
     ["", 'missing BOX_UPLOAD=""'],
     ['BOX_UPLOAD="extra"', '.box.conf line 1 must set BOX_UPLOAD=""'],
@@ -514,21 +923,21 @@ test("a missing, non-empty or reassigned BOX_UPLOAD keeps a clean gate local", (
     ["BOX_UPLOAD=''", '.box.conf line 1 is not a comment or a NAME="literal" line'],
   ] as const) {
     const gate = dispatcherFixture(t, recipe.replace('BOX_UPLOAD=""', upload));
-    assertRunsHere(gate, `cannot verify box sync excludes (${reason})`);
+    assertRefusesTree(gate, `cannot verify box sync excludes (${reason})`, "run <main>/bin/wt notify blocked and report this reason");
   }
 });
 
-test("modified, untracked and staged files each keep the heavy checks on the local tree", (t) => {
+test("modified, untracked and staged files each make the gate red", (t) => {
   for (const change of ["modified", "untracked", "staged"]) {
     const gate = dispatcherFixture(t);
     writeFileSync(join(gate.cwd, change === "modified" ? "nested/file" : "new-file"), "local change\n");
     if (change === "staged") gate.git("add", "new-file");
-    assertRunsHere(gate, "the tree has uncommitted changes");
+    assertRefusesTree(gate, "the tree has uncommitted changes", "commit your own changes; for any other, run <main>/bin/wt notify blocked and report this reason");
   }
 });
 
 for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
-  test(`an edited ${flag} file keeps the gate local and prevents receipt reuse`, (t) => {
+  test(`an edited ${flag} file makes the gate red and prevents receipt reuse`, (t) => {
     const gate = dispatcherFixture(t);
     assert.equal(gate.run(["--quick"]).status, 0);
     assert(existsSync(gate.receiptPath));
@@ -536,17 +945,21 @@ for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
     writeFileSync(join(gate.cwd, "nested/file"), "hidden edit\n");
     assert.equal(gate.git("status", "--porcelain", "--untracked-files=all"), "");
     const quick = gate.run(["--quick"]);
-    assert.equal(quick.status, 0, quick.stderr);
+    assert.equal(quick.status, 1, quick.stderr);
     assert(!quick.stdout.includes("green on record"));
     assert(!existsSync(gate.receiptPath));
-    assertRunsHere(gate, "a tracked file has an index flag (assume-unchanged or skip-worktree)");
+    // Drop what the first, clean quick run sent, so only this run's dispatch counts.
+    rmSync(join(gate.cwd, ".gate"), { recursive: true });
+    rmSync(join(gate.cwd, ".wt/dispatch"));
+    assertRefusesTree(gate, "a tracked file has an index flag (assume-unchanged or skip-worktree)",
+      "run <main>/bin/wt notify blocked and report this reason");
     assert(!existsSync(gate.receiptPath));
   });
 }
 
 for (const collision of [false, true]) {
   const scenario = collision ? "next to a different invalid name with a tracked file" : "on its own";
-  test(`an ignored directory with invalid UTF-8 ${scenario} keeps the gate local`, { skip: process.platform !== "linux" }, (t) => {
+  test(`an ignored directory with invalid UTF-8 ${scenario} makes the gate red`, { skip: process.platform !== "linux" }, (t) => {
     const gate = dispatcherFixture(t);
     const ignoredName = Buffer.from([0x61, 0xfe]);
     const neighborName = Buffer.from([0x61, 0xff]);
@@ -568,15 +981,15 @@ for (const collision of [false, true]) {
       assert(entries.includes(Buffer.concat([neighborName, Buffer.from("/node_modules/\0")])));
       assert(gate.gitBytes("ls-files", "-z").includes(Buffer.concat([neighborName, Buffer.from("/tracked\0")])));
     }
-    assertRunsHere(gate, "an ignored path name is not valid UTF-8");
+    assertRefusesTree(gate, "an ignored path name is not valid UTF-8", "remove it only if you made it, else run <main>/bin/wt notify blocked and report this reason");
   });
 }
 
-test("an ignored entry under plugin keeps the gate local even when rsync would exclude it", (t) => {
+test("an ignored entry under plugin makes the gate red even when rsync would exclude it", (t) => {
   const gate = dispatcherFixture(t);
   mkdirSync(join(gate.cwd, "plugin/skills/dist"), { recursive: true });
   writeFileSync(join(gate.cwd, "plugin/skills/dist/output"), "ignored\n");
-  assertRunsHere(gate, "plugin/skills/dist/ is ignored under plugin/ and the build checks untracked plugin files");
+  assertRefusesTree(gate, "plugin/skills/dist/ is ignored under plugin/ and the build checks untracked plugin files", "remove it only if you made it, else run <main>/bin/wt notify blocked and report this reason");
 });
 
 test("ignored descendants of untracked directories are checked against the anchored transfer path", (t) => {
@@ -596,7 +1009,22 @@ test("ignored descendants of untracked directories are checked against the ancho
   }
 });
 
-test("covered ignored components and the HEAD pack can be synced, uncovered ignored files force local execution", (t) => {
+test("the committed recipe lets Claude Code state and local folders of a main checkout go unsent", (t) => {
+  const committed = readFileSync(new URL("../.box.conf", import.meta.url), "utf8");
+  // The fixture's own stubs and logs need their excludes too.
+  const gate = dispatcherFixture(t, committed.replace('BOX_SYNC_EXCLUDE="', 'BOX_SYNC_EXCLUDE="bin scripts steps stdout stderr '));
+  writeFileSync(join(gate.cwd, ".git/info/exclude"),
+    ".cc-writes\n/.claude/scheduled_tasks.lock\n/.claude/worktrees/\n/apps/web/.claude/\n/.ovis/\n/.pnpm-store/\n/.superpowers/\n/spikes/\n/bin/\n/scripts\n");
+  for (const dir of [".claude/.cc-writes", ".claude/worktrees/one", "apps/web/.claude/.cc-writes", "apps/web/src/.claude/.cc-writes",
+    ".ovis", ".pnpm-store", ".superpowers", "spikes", "plugin/skills/one/.claude/.cc-writes"]) {
+    mkdirSync(join(gate.cwd, dir), { recursive: true });
+    writeFileSync(join(gate.cwd, dir, "file"), "local\n");
+  }
+  writeFileSync(join(gate.cwd, ".claude/scheduled_tasks.lock"), "local\n");
+  assert.equal(boxSkipReason(gate.cwd), undefined);
+});
+
+test("covered ignored components and the HEAD pack can be synced, uncovered ignored files make the gate red", (t) => {
   const gate = dispatcherFixture(t);
   mkdirSync(join(gate.cwd, "nested/dist"), { recursive: true });
   writeFileSync(join(gate.cwd, "nested/dist/output"), "ignored\n");
@@ -609,10 +1037,10 @@ test("covered ignored components and the HEAD pack can be synced, uncovered igno
   rmSync(join(gate.cwd, ".gate/extra"));
   writeFileSync(join(gate.cwd, "nested/file.local-only"), "ignored\n");
   const result = gate.run([]);
-  assert.equal(result.status, 0, result.stderr);
-  assert(result.stdout.includes("gate: box skipped: nested/file.local-only is ignored here but would be copied; running here"));
+  assert.equal(result.status, 1, result.stderr);
+  assert(result.stderr.includes("gate: the box cannot take this tree: nested/file.local-only is ignored here but would be copied; remove it only if you made it, else run <main>/bin/wt notify blocked and report this reason. No tests run here"));
   assert.equal(readFileSync(join(gate.cwd, ".gate/head.pack"), "utf8"), "previous pack\n");
-  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^local \S+\n$/);
+  assert.deepEqual(dispatched(gate), []);
 });
 
 test("both dispatcher env files in either the main checkout or worktree make the box ineligible", (t) => {
@@ -650,7 +1078,7 @@ test("a changed merge base reruns a clean quick gate and records the new base", 
   const result = gate.run(["--quick"], { BASE_ID: tree });
   assert.equal(result.status, 0);
   assert(!result.stdout.includes("green on record"));
-  assert(gate.steps().includes(`exec vitest run --changed ${tree} `));
+  assert(gate.steps().some((row) => row.startsWith(`exec vitest run --changed=${tree} `)));
   assert.equal(JSON.parse(readFileSync(gate.receiptPath, "utf8")).base, tree);
 });
 
@@ -662,7 +1090,7 @@ function copiedFixture(t: TestContext) {
   return { copy, env: { RECENSE_GATE_HEAD: id, RECENSE_GATE_NONCE: "fixture-nonce" }, id };
 }
 
-test("a refused box snapshot is preserved and the full gate uses the local verdict", (t) => {
+test("a refused box snapshot is preserved and makes the full gate red", (t) => {
   const gate = dispatcherFixture(t);
   const { copy, env, id } = copiedFixture(t);
   assert.equal(copy.run(["--heavy"], env).status, 0);
@@ -671,23 +1099,22 @@ test("a refused box snapshot is preserved and the full gate uses the local verdi
   symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(copy.cwd, "scripts"), "dir");
 
   const result = gate.run([], { BOX_COPY: copy.cwd });
-  const reason = "prepare: refusing to replace .git: expected a detached, single-commit gate snapshot with no refs";
-  assert.equal(result.status, 0, result.stderr);
+  const reason = "prepare: refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD";
+  assert.equal(result.status, 1, result.stderr);
   assert(result.stdout.split("\n").some((line) => /^gate-heavy: \S+ unavailable /.test(line) && line.endsWith(reason)));
-  assert(result.stdout.includes(`gate: the box gave no result (${reason}); running the heavy checks here`));
-  assert.match(result.stdout.trimEnd(), /gate: green full \w+ in \d+m\d+s$/);
-  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\nlocal \S+\n$/);
-  assert.deepEqual(gate.steps().map((step) => step.split(" ")[0]), ["verify:static", "probe", "verify:test", "verify:build", "verify:harness"]);
+  assert(result.stderr.includes(`gate: the box could not set up its copy (${reason}); run <main>/bin/wt notify blocked and report this reason. No tests run here`));
+  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\n$/);
+  assert.deepEqual(gate.steps().map((step) => step.split(" ")[0]), ["verify:static", "probe"]);
   assert.deepEqual(copy.steps(), previousSteps);
   assert.equal(copy.git("rev-parse", "keep").trim(), id);
-  assert(existsSync(gate.receiptPath));
+  assert(!existsSync(gate.receiptPath));
 });
 
 test("a box copy reports unavailable for a failed install or missing pnpm", (t) => {
   const { copy, env } = copiedFixture(t);
   const failed = copy.run(["--heavy"], { ...env, FAIL: "install" });
   assert.equal(failed.status, 41);
-  assert.equal(failed.stdout.trim(), "gate-heavy: fixture-nonce unavailable install failed");
+  assert.equal(failed.stdout.trim(), "gate-heavy: fixture-nonce unavailable install failed, exit 41");
   const bin = join(copy.cwd, "bin");
   rmSync(join(bin, "pnpm"));
   const gitPath = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
@@ -723,4 +1150,74 @@ test("a marked snapshot with a branch or an additional commit is retained", (t) 
   copy.git("update-ref", "--no-deref", "HEAD", id);
   refuse();
   assert.equal(copy.git("cat-file", "-t", second.trim()), "commit\n");
+});
+
+test("every refusal names the owner step, unless the step is harmless and the agent's own", () => {
+  const owner = "run <main>/bin/wt notify blocked and report this reason";
+  const mine = `remove it only if you made it, else ${owner}`;
+  const again = `rerun the gate once later; if it happens again, ${owner}`;
+  for (const [reason, step] of [
+    ["HEAD moved during the run", "rerun the gate at the new head"],
+    ["the tree has uncommitted changes", `commit your own changes; for any other, ${owner}`],
+    ["plugin/x is ignored under plugin/ and the build checks untracked plugin files", mine],
+    ["x.local is ignored here but would be copied", mine],
+    ["an ignored path name is not valid UTF-8", mine],
+    ["the box refused this run", again],
+    ["the box gave no result twice", again],
+    ["install failed, exit 41", `fix what your own change broke, else ${owner}`],
+    ["prepare: .gate/head.pack must be a regular file",
+      `${owner}, with the note that the device's recense.conf may lack BOX_SYNC_KEEP_IGNORED=".gate/head.pack"`],
+    ["prepare: refusing to replace .git: expected an unchanged gate snapshot with a detached HEAD", owner],
+    ["prepare: expected a box copy, but box ran the command in this checkout", owner],
+    ["pnpm missing", owner],
+    ["HEAD has no commit", owner],
+    ["the box dispatcher uploads the main checkout's .env files", owner],
+    ["a tracked file has an index flag (assume-unchanged or skip-worktree)", owner],
+    ["cannot locate the main checkout", owner],
+    ["cannot read the box sync excludes", owner],
+    ["cannot verify box sync excludes (.box.conf line 1 is not a comment)", owner],
+    ["RECENSE_BOX=0 turns the box off", owner],
+    ["box is not on PATH", owner],
+    ["bin/box --check failed", owner],
+    ["the aws command is not on PATH", owner],
+    ["the aws command fails", owner],
+    ["box cannot read the AWS profile boxes", owner],
+    ["box would not use a box: recense not enabled on this machine", owner],
+    ["a git identity with local scope is set; bin/wt checks only global and system identities", owner],
+    ["Found replace refs", owner],
+    ["Found a graft file", owner],
+    ["check:public: private terms list required", owner],
+    ["check:public refuses commits that would go to a box", owner],
+    [".gate must be a directory in the checkout", owner],
+    ["Found GIT_REPLACE_REF_BASE", owner],
+    ["Found GIT_GRAFT_FILE", owner],
+    ["Found GIT_SHALLOW_FILE", owner],
+    ["Could not check for history overrides. Nothing was sent to a box", owner],
+    ["a git identity with worktree scope is set; bin/wt checks only global and system identities", owner],
+    ["a git identity with command scope is set; bin/wt checks only global and system identities", owner],
+    ["Could not check the scope of the git identity. Nothing was changed", owner],
+    ["This is not inside a git repository", owner],
+    ["This repository layout is not supported: the git directory is not <checkout>/.git", owner],
+    ["The repository layout is not trusted. Nothing was changed", owner],
+    ["check:public: could not read git data", owner],
+    ["check:public: could not read private terms list", owner],
+    ["check:public: invalid line separator in private terms list at line 1", owner],
+    ["check:public: inline comment in private terms list at line 1", owner],
+    ["check:public: the private terms list holds no terms", owner],
+    ["check:public: invalid commit range", owner],
+    ["packing HEAD requires a full Git commit id", owner],
+    ["prepare: RECENSE_GATE_CHANGED must be a full commit id", owner],
+    ["prepare: a box copy needs pnpm gate, which sends HEAD as a full commit id", owner],
+    ["prepare: RECENSE_GATE_MAIN must be a full commit id", owner],
+    ["prepare: the packed HEAD must be a commit", owner],
+    ["prepare: the gate snapshot must have a regular marker in this directory's own .git directory", owner],
+    ["prepare: cannot prepare a gate snapshot: Git did not identify a work tree", owner],
+    ["prepare: snapshot setup failed", owner],
+    ["box would not use a box: box status named no routing", owner],
+    ["install failed, exit 69", `fix what your own change broke, else ${owner}`],
+  ] as const) {
+    assert.equal(refusalStep(reason), step, reason);
+    // No step but the owner's, or one on the agent's own work.
+    assert(step.includes(owner) || step === "rerun the gate at the new head", reason);
+  }
 });
