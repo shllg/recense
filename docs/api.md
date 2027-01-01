@@ -3424,11 +3424,13 @@ row. Omitting the argument preserves the effective options and fingerprints of f
 
 Each row must have distinct, visible text within its revision. A row is one paragraph
 of text with optional emphasis, bold, strikethrough, code spans and bare web or mail
-addresses because the card prints all of these in full. Labelled links, link titles,
-lists, headings, block quotes, line breaks, images, code blocks, tables, footnotes,
-reference links, definitions and raw HTML (including comments) are refused. To keep
-a leading number, escape its period as in `2026\. Keep …`. Escape literal angle
-brackets or put them in code spans.
+addresses, so the card prints every word of it. A link passes only when its text is its
+address; the `http://` or `mailto:` that Markdown adds may be missing from the text.
+Links with any other label or a title, lists, headings, block quotes, line breaks,
+images, code blocks, tables, footnotes, reference links, definitions and raw HTML
+(including comments) are refused. To keep a leading number, escape its period as in
+`2026\. Keep …`. Escape literal angle brackets or put them in code spans. The agent gets
+runs of spaces and tabs as written, but the card draws each run as one space.
 
 The source, decoded text and code spans must contain no control or format characters,
 default-ignorable code points, line or paragraph separators, braille blank, Egyptian
@@ -3436,7 +3438,8 @@ hieroglyph full blank (U+13441), Egyptian hieroglyph half blank (U+13442), Khita
 small script filler (U+16FE4), null notehead or object replacement character. Tabs are
 allowed. Emoji may use one text or emoji variation selector after a pictograph, an
 emoji selector in a keycap and a single zero-width joiner between emoji components.
-Other joiners are refused.
+Other joiners are refused. Publish cannot know the reader's fonts, so a rare character
+without a glyph there can still draw nothing.
 
 Publish enforces these rules on every revision. Import enforces them only
 on revisions marked `needsYouQuestions: true`. A violation returns `400 invalid_request`
