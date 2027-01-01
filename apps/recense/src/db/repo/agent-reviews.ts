@@ -258,7 +258,10 @@ export async function listAgentReviews(
         newestSeq: newest.seq,
         newestHead: newest.head,
         newestSent: sql<boolean>`exists (select 1 from ${sends} s where s.owner_id = ${reviews.ownerId} and s.review_id = ${reviews.id} and s.revision_id = ${newest.id} and s.set_aside_at is null)`,
-        answerWaiting: sql<number>`exists (select 1 from ${sends} s left join ${deliveries} d on d.owner_id = s.owner_id and d.review_id = s.review_id and d.id = s.delivery_id where s.owner_id = ${reviews.ownerId} and s.review_id = ${reviews.id} and s.kind in ('go', 'approve') and s.set_aside_at is null and d.confirmed_at is null and (s.kind = 'go' or s.revision_id = ${newest.id} or d.lease_until >= ${now}))`,
+        // 'go' sorts after 'approve', so max prefers a Go as take does and returns null for no rows.
+        answerKind: sql<
+          typeof sends.$inferSelect.kind | null
+        >`(select max(s.kind) from ${sends} s left join ${deliveries} d on d.owner_id = s.owner_id and d.review_id = s.review_id and d.id = s.delivery_id where s.owner_id = ${reviews.ownerId} and s.review_id = ${reviews.id} and s.kind in ('go', 'approve') and s.set_aside_at is null and d.confirmed_at is null and (s.kind = 'go' or s.revision_id = ${newest.id} or d.lease_until >= ${now}))`,
         approvedId: approved.id,
         approvedSeq: approved.seq,
         approvedHead: approved.head,
@@ -323,7 +326,8 @@ export async function listAgentReviews(
       branch: row.branch,
       state: row.state,
       turn: row.state !== "open" || row.newestId === null ? null : row.newestSent ? "agent" : "reviewer",
-      answerWaiting: row.movedToUrl === null ? Boolean(row.answerWaiting) : null,
+      answerWaiting: row.movedToUrl === null ? row.answerKind !== null : null,
+      answerKind: row.movedToUrl === null ? row.answerKind : null,
       newest:
         row.newestId === null ? null : { revision: row.newestSeq, head: row.newestHead, diff: diffs.get(row.newestId) },
       approved:

@@ -250,7 +250,12 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.doesNotMatch(approved, /recense feedback/);
   assert.match(
     gate,
-    /Exit 1 with `not approved: an owner answer is waiting in review <id>`: in the PR's worktree, run\s+"Take the waiting answer" with that id\. In the main checkout, run `<main>\/bin\/wt notify blocked`,\s+report that the answer waits for the PR's worktree to take it, and stop/,
+    /Exit 1 with `not approved: an owner answer is waiting in review <id>` gives the kind on the next\s+line as `waiting answer: go`, `waiting answer: approve` or `waiting answer: unknown`\./,
+  );
+  assert.match(gate, /Without that line, main's bin\/wt is older than this skill: take the kind as `unknown`\./);
+  assert.match(
+    gate,
+    /In the PR's worktree, run "Take the waiting answer" with that id and kind\.\s+In the main checkout, run `<main>\/bin\/wt notify blocked`, report the review id and kind,\s+say that the answer waits for the PR's worktree to take it, and stop/,
   );
   assert.match(
     gate,
@@ -278,14 +283,51 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   const fetch = take.indexOf('Then run `recense feedback <review-id> --save "<folder>"` with that id.');
   assert.ok(fetch >= 0);
   const beforeTake = take.slice(0, fetch);
-  assert.match(beforeTake, /only in the PR's worktree\. Run "Check saved feedback" first\./);
+  assert.match(beforeTake, /Run this procedure only in the PR's worktree\./);
   assert.match(
     beforeTake,
     /When `\/e-pr-finalize` passed a folder, use it as `<folder>`\. The id from the `bin\/wt approval` refusal\s+must be the review id `\/e-pr-finalize` reported with it in this session\./,
   );
-  const savedCheck = beforeTake.indexOf('Run "Check saved feedback" first.');
-  assert.ok(beforeTake.indexOf(RECORD_MATCH) > savedCheck);
-  assert.ok(beforeTake.indexOf(WAIT_CHECK) > savedCheck);
+  const report = beforeTake.indexOf("First report the review id and the kind");
+  const savedCheck = beforeTake.indexOf('Then run "Check saved feedback".');
+  const fresh = beforeTake.indexOf("In a fresh session, with no folder passed, go on only");
+  const passed = beforeTake.indexOf("When `/e-pr-finalize` passed a folder");
+  assert.ok(report >= 0 && report < savedCheck && savedCheck < fresh && fresh < passed);
+  assert.match(
+    beforeTake.slice(report, savedCheck),
+    /^First report the review id and the kind, and say that\s+the answer still waits in recense/,
+  );
+  assert.ok(savedCheck < passed && passed < beforeTake.indexOf(RECORD_MATCH));
+  assert.ok(beforeTake.indexOf(WAIT_CHECK) > passed);
+  const kindCheck = beforeTake.slice(savedCheck, passed);
+  assert.match(kindCheck, /In a fresh session, with no folder passed, go on only when the kind is `approve`\./);
+  assert.match(kindCheck, /On `go` or `unknown`, take nothing, run\s+`<main>\/bin\/wt notify blocked`/);
+  assert.match(kindCheck, /notify blocked`, say who can take the answer, and stop:/);
+  const go = kindCheck.slice(kindCheck.indexOf("- `go`:"), kindCheck.indexOf("- `unknown`:"));
+  assert.equal(
+    go.trim().replace(/\s+/g, " "),
+    "- `go`: the hand-off session. When the record comparison below finds the id in this worktree, " +
+      "also `/e-pr-finalize` here. When it does not, say that no hand-off in this worktree " +
+      "published that review, and leave the answer to the owner.",
+  );
+  assert.ok(beforeTake.indexOf(RECORD_MATCH) > beforeTake.indexOf(go));
+  const unknown = kindCheck.slice(kindCheck.indexOf("- `unknown`:")).replace(/\s+/g, " ");
+  assert.match(unknown, /^- `unknown`: the hand-off session while it still runs\. Say that a fresh /);
+  const [, printed = "", missing = ""] = unknown.split(" - ");
+  assert.match(printed, /^When bin\/wt printed `unknown`, say that recense did not report the kind\./);
+  assert.ok(
+    printed.includes(
+      "The owner updates the hub first when this machine is attached to one, then recense and " +
+        "its service here, and runs `/e-pr-merge` again.",
+    ),
+  );
+  assert.doesNotMatch(printed, /older|too old|main checkout/);
+  assert.match(missing, /^When the kind line was missing, say that main's bin\/wt is older than this skill\./);
+  assert.match(missing, /The owner updates the main checkout, then runs `\/e-pr-merge` again\./);
+  assert.doesNotMatch(missing, /recense/);
+  const warning = "a fresh `/e-pr-finalize` publishes a new revision, which drops a waiting approval.";
+  assert.ok(unknown.includes(warning));
+  assert.doesNotMatch(unknown.replace(warning, ""), /\/e-pr-finalize/);
   assert.ok(beforeTake.includes("Never read a record."));
   assert.match(beforeTake, /several folders may hold it: use the first of them in the sorted listing as `<folder>`\./);
   assert.doesNotMatch(beforeTake, /exactly\s+one folder/);
@@ -305,7 +347,7 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.match(take, /On `closed`, [^\n]*stop the whole flow/);
   assert.match(
     take,
-    /On `go`, hand the review id and folder back to `\/e-pr-finalize` for step 9 and stop\.\n\s+In a fresh session, act on nothing: run `<main>\/bin\/wt notify blocked`, report the review id and\s+`<folder>`, say that the Go is saved there unhandled, and leave its handling to the owner; then stop\./,
+    /On `go`, hand the review id and folder back to `\/e-pr-finalize` for step 9 and stop\.\s+In a fresh session, this happens only if the owner sent the Go after the kind check\.\s+Act on nothing\. Run `<main>\/bin\/wt notify blocked`, report the review id and `<folder>`,\s+say that the Go is saved there unhandled, leave its handling to the owner and stop\./,
   );
   assert.doesNotMatch(take, /recense-feedback` resumed with/);
   assert.doesNotMatch(take, /from step 9 with them/);
@@ -321,7 +363,7 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   );
   assert.match(
     rerun,
-    /On exit 1 with `not approved: an owner answer is waiting in review <id>`, run "Take the waiting answer" with that id/,
+    /On exit 1 with `not approved: an owner answer is waiting in review <id>`, run\s+"Take the waiting answer" with that id and kind/,
   );
   assert.match(
     rerun,

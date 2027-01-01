@@ -508,8 +508,10 @@ and a digest of their old and new sides. A review of docs or a plan alone has ze
 otherwise, or `null` for an approved or retired review or one without a revision.
 `answerWaiting` is true while a Send still awaits delivery confirmation and has not been set aside.
 An approval of an older revision counts only while a delivery holds it with a live lease.
-An older server or hub that omits `diff` or `answerWaiting` gives you `null` for that field.
-A local copy of a review moved to a hub reports `null` for both fields because its Sends and
+`answerKind` is `go` if any Go waits, `approve` if only approvals wait, or `null` if nothing waits.
+Listing takes nothing, and a later Send can change the kind before you take the answer.
+An older server or hub that omits `diff`, `answerWaiting` or `answerKind` gives you `null` for that field.
+A local copy of a review moved to a hub reports `null` for all three fields because its Sends and
 deliveries now live on the hub.
 
 To check which commit an approval covers, run `recense ls --json --head <sha>` with the full commit

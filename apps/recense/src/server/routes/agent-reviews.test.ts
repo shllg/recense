@@ -104,6 +104,7 @@ test("an agent token lists its own instance's reviews newest first, with a revie
     state: "approved",
     turn: null,
     answerWaiting: false,
+    answerKind: null,
     newest: null,
     approved: null,
     updatedAt: new Date(f.deps.now() + 3_000).toISOString(),
@@ -129,6 +130,7 @@ test("the list never carries comment bodies or any other field", async () => {
   expect(text).not.toContain("SECRET-COMMENT-BODY");
   const [item] = JSON.parse(text).items;
   expect(Object.keys(item).sort()).toEqual([
+    "answerKind",
     "answerWaiting",
     "approved",
     "branch",
@@ -255,7 +257,7 @@ async function items(query = "", who: "agent" | "stranger" | "otherAgent" = "age
 
 const readsFiles = (event: PacingEvent) => event.kind === "statement" && /\bfiles\b/i.test(event.sql);
 
-test("the local copy of a review moved to a hub reports null for answerWaiting and both revision diffs", async () => {
+test("the local copy of a review moved to a hub reports null for answer fields and both revision diffs", async () => {
   await approve(f.reviewId, 1);
   await f.revision(2);
   await f.send({ revision: 2, kind: "go", instruction: "Synthetic feedback" });
@@ -275,11 +277,13 @@ test("the local copy of a review moved to a hub reports null for answerWaiting a
     expect(list.items.find((item) => item.id === f.reviewId)).toMatchObject({
       state: "approved",
       answerWaiting: null,
+      answerKind: null,
       newest: { revision: 2, diff: null },
       approved: { revision: 1, diff: null },
     });
     expect(list.items.find((item) => item.id === local.reviewId)).toMatchObject({
       answerWaiting: true,
+      answerKind: "approve",
       newest: { diff: emptyDiff },
       approved: { diff: emptyDiff },
     });
@@ -359,18 +363,26 @@ test("a rename and the same deletion and addition have equal digests", async () 
 });
 
 test.each(["go", "approve"] as const)("an answer waits from %s through any unconfirmed lease", async (kind) => {
-  const waiting = async () => (await items())[0]?.answerWaiting;
-  expect(await waiting()).toBe(false);
+  const waiting = { answerWaiting: true, answerKind: kind };
+  const empty = { answerWaiting: false, answerKind: null };
+  expect((await items())[0]).toMatchObject(empty);
   await f.send(kind === "go" ? { revision: 1, kind, instruction: "Synthetic feedback" } : { revision: 1, kind });
-  expect(await waiting()).toBe(true);
+  expect((await items())[0]).toMatchObject(waiting);
   expect(await f.take()).toMatchObject({ kind });
-  expect(await waiting()).toBe(true);
+  expect((await items())[0]).toMatchObject(waiting);
   f.advance(121_000);
-  expect(await waiting()).toBe(true);
+  expect((await items())[0]).toMatchObject(waiting);
   const retry = await f.take();
   if (retry.kind !== kind) throw new Error("missing redelivery");
   expect((await f.request(`/deliveries/${retry.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
-  expect(await waiting()).toBe(false);
+  expect((await items())[0]).toMatchObject(empty);
+});
+
+test("a Go after a waiting approval takes precedence in both the list and the take", async () => {
+  await approve(f.reviewId, 1);
+  await f.send({ revision: 1, kind: "go", instruction: "Synthetic feedback" });
+  expect((await items())[0]).toMatchObject({ answerWaiting: true, answerKind: "go" });
+  expect(await f.take()).toMatchObject({ kind: "go", approvalSetAside: true });
 });
 
 test("the turn follows a live Send on the newest revision and clears on approval", async () => {
@@ -387,16 +399,21 @@ test("the turn follows a live Send on the newest revision and clears on approval
   await publishAs("agent", "d", shaB);
   expect(await current()).toMatchObject({ newest: { revision: 2 }, turn: "reviewer", answerWaiting: true });
   await approve(first.reviewId, 2);
-  expect(await current()).toMatchObject({ state: "approved", turn: null });
+  expect(await current()).toMatchObject({ state: "approved", turn: null, answerWaiting: true, answerKind: "go" });
 });
 
 test("a Send that was set aside does not pass the turn to the agent", async () => {
   await f.send({ revision: 1, kind: "go", instruction: "Synthetic feedback" });
-  expect((await items()).find((row) => row.id === f.reviewId)).toMatchObject({ turn: "agent", answerWaiting: true });
+  expect((await items()).find((row) => row.id === f.reviewId)).toMatchObject({
+    turn: "agent",
+    answerWaiting: true,
+    answerKind: "go",
+  });
   await f.db.query((q) => q.update(sends).set({ setAsideAt: f.deps.now() }).where(eq(sends.reviewId, f.reviewId)));
   expect((await items()).find((row) => row.id === f.reviewId)).toMatchObject({
     turn: "reviewer",
     answerWaiting: false,
+    answerKind: null,
   });
 });
 
@@ -515,6 +532,7 @@ test("an approval of an older revision keeps its own head and diff while a newer
         },
         // The approval is unclaimed and its revision is not the newest, so take would set it aside.
         answerWaiting: false,
+        answerKind: null,
       },
     ]);
   }
@@ -535,9 +553,9 @@ test("a delivery that holds an approval of an older revision still counts as a w
     });
     await q.update(sends).set({ deliveryId }).where(eq(sends.reviewId, f.reviewId));
   });
-  expect((await items())[0]?.answerWaiting).toBe(true);
+  expect((await items())[0]).toMatchObject({ answerWaiting: true, answerKind: "approve" });
   await f.db.query((q) => q.update(deliveries).set({ confirmedAt: f.deps.now() }).where(eq(deliveries.id, deliveryId)));
-  expect((await items())[0]?.answerWaiting).toBe(false);
+  expect((await items())[0]).toMatchObject({ answerWaiting: false, answerKind: null });
 });
 
 test("an unconfirmed older approval stops waiting when its lease expires", async () => {
@@ -545,9 +563,9 @@ test("an unconfirmed older approval stops waiting when its lease expires", async
   expect(await f.take()).toMatchObject({ kind: "approve" });
   await f.revision(2);
   f.advance(LEASE_SECONDS * 1000);
-  expect((await items())[0]?.answerWaiting).toBe(true);
+  expect((await items())[0]).toMatchObject({ answerWaiting: true, answerKind: "approve" });
   f.advance(1);
-  expect((await items())[0]?.answerWaiting).toBe(false);
+  expect((await items())[0]).toMatchObject({ answerWaiting: false, answerKind: null });
 });
 
 test("the list yields between revision file queries and skips them with diff=0", async () => {
@@ -718,6 +736,8 @@ test("listing with head and key filters changes no row and takes or confirms no 
   const before = await snapshot();
   for (const query of ["", `?head=${shaA}`, `?head=${shaB}`, `?head=${shaC}`, `?key=${"d".repeat(64)}`, ""])
     await items(query);
-  expect(await snapshot()).toEqual(before);
+  const after = await snapshot();
+  expect(after).toEqual(before);
+  expect(after.sends.map((send) => send.deliveryId)).toEqual([null, null]);
   expect(before.deliveries.every((row) => row.confirmedAt === null)).toBe(true);
 });

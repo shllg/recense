@@ -108,9 +108,12 @@ and it refuses while an owner answer waits in recense, also in the main checkout
   Run `<main>/bin/wt notify question`, then ask the owner once, "Merge PR #<n> with this approval, or stop because you sent a later Go?"
   - `Merge` — go on to step 4 and use `--pr <n>` in step 7.
   - `Stop` — stop here.
-- Exit 1 with `not approved: an owner answer is waiting in review <id>`: in the PR's worktree, run
-  "Take the waiting answer" with that id. In the main checkout, run `<main>/bin/wt notify blocked`,
-  report that the answer waits for the PR's worktree to take it, and stop.
+- Exit 1 with `not approved: an owner answer is waiting in review <id>` gives the kind on the next
+  line as `waiting answer: go`, `waiting answer: approve` or `waiting answer: unknown`.
+  Without that line, main's bin/wt is older than this skill: take the kind as `unknown`.
+  In the PR's worktree, run "Take the waiting answer" with that id and kind.
+  In the main checkout, run `<main>/bin/wt notify blocked`, report the review id and kind,
+  say that the answer waits for the PR's worktree to take it, and stop.
 - Exit 1 with `not approved: this commit's diff cannot match a recense revision`: run
   `<main>/bin/wt notify blocked`, report the reason and stop. A new revision cannot match either.
 - Any other exit 1: report the reason. No approval is on record. When `/e-pr-finalize` invoked this skill,
@@ -151,9 +154,27 @@ Otherwise continue where this procedure was called.
 
 ### Take the waiting answer
 
-Run this procedure only in the PR's worktree. Run "Check saved feedback" first.
+Run this procedure only in the PR's worktree. First report the review id and the kind, and say that
+the answer still waits in recense, because a later check can stop this procedure.
+Then run "Check saved feedback".
+In a fresh session, with no folder passed, go on only when the kind is `approve`.
+A Go carries the owner's feedback. On `go` or `unknown`, take nothing, run
+`<main>/bin/wt notify blocked`, say who can take the answer, and stop:
+
+- `go`: the hand-off session. When the record comparison below finds the id in this worktree, also
+  `/e-pr-finalize` here. When it does not, say that no hand-off in this worktree published that
+  review, and leave the answer to the owner.
+- `unknown`: the hand-off session while it still runs. Say that a fresh `/e-pr-finalize` publishes a
+  new revision, which drops a waiting approval.
+  - When bin/wt printed `unknown`, say that recense did not report the kind. The owner updates the
+    hub first when this machine is attached to one, then recense and its service here, and runs
+    `/e-pr-merge` again.
+  - When the kind line was missing, say that main's bin/wt is older than this skill. The owner
+    updates the main checkout, then runs `/e-pr-merge` again.
+
 When `/e-pr-finalize` passed a folder, use it as `<folder>`. The id from the `bin/wt approval` refusal
 must be the review id `/e-pr-finalize` reported with it in this session.
+That flow handles both kinds even when the kind is `unknown`.
 In a fresh session, with no folder passed, take the id only from a hand-off's record.
 `/e-pr-finalize` step 8.3 keeps each hand-off's review id in `review-id.txt` in its folder, and
 nothing else writes that file. Never read a record. For each `<folder>` that "Check saved feedback"
@@ -180,8 +201,9 @@ Check the entries again and read the newly saved file as `recense-feedback` says
   waiting answer that the take did not return, and stop.
 - On `closed`, report and record it as `recense-feedback` says and stop the whole flow.
 - On `go`, hand the review id and folder back to `/e-pr-finalize` for step 9 and stop.
-  In a fresh session, act on nothing: run `<main>/bin/wt notify blocked`, report the review id and
-  `<folder>`, say that the Go is saved there unhandled, and leave its handling to the owner; then stop.
+  In a fresh session, this happens only if the owner sent the Go after the kind check.
+  Act on nothing. Run `<main>/bin/wt notify blocked`, report the review id and `<folder>`,
+  say that the Go is saved there unhandled, leave its handling to the owner and stop.
 - On an `approve` whose `deliveryId` is absent from `handled.txt`: when `/e-pr-finalize` passed the folder, hand the review id and folder back to it and stop.
   In a fresh session, go on as the hand-off would: report the approved revision, append its
   `deliveryId` to that folder's `handled.txt` as `recense-feedback` says, and restart at step 1.
@@ -232,7 +254,8 @@ newer main without a rebase.
       Check that `headRefOid` still equals the rebased head.
       Rerun `<main>/bin/wt approval --onto origin/main --head <approved head>`. It must still exit 0.
       Then, in the PR's worktree, run "Check saved feedback".
-      On exit 1 with `not approved: an owner answer is waiting in review <id>`, run "Take the waiting answer" with that id.
+      On exit 1 with `not approved: an owner answer is waiting in review <id>`, run
+      "Take the waiting answer" with that id and kind.
       On any other exit 1, run `<main>/bin/wt notify blocked`, report that the earlier approval is no longer on record, and stop.
       A later run restarts at step 1.
       On exit 2 or 69, run `<main>/bin/wt notify blocked`, report the message and stop.

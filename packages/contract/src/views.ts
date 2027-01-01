@@ -185,9 +185,11 @@ export type AgentReviewTurn = z.infer<typeof AgentReviewTurn>;
  * revision, else `reviewer`. It is null when approved, settled or without a revision.
  * `answerWaiting` says whether a Send awaits confirmation and has not been set aside.
  * An older revision's approval counts only while its delivery lease is live.
+ * While an answer waits, `answerKind` is `go` if any waiting Send is a Go, else `approve`.
+ * It is null when `answerWaiting` is false or null.
  * Each revision's `diff` summarizes its code diff, including an empty one. A `diff=0` query
- * skips that summary. A local copy moved to a hub reports null for both `answerWaiting` and `diff`.
- * The null defaults for `turn`, `answerWaiting` and `diff` let clients read lists from older
+ * skips that summary. A local copy moved to a hub reports null for `answerWaiting`, `answerKind` and `diff`.
+ * The null defaults for `turn`, `answerWaiting`, `answerKind` and `diff` let clients read lists from older
  * servers or hubs that omit these fields.
  */
 export const AgentReviewItem = z.object({
@@ -198,6 +200,7 @@ export const AgentReviewItem = z.object({
   state: ReviewState,
   turn: AgentReviewTurn.nullable().default(null),
   answerWaiting: z.boolean().nullable().default(null),
+  answerKind: z.enum(["go", "approve"]).nullable().default(null),
   newest: AgentReviewRevision.nullable(),
   approved: AgentReviewRevision.nullable(),
   updatedAt: z.iso.datetime(),

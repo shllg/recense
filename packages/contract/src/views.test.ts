@@ -36,6 +36,7 @@ test("agent reviews default omitted diff and answer metadata to null and round-t
     ...older,
     tags: [],
     answerWaiting: null,
+    answerKind: null,
     newest: { ...revision, diff: null },
     approved: { ...revision, diff: null },
   });
@@ -46,11 +47,13 @@ test("agent reviews default omitted diff and answer metadata to null and round-t
     ...older,
     tags: [],
     answerWaiting: true,
+    answerKind: "approve",
     newest: { ...revision, diff },
     approved: { ...revision, diff },
   };
   expect(contract.AgentReviewItem.parse(full)).toEqual(full);
   expect(contract.AgentReviewItem.safeParse({ ...full, answerWaiting: 0 }).success).toBe(false);
+  expect(contract.AgentReviewItem.safeParse({ ...full, answerKind: "pending" }).success).toBe(false);
   for (const patch of [
     { files: -1 },
     { files: 0.5 },

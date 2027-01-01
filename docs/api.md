@@ -2396,7 +2396,7 @@ Every query is owner-scoped. Missing/foreign reviews return `404 unknown_review`
 invalid sequences of an owned review return `404 not_found`. Agent tokens receive `403 forbidden`.
 
 `GET /api/v1/agent/reviews` returns `AgentReviewList = { items: AgentReviewItem[] }` with
-`AgentReviewItem = { id, title, branch, state: ReviewState, turn, answerWaiting, newest, approved, updatedAt, url, tags }`.
+`AgentReviewItem = { id, title, branch, state: ReviewState, turn, answerWaiting, answerKind, newest, approved, updatedAt, url, tags }`.
 Each item carries its tags as `AgentItemTag[]`, defaulting to `[]` for older servers.
 The optional `tag` query matches either contributor by normalized name before the list limit.
 An unknown name returns an empty page. Invalid or repeated names give `400 invalid_request`.
@@ -2478,10 +2478,15 @@ null that still awaits confirmation. A Go or an approval of the newest revision 
 An approval of an older revision counts only while a delivery holds it with `confirmed_at` null
 and `lease_until >= now`. Take releases expired deliveries and sets unclaimed older approvals aside.
 It is false when no such Send exists. A snoozed or retired review's stop notice does not count.
+When `answerWaiting` is true, `answerKind` is `go` if any waiting Send is a Go, else `approve`.
+It is null when `answerWaiting` is false or null. Reading the list takes nothing. A later Send
+can change the kind before a take.
+
 For both `answerWaiting` and `diff`, null means the server did not report a value. The schema
-defaults each to null when an older server or hub omits it. A local copy of a review moved to a
-hub reports null for both because its Sends and deliveries now live on the hub. If the revision
-disappears before the server reads its files, the server returns `diff: null`.
+defaults `answerWaiting`, `answerKind` and `diff` to null when an older server or hub omits them.
+A local copy of a review moved to a hub reports null for all three because its Sends and
+deliveries now live on the hub. If the revision disappears before the server reads its files,
+the server returns `diff: null`.
 
 The query is `AgentReviewQuery = { head?: commit, key?: sha256, diff?: "0", tag?: TagName }`.
 `?head=<sha>` keeps only reviews whose approved or newest revision's head equals `<sha>`. The match
@@ -2534,9 +2539,9 @@ the commit is published but has no approval on this review.
 This stays on the agent `publish` scope. The list reports the same instance's published branch,
 head and revision number, plus the approval pointer the agent learns through `wait`. The diff
 summarizes only file metadata and blob hashes the same instance's agent uploaded. `answerWaiting`
-tells only whether a Send waits, which the agent learns from take anyway. The read-only GET
-keeps the owner and origin-instance filters and returns no comment, writeup or doc content.
-It takes and confirms no delivery and writes no row.
+tells only whether a Send waits and `answerKind` only its kind, which the agent learns from take
+anyway. The read-only GET keeps the owner and origin-instance filters and returns no comment,
+writeup or doc content. It takes and confirms no delivery and writes no row.
 
 Read-view bounds follow the write-side validators and rendering budgets; no history is truncated
 to make a read fit a per-Send or per-revision limit. The limits below apply to the schemas above.
@@ -2549,6 +2554,7 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | `AgentReviewItem.branch` | As `InboxItem.branch`: the stored branch or `null` |
 | `AgentReviewItem.turn` | `reviewer`, `agent` or `null`; defaults to `null` when omitted |
 | `AgentReviewItem.answerWaiting` | `true`, `false` or `null`. Defaults to `null` when omitted |
+| `AgentReviewItem.answerKind` | `go`, `approve` or `null`. Defaults to `null` when omitted |
 | `AgentReviewItem.newest`, `.approved` | `{ revision, head, diff }` with a positive integer `revision` and a full commit id, `"worktree"` or `null` for `head` (as in `RevisionView.head`). `newest` is `null` without any revision, `approved` while nothing is approved |
 | `AgentReviewItem.newest.diff`, `AgentReviewItem.approved.diff` | `{ files, digest, hashDigest, hashOnly }` or `null`. `files` is an integer from 0 to `filesPerRevision` (10,000), and `digest` is 64 lowercase hex characters. `hashDigest` is 64 lowercase hex characters and defaults to `null`. `hashOnly` lists sides valued by their recorded hash in `hashDigest` and defaults to `[]`. The diff defaults to `null` when omitted |
 | `AgentReviewQuery.head` | Optional; exactly 40 or 64 lowercase hex characters, else `400 invalid_request` |
