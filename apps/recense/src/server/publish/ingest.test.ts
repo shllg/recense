@@ -465,6 +465,7 @@ test("same key appends a revision, reopens and counts placed and unplaced thread
   });
   const second = await publish(input());
   expect(second).toEqual({
+    released: false,
     reviewId: first.reviewId,
     revision: 2,
     url: `http://127.0.0.1:3636/r/${first.reviewId}`,
