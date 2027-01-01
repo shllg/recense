@@ -26,8 +26,10 @@ import {
   groomNext,
   groomVisited,
   listFindings,
+  readBundleFindings,
   releaseFindings,
   releaseOrphanedClaim,
+  repeatFinding,
   resolveFinding,
   resolveMergedFindings,
   showFinding,
@@ -122,7 +124,7 @@ test("add prints its id and stores a private, open version 1 record", async () =
   assert.equal(new Date(record.createdAt).toISOString(), record.createdAt);
   const shown = await cli("show", id);
   assert.equal(shown.code, 0, shown.stderr);
-  assert.deepEqual(JSON.parse(shown.stdout), { ...record, orphaned: false });
+  assert.deepEqual(JSON.parse(shown.stdout), { ...record, orphaned: false, seen: 1 });
 });
 
 test("add refuses unknown keys and overlong fields with exit 2", async () => {
@@ -191,6 +193,9 @@ test("add requires regular bounded UTF-8 JSON input and safe flags", async () =>
     ["add", "--file"],
     ["list", "--json=true"],
     ["show"],
+    ["repeat"],
+    ["repeat", "f-000000000000", "f-000000000001"],
+    ["repeat", "../bad"],
     ["release"],
     ["show", "../bad"],
     ["list", "--path", "../bad"],
@@ -343,11 +348,264 @@ test("a linked worktree uses its own HEAD and the shared finding store", () => {
   assert.throws(() => addFinding(repo, input({ path: "linked.md" })), fails(2));
 });
 
+test("show and list still read an original version 1 record without rewriting it", async () => {
+  const original = `{
+    "title": "Keep the first row visible",
+    "detail": "The top row moves when a second row arrives.",
+    "path": "README.md",
+    "line": 1,
+    "kind": "bug",
+    "severity": "medium",
+    "size": "small",
+    "source": { "kind": "review", "branch": "row-order", "round": "1" },
+    "version": 1,
+    "id": "f-8f4634859494",
+    "fingerprint": "8f4634859494c9217dcb7c58761fb495325f72f490dedd1bac26c5e604fa09e4",
+    "commit": "0123456789012345678901234567890123456789",
+    "anchor": "f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d",
+    "state": "open",
+    "createdAt": "2026-03-04T05:06:07.000Z"
+  }`;
+  const record = JSON.parse(original);
+  mkdirSync(findingsDir(repo), { recursive: true });
+  writeFileSync(stored(record.id), original);
+  const expected = { ...record, orphaned: false, seen: 1 };
+  assert.deepEqual(JSON.parse((await cli("show", record.id)).stdout), expected);
+  assert.deepEqual(JSON.parse((await cli("list", "--json")).stdout), [expected]);
+  assert.deepEqual(addFinding(repo, input()), { id: record.id, created: false });
+  assert.equal(readFileSync(stored(record.id), "utf8"), original);
+});
+
+function note(kind: "follow-up" | "retro"): FindingInput {
+  return {
+    title: "Check the empty view on a narrow screen",
+    detail: "Try a longer label with the sidebar expanded.",
+    kind,
+    severity: "low",
+    size: "small",
+    source: { kind: "review", branch: "layout-check", round: "2" },
+  };
+}
+
+test("notes with no place omit path, line and anchor and never match a path filter", async () => {
+  for (const kind of ["follow-up", "retro"] as const) {
+    const value = note(kind);
+    const result = await cli("add", "--file", inputFile(value));
+    assert.equal(result.code, 0, result.stderr);
+    const id = result.stdout.trim();
+    const record = JSON.parse(readFileSync(stored(id), "utf8"));
+    assert.equal(record.version, 1);
+    assert.equal(record.commit, gitIn(fx.main, "rev-parse", "HEAD"));
+    for (const key of ["path", "line", "anchor", "seen", "sightings"]) assert.ok(!Object.hasOwn(record, key));
+    const hash = createHash("sha256").update(["", kind, "", "", value.title].join("\n")).digest("hex");
+    assert.equal(record.fingerprint, hash);
+    assert.deepEqual(showFinding(repo, id), { ...record, orphaned: false, seen: 1 });
+    const text = await cli("list", "--kind", kind);
+    assert.equal(text.stdout, `${id}\topen\t-\t${kind}\tlow\t1\t-\t${value.title}\n`);
+    assert.deepEqual(addFinding(repo, value), { id, created: false });
+    assert.equal(addFinding(repo, { ...value, title: "Check a wide screen too" }).created, true);
+  }
+  assert.equal((await cli("list", "--path", "README.md")).stdout, "");
+  const placed = addFinding(repo, input({ kind: "retro" }));
+  assert.deepEqual(JSON.parse((await cli("list", "--path", "README.md", "--json")).stdout), [
+    showFinding(repo, placed.id),
+  ]);
+});
+
+test("notes check their place at HEAD and distinguish different titles on the same line", async () => {
+  writeFileSync(join(fx.main, "README.md"), "edited\nnew line\n");
+  for (const kind of ["follow-up", "retro"] as const) {
+    const value = input({ kind });
+    assert.throws(() => addFinding(repo, { ...value, path: "missing.md" }), fails(2));
+    assert.throws(() => addFinding(repo, { ...value, line: 2 }), fails(2));
+    const first = await cli("add", "--file", inputFile(value));
+    assert.equal(first.code, 0, first.stderr);
+    const record = showFinding(repo, first.stdout.trim());
+    assert.equal(record.path, "README.md");
+    assert.equal(record.line, 1);
+    assert.equal(record.anchor, createHash("sha256").update("fixture").digest("hex"));
+    const second = await cli("add", "--file", inputFile({ ...value, title: "Keep the search field visible" }));
+    assert.equal(second.code, 0, second.stderr);
+    assert.notEqual(first.stdout, second.stdout);
+    const duplicate = await cli("add", "--file", inputFile({ ...value, detail: "Another example" }));
+    assert.equal(duplicate.code, 3, duplicate.stderr);
+    assert.equal(duplicate.stdout, first.stdout);
+    assert.equal(listFindings(repo, { kind }).length, 2);
+  }
+});
+
+test("code findings need a place and notes must give both path and line or neither", async () => {
+  for (const kind of ["bug", "security", "follow-up", "retro"] as const) {
+    const value = { ...note("retro"), kind };
+    for (const partial of [{ path: "README.md" }, { line: 1 }]) {
+      const result = await cli("add", "--file", inputFile({ ...value, ...partial }));
+      assert.equal(result.code, 2, result.stderr);
+    }
+    if (kind === "bug" || kind === "security") assert.throws(() => addFinding(repo, value), fails(2));
+  }
+  assert.equal(existsSync(stateDir(repo)), false);
+});
+
+test("stored code findings need a place and stored notes reject partial places", () => {
+  const path = "README.md";
+  const line = 1;
+  const anchor = createHash("sha256").update("fixture").digest("hex");
+  for (const value of [input(), input({ kind: "retro" }), note("follow-up")]) {
+    const { id } = addFinding(repo, value);
+    const record = JSON.parse(readFileSync(stored(id), "utf8"));
+    delete record.path;
+    delete record.line;
+    delete record.anchor;
+    const partial = [{ path }, { line }, { anchor }, { path, line }, { path, anchor }, { line, anchor }];
+    for (const place of value.kind === "bug" ? [...partial, {}] : partial) {
+      writeFileSync(stored(id), JSON.stringify({ ...record, ...place }));
+      assert.throws(() => showFinding(repo, id), fails(1));
+    }
+  }
+});
+
+test("repeat counts each linked branch once, including the original review branch", async () => {
+  const { id } = addFinding(repo, input());
+  approveFindings(repo, [id], "P1");
+  claimFindings(repo, [id], target());
+  const before = JSON.parse(readFileSync(stored(id), "utf8"));
+  for (const [branch, count] of [
+    ["recense-fixture", 1],
+    ["row-height", 2],
+    ["selection/label", 3],
+  ] as const) {
+    const cwd = join(env.root, `linked-${count}`);
+    gitIn(fx.main, "worktree", "add", "--quiet", "-b", branch, cwd);
+    const repeat = () => runWt(join(fx.main, "bin/findings"), ["repeat", id], { cwd });
+    const original = readFileSync(stored(id));
+    const result = await repeat();
+    assert.deepEqual(result, { code: count === 1 ? 3 : 0, stdout: `${id}\t${count}\n`, stderr: "" });
+    const once = readFileSync(stored(id));
+    if (count === 1) assert.deepEqual(once, original);
+    assert.deepEqual(await repeat(), { code: 3, stdout: `${id}\t${count}\n`, stderr: "" });
+    assert.deepEqual(readFileSync(stored(id)), once);
+  }
+  const { sightings, ...after } = JSON.parse(readFileSync(stored(id), "utf8"));
+  assert.deepEqual(after, before);
+  assert.deepEqual(sightings, [
+    { at: new Date(sightings[0].at).toISOString(), branch: "row-height" },
+    { at: new Date(sightings[1].at).toISOString(), branch: "selection/label" },
+  ]);
+  assert.deepEqual(readdirSync(findingsDir(repo)), [`${id}.json`]);
+  const shown = JSON.parse((await cli("show", id)).stdout);
+  assert.deepEqual(shown, { ...before, sightings, seen: 3, orphaned: false });
+  assert.deepEqual(JSON.parse((await cli("list", "--json")).stdout), [shown]);
+  assert.match((await cli("list")).stdout, /\tmedium\t3\tREADME\.md:1\t/);
+});
+
+test("repeat from main counts every call under the lock and preserves a dismissed note", async () => {
+  const { id } = addFinding(repo, note("follow-up"));
+  resolveFinding(repo, id, { dismissed: "Already covered" });
+  const before = JSON.parse(readFileSync(stored(id), "utf8"));
+  const calls = await Promise.all([cli("repeat", id), cli("repeat", id)]);
+  assert.deepEqual(
+    calls.map((result) => result.code),
+    [0, 0],
+  );
+  assert.deepEqual(calls.map((result) => result.stdout).sort(), [`${id}\t2\n`, `${id}\t3\n`]);
+  const { sightings, ...after } = JSON.parse(readFileSync(stored(id), "utf8"));
+  assert.deepEqual(after, before);
+  assert.equal(sightings.length, 2);
+  for (const sighting of sightings) assert.deepEqual(sighting, { at: new Date(sighting.at).toISOString() });
+  assert.equal(showFinding(repo, id).seen, 3);
+  assert.deepEqual(readdirSync(findingsDir(repo)), [`${id}.json`]);
+});
+
+test("repeat accepts open, stale and fixed records and leaves their resolution alone", () => {
+  const { id } = addFinding(repo, input({ source: { kind: "groom", pass: "first" } }));
+  assert.deepEqual(repeatFinding(repo, id), { added: true, seen: 2 });
+  resolveFinding(repo, id, { stale: true });
+  const fixed = addFinding(repo, input({ rule: "fixed" })).id;
+  resolveFinding(repo, fixed, { fixed: gitIn(fx.main, "rev-parse", "HEAD") });
+  for (const key of [id, fixed]) {
+    const previous = showFinding(repo, key);
+    assert.deepEqual(repeatFinding(repo, key), { added: true, seen: previous.seen + 1 });
+    const current = showFinding(repo, key);
+    assert.equal(current.state, previous.state);
+    assert.deepEqual(current.resolution, previous.resolution);
+  }
+});
+
+test("repeat refuses unknown ids like show and refuses a detached linked worktree", async () => {
+  const unknown = "f-000000000000";
+  assert.deepEqual(await cli("repeat", unknown), await cli("show", unknown));
+  const { id } = addFinding(repo, note("retro"));
+  const before = readFileSync(stored(id));
+  const cwd = join(env.root, "detached");
+  gitIn(fx.main, "worktree", "add", "--quiet", "--detach", cwd, "HEAD");
+  const result = await runWt(join(fx.main, "bin/findings"), ["repeat", id], { cwd });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /detached HEAD/);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(readFileSync(stored(id)), before);
+});
+
+test("stored sightings require a nonempty array of timestamps and optional valid branches", () => {
+  const { id } = addFinding(repo, input());
+  const original = JSON.parse(readFileSync(stored(id), "utf8"));
+  const at = original.createdAt;
+  for (const sightings of [
+    null,
+    {},
+    [],
+    [null],
+    [{}],
+    [{ branch: "row-height" }],
+    [{ at: "later" }],
+    [{ at, count: 2 }],
+    [{ at }, { at, branch: "main" }],
+    [{ at, branch: null }],
+    [{ at, branch: "../bad" }],
+  ]) {
+    writeFileSync(stored(id), JSON.stringify({ ...original, sightings }));
+    const before = readFileSync(stored(id));
+    assert.throws(() => showFinding(repo, id), fails(1));
+    assert.throws(() => repeatFinding(repo, id), fails(1));
+    assert.deepEqual(readFileSync(stored(id)), before);
+    assert.deepEqual(listFindings(repo), []);
+  }
+});
+
 async function triagePage(cwd = fx.main): Promise<{ page: string | null; key: string; findings: string[] }> {
   const result = await runWt(join(fx.main, "bin/findings"), ["page"], { cwd });
   assert.equal(result.code, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
+
+test("notes stay out of triage and fixer bundles with or without a place", async () => {
+  const notes = [
+    addFinding(repo, note("follow-up")).id,
+    addFinding(repo, input({ kind: "retro", title: "Check wider screens" })).id,
+  ];
+  const empty = await triagePage();
+  assert.equal(empty.page, null);
+  assert.deepEqual(empty.findings, []);
+  assert.equal(existsSync(join(fx.main, ".wt", "triage.md")), false);
+
+  const code = addFinding(repo, input()).id;
+  const result = await triagePage();
+  assert.ok(result.page);
+  assert.deepEqual(result.findings, [code]);
+  const page = readFileSync(result.page, "utf8");
+  assert.doesNotMatch(page, /Check wider screens|Check the empty view/);
+  const untriaged = await cli("list", "--triage", "untriaged", "--json");
+  assert.deepEqual(JSON.parse(untriaged.stdout), [showFinding(repo, code)]);
+  const before = listFindings(repo);
+  for (const id of notes) {
+    const approval = await cli("approve", code, id, "--priority", "P1");
+    assert.equal(approval.code, 2);
+    assert.match(approval.stderr, /follow-ups or retro notes/);
+    assert.equal((await cli("skip", code, id)).code, 2);
+    assert.throws(() => claimFindings(repo, [id], target()), { code: 1, message: /follow-ups or retro notes/ });
+    assert.throws(() => readBundleFindings(repo, [id]), { code: 2, message: /follow-ups or retro notes/ });
+    assert.deepEqual(listFindings(repo), before);
+  }
+});
 
 test("page groups findings in page order, fences their text and excerpts main HEAD", async () => {
   const path = "docs/guide`/chapter.md";
@@ -635,7 +893,10 @@ test("approve rejects an invalid priority or id and refuses a mixed batch atomic
     const result = await cli("approve", open, id, "--priority", "P0");
     if (id === security || id === large) {
       assert.equal(result.code, 2);
-      assert.equal(result.stderr.trim(), "/e-fix does not take security or large findings. Nothing was changed.");
+      assert.equal(
+        result.stderr.trim(),
+        "/e-fix does not take security or large findings, follow-ups or retro notes. Nothing was changed.",
+      );
     } else {
       assert.equal(result.code, 1);
       assert.equal(
@@ -731,7 +992,7 @@ test("claim accepts and stores a worktree under a home folder", () => {
   const record = JSON.parse(readFileSync(stored(id), "utf8"));
   assert.equal(record.state, "claimed");
   assert.equal(record.claim.worktree, worktree);
-  assert.deepEqual(listFindings(repo), [{ ...record, orphaned: true }]);
+  assert.deepEqual(listFindings(repo), [{ ...record, orphaned: true, seen: 1 }]);
 });
 
 test("orphan release rechecks every claim field and the worktree directory", () => {
@@ -1111,7 +1372,7 @@ test("list is read-only when absent and filters and sorts records with orphan st
   assert.deepEqual(listFindings(repo, { path: "not-tracked" }), []);
   assert.deepEqual(readFileSync(stored(first)), recordBefore);
   const text = await cli("list", "--state", "claimed");
-  assert.equal(text.stdout, `${first}\tclaimed orphaned\tP1\tbug\tmedium\tdocs/guide.md:1\t${input().title}\n`);
+  assert.equal(text.stdout, `${first}\tclaimed orphaned\tP1\tbug\tmedium\t1\tdocs/guide.md:1\t${input().title}\n`);
   const json = await cli("list", "--json", "--path", "docs");
   assert.equal(JSON.parse(json.stdout)[0].orphaned, true);
   // Timestamp ordering comes first; ids break ties independent of directory order.
@@ -1236,6 +1497,7 @@ test("strict stored validation rejects corruption, extra fields and invalid stat
     { resolution: { at: original.createdAt } },
     { state: "dismissed", resolution: { at: original.createdAt, reason: "" } },
     { orphaned: false },
+    { seen: 1 },
   ]) {
     writeFileSync(stored(id), JSON.stringify({ ...original, ...patch }));
     const before = readFileSync(stored(id));
@@ -1297,7 +1559,7 @@ test("list skips corrupt, symlinked and invalidly named records with diagnostics
     assert.equal(result.code, 0, result.stderr);
     assert.deepEqual(result.stderr.trimEnd().split("\n").sort(), expected);
     if (flags.length) assert.deepEqual(JSON.parse(result.stdout), findings);
-    else assert.equal(result.stdout, `${valid}\topen\t-\tbug\tmedium\tREADME.md:1\t${input().title}\n`);
+    else assert.equal(result.stdout, `${valid}\topen\t-\tbug\tmedium\t1\tREADME.md:1\t${input().title}\n`);
   }
   assert.equal(readFileSync(stored(corrupt), "utf8"), "{not json");
   assert.equal(lstatSync(stored(linked)).isSymbolicLink(), true);
@@ -1493,9 +1755,12 @@ test("bin/findings help lists every registry, fixer and groom command", async ()
   for (const usage of [
     "add --file <file>",
     "list [--state <s>] [--kind <k>] [--path <p>] [--triage approved|untriaged] [--json]",
-    "untriaged means open with no approval. approved means an approval in any state.",
+    "follow-up and retro may omit both path and line",
+    "untriaged means open with no approval, excluding follow-ups and retro notes.",
+    "approved means an approval in any state.",
     "page ",
     "show <id>",
+    "repeat <id>",
     "approve <id>... --priority P0|P1|P2",
     "skip <id>...",
     "release <id>...",
@@ -1509,6 +1774,7 @@ test("bin/findings help lists every registry, fixer and groom command", async ()
       usage,
     );
   }
+  assert.match(result.stdout, /repeat <id>.*3 if this branch already counted/);
   assert.deepEqual(
     lines.filter((line) => line.includes("--slug")),
     ["spawn <id,id> --slug <slug> [--model <m>] [--effort <e>]"],

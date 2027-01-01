@@ -18,7 +18,17 @@ import { isAbsolute, join } from "node:path";
 import { checkText } from "../../../scripts/check-public.ts";
 import { renderTriagePage } from "./findings-page.ts";
 import { findingAnchor, findingLines, sha256 } from "./findings-source.ts";
-import { type Finding, type FindingInput, KINDS, PRIORITIES, STATES } from "./findings-types.ts";
+import {
+  type AnchoredInput,
+  type CodeFinding,
+  type Finding,
+  type FindingInput,
+  isCodeFinding,
+  isNoteKind,
+  KINDS,
+  PRIORITIES,
+  STATES,
+} from "./findings-types.ts";
 import { run, runBytes } from "./proc.ts";
 import { isFindingId, stateDir, withStateLock } from "./registry.ts";
 import { GIT_BASE, type Repo } from "./repo.ts";
@@ -26,7 +36,8 @@ import { branchName, commitSha, readFileBytes, readTextFile, WtError } from "./v
 
 export type { Finding, FindingInput } from "./findings-types.ts";
 
-const INPUT_KEYS = ["title", "detail", "path", "line", "kind", "severity", "size", "source"];
+const INPUT_KEYS = ["title", "detail", "kind", "severity", "size", "source"];
+const OPTIONAL_KEYS = ["path", "line", "rule"];
 const HASH = /^[0-9a-f]{64}$/;
 const CONTROLS = /\p{Cc}/u;
 const BLOB = /^[0-9a-f]{40}$/;
@@ -39,7 +50,9 @@ export interface FindingFilters {
   path?: string;
 }
 
-export type BundleFinding = Omit<FindingInput, "source"> & Pick<Finding, "id" | "commit" | "createdAt">;
+type FixableFinding = CodeFinding & { kind: Exclude<CodeFinding["kind"], "security">; size: "small" };
+export type BundleFinding = Pick<FixableFinding, Exclude<keyof FindingInput, "source"> | "id" | "commit" | "createdAt">;
+type ListedFinding = Finding & { orphaned: boolean; seen: number };
 
 export type FindingResolution = { fixed: string } | { dismissed: string } | { stale: true };
 type ClaimOwner = { branch: string; worktree: string };
@@ -114,7 +127,7 @@ function checkedBranch(value: unknown): string {
 }
 
 function parseInput(value: unknown): FindingInput {
-  const data = object(value, INPUT_KEYS, ["rule"]);
+  const data = object(value, INPUT_KEYS, OPTIONAL_KEYS);
   const source = object(data.source, ["kind"], ["branch", "round", "pass"]);
   let parsedSource: FindingInput["source"];
   if (source.kind === "review") {
@@ -129,22 +142,28 @@ function parseInput(value: unknown): FindingInput {
     parsedSource = { kind: "groom", pass: sourceTag(source.pass, "source pass") };
   } else invalid("source kind");
   publicText(parsedSource.kind, "source kind");
-  const result: FindingInput = {
+  const result: Omit<FindingInput, "path" | "line"> = {
     title: checkedText(data.title, "title", 120),
     detail: checkedText(data.detail, "detail", 4000, true),
-    path: inputPath(data.path),
-    line: data.line as number,
     kind: choice(data.kind, KINDS, "kind"),
     severity: choice(data.severity, ["high", "medium", "low"], "severity"),
     size: choice(data.size, ["small", "large"], "size"),
     source: parsedSource,
   };
-  if (!Number.isSafeInteger(result.line) || result.line < 1) invalid("line");
   if (Object.hasOwn(data, "rule")) {
     result.rule = checkedText(data.rule, "rule", 80);
     if (!/^[a-z0-9-]+$/.test(result.rule)) invalid("rule");
   }
-  return result;
+  const hasPath = Object.hasOwn(data, "path");
+  const hasLine = Object.hasOwn(data, "line");
+  if (hasPath !== hasLine) invalid("place: give both path and line");
+  if (!hasPath) {
+    if (!isNoteKind(result.kind)) invalid("place: path and line are required");
+    return { ...result, kind: result.kind };
+  }
+  const path = inputPath(data.path);
+  if (typeof data.line !== "number" || !Number.isSafeInteger(data.line) || data.line < 1) invalid("line");
+  return { ...result, path, line: data.line };
 }
 
 function findingId(value: string): string {
@@ -177,27 +196,41 @@ function claimTarget(value: unknown): ClaimOwner {
   return { branch, worktree };
 }
 
-function fingerprint(input: FindingInput, anchor: string): string {
-  return sha256([input.path, input.kind, input.rule ?? "", anchor].join("\n"));
+function fingerprint(input: FindingInput, anchor?: string): string {
+  const parts = [input.path ?? "", input.kind, input.rule ?? "", anchor ?? ""];
+  if (isNoteKind(input.kind)) parts.push(input.title);
+  return sha256(parts.join("\n"));
 }
 
 function parseStored(value: unknown, id: string): Finding {
   const data = object(
     value,
-    [...INPUT_KEYS, "version", "id", "fingerprint", "commit", "anchor", "state", "createdAt"],
-    ["rule", "approval", "claim", "resolution"],
+    [...INPUT_KEYS, "version", "id", "fingerprint", "commit", "state", "createdAt"],
+    [...OPTIONAL_KEYS, "anchor", "approval", "claim", "resolution", "sightings"],
   );
   const input = parseInput(
     Object.fromEntries(
-      [...INPUT_KEYS, "rule"].filter((key) => Object.hasOwn(data, key)).map((key) => [key, data[key]]),
+      [...INPUT_KEYS, ...OPTIONAL_KEYS].filter((key) => Object.hasOwn(data, key)).map((key) => [key, data[key]]),
     ),
   );
-  if (data.version !== 1 || data.id !== id || typeof data.anchor !== "string" || !HASH.test(data.anchor))
-    invalid("record");
-  if (data.fingerprint !== fingerprint(input, data.anchor) || id !== `f-${String(data.fingerprint).slice(0, 12)}`)
+  if (data.version !== 1 || data.id !== id) invalid("record");
+  let anchor: string | undefined;
+  if (input.path !== undefined) {
+    if (typeof data.anchor !== "string" || !HASH.test(data.anchor)) invalid("anchor");
+    anchor = data.anchor;
+  } else if (Object.hasOwn(data, "anchor")) invalid("anchor");
+  if (data.fingerprint !== fingerprint(input, anchor) || id !== `f-${String(data.fingerprint).slice(0, 12)}`)
     invalid("fingerprint");
   commitSha(data.commit as string);
   timestamp(data.createdAt);
+  if (Object.hasOwn(data, "sightings")) {
+    if (!Array.isArray(data.sightings) || !data.sightings.length) invalid("sightings");
+    for (const value of data.sightings) {
+      const sighting = object(value, ["at"], ["branch"]);
+      timestamp(sighting.at);
+      if (Object.hasOwn(sighting, "branch")) checkedBranch(sighting.branch);
+    }
+  }
   if (Object.hasOwn(data, "approval")) {
     const approval = object(data.approval, ["priority", "at"]);
     choice(approval.priority, PRIORITIES, "priority");
@@ -283,7 +316,7 @@ function stageFile(directory: string, id: string, content: string | Buffer, temp
   return temp;
 }
 
-function replaceFile(directory: string, name: string, content: string): void {
+export function replaceFile(directory: string, name: string, content: string | Buffer): void {
   const temps = new Set<string>();
   try {
     const temp = stageFile(directory, name, content, temps);
@@ -305,7 +338,10 @@ function writeFindings(repo: Repo, findings: Finding[]): void {
     const staged = findings.map((finding) => {
       const path = join(findingsDir(repo), `${finding.id}.json`);
       const previous = lstatSync(path, { throwIfNoEntry: false }) ? readFileBytes(path) : null;
-      const temp = stageFile(findingsDir(repo), finding.id, `${JSON.stringify(finding, null, 2)}\n`, temps);
+      const content = `${JSON.stringify(finding, null, 2)}\n`;
+      // Repeated sightings must never grow a record beyond the reader's limit.
+      if (Buffer.byteLength(content) > 1024 * 1024) storageError();
+      const temp = stageFile(findingsDir(repo), finding.id, content, temps);
       return { id: finding.id, path, previous, temp };
     });
     for (const record of staged) {
@@ -371,30 +407,35 @@ function headCommit(repo: Repo): string {
   return commitSha(result.stdout.trim());
 }
 
+function anchorAt(repo: Repo, commit: string, path: string, lineNumber: number): string {
+  const tree = runBytes(
+    "git",
+    [...GIT_BASE, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", path],
+    gitOptions(repo),
+  );
+  gitResult(tree.code, 2, "Could not read finding path at HEAD.");
+  const entry = /^(100644|100755) blob ([0-9a-f]{40})\t([^\0]+)\0$/.exec(tree.stdout.toString("utf8"));
+  if (!entry || entry[3] !== path) invalid("path: expected a regular file tracked at HEAD");
+  const blob = runBytes("git", [...GIT_BASE, "cat-file", "blob", entry[2] as string], gitOptions(repo));
+  gitResult(blob.code, 2, "Could not read finding blob at HEAD.");
+  let lines: string[];
+  try {
+    lines = findingLines(blob.stdout);
+  } catch {
+    invalid("path: expected UTF-8");
+  }
+  const line = lines[lineNumber - 1];
+  if (line === undefined) invalid("line");
+  return findingAnchor(line);
+}
+
 export function addFinding(repo: Repo, value: unknown): { id: string; created: boolean } {
   const input = parseInput(value);
   return mutate(repo, () => {
     const commit = headCommit(repo);
-    const tree = runBytes(
-      "git",
-      [...GIT_BASE, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", commit, "--", input.path],
-      gitOptions(repo),
-    );
-    gitResult(tree.code, 2, "Could not read finding path at HEAD.");
-    const entry = /^(100644|100755) blob ([0-9a-f]{40})\t([^\0]+)\0$/.exec(tree.stdout.toString("utf8"));
-    if (!entry || entry[3] !== input.path) invalid("path: expected a regular file tracked at HEAD");
-    const blob = runBytes("git", [...GIT_BASE, "cat-file", "blob", entry[2] as string], gitOptions(repo));
-    gitResult(blob.code, 2, "Could not read finding blob at HEAD.");
-    let lines: string[];
-    try {
-      lines = findingLines(blob.stdout);
-    } catch {
-      invalid("path: expected UTF-8");
-    }
-    const line = lines[input.line - 1];
-    if (line === undefined) invalid("line");
-    const anchor = findingAnchor(line);
-    const hash = fingerprint(input, anchor);
+    const record: AnchoredInput =
+      input.path === undefined ? input : { ...input, anchor: anchorAt(repo, commit, input.path, input.line) };
+    const hash = fingerprint(input, record.anchor);
     const id = `f-${hash.slice(0, 12)}`;
     storageDirectory(repo, true);
     if (lstatSync(join(findingsDir(repo), `${id}.json`), { throwIfNoEntry: false })) {
@@ -403,12 +444,11 @@ export function addFinding(repo: Repo, value: unknown): { id: string; created: b
     }
     writeFindings(repo, [
       {
-        ...input,
+        ...record,
         version: 1,
         id,
         fingerprint: hash,
         commit,
-        anchor,
         state: "open",
         createdAt: new Date().toISOString(),
       },
@@ -417,21 +457,49 @@ export function addFinding(repo: Repo, value: unknown): { id: string; created: b
   });
 }
 
-function withOrphaned(finding: Finding): Finding & { orphaned: boolean } {
-  let orphaned = false;
-  if (finding.claim) {
-    try {
-      orphaned = !statSync(finding.claim.worktree).isDirectory();
-    } catch (e) {
-      if (!["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) storageError();
-      orphaned = true;
-    }
-  }
-  return { ...finding, orphaned };
+function seenCount(finding: Finding): number {
+  return 1 + (finding.sightings?.length ?? 0);
 }
 
-export function showFinding(repo: Repo, id: string): Finding & { orphaned: boolean } {
-  return withOrphaned(readFinding(repo, findingId(id)));
+export function repeatFinding(repo: Repo, id: string): { added: boolean; seen: number } {
+  findingId(id);
+  let branch: string | undefined;
+  if (repo.callerTop !== repo.mainRoot) {
+    if (!repo.callerBranch) throw new WtError(1, "Cannot record a repeat from a worktree with a detached HEAD.");
+    branch = checkedBranch(repo.callerBranch);
+  }
+  return mutate(repo, () => {
+    const finding = readFinding(repo, id);
+    if (
+      branch !== undefined &&
+      ((finding.source.kind === "review" && finding.source.branch === branch) ||
+        finding.sightings?.some((sighting) => sighting.branch === branch))
+    )
+      return { added: false, seen: seenCount(finding) };
+    const at = new Date().toISOString();
+    finding.sightings ??= [];
+    finding.sightings.push(branch === undefined ? { at } : { at, branch });
+    writeFindings(repo, [finding]);
+    return { added: true, seen: seenCount(finding) };
+  });
+}
+
+function isOrphaned(finding: Finding): boolean {
+  if (!finding.claim) return false;
+  try {
+    return !statSync(finding.claim.worktree).isDirectory();
+  } catch (e) {
+    if (!["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) storageError();
+    return true;
+  }
+}
+
+function listedFinding(finding: Finding): ListedFinding {
+  return { ...finding, orphaned: isOrphaned(finding), seen: seenCount(finding) };
+}
+
+export function showFinding(repo: Repo, id: string): ListedFinding {
+  return listedFinding(readFinding(repo, findingId(id)));
 }
 
 /** Read under the findings lock. Report each unreadable record skipped by the listing. */
@@ -462,6 +530,7 @@ function readStoredFindings(repo: Repo, onSkipped?: (message: string) => void): 
 }
 
 function triageStatus(finding: Finding): "approved" | "untriaged" | undefined {
+  if (!isCodeFinding(finding)) return undefined;
   if (finding.approval) return "approved";
   if (finding.state === "open") return "untriaged";
 }
@@ -470,7 +539,7 @@ export function listFindings(
   repo: Repo,
   filters: FindingFilters = {},
   onSkipped?: (message: string) => void,
-): (Finding & { orphaned: boolean })[] {
+): ListedFinding[] {
   if (filters.state !== undefined) choice(filters.state, STATES, "state");
   if (filters.triage !== undefined) choice(filters.triage, ["approved", "untriaged"], "triage");
   if (filters.kind !== undefined) choice(filters.kind, KINDS, "kind");
@@ -483,10 +552,10 @@ export function listFindings(
         (filters.state === undefined || finding.state === filters.state) &&
         (filters.triage === undefined || filters.triage === triageStatus(finding)) &&
         (filters.kind === undefined || finding.kind === filters.kind) &&
-        (filters.path === undefined || finding.path === filters.path || finding.path.startsWith(`${filters.path}/`)),
+        (filters.path === undefined || finding.path === filters.path || finding.path?.startsWith(`${filters.path}/`)),
     )
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-    .map(withOrphaned);
+    .map(listedFinding);
 }
 
 export function writeTriagePage(repo: Repo): { page: string | null; key: string; findings: string[] } {
@@ -524,6 +593,12 @@ function triageIds(repo: Repo, ids: string[], action: "approves" | "skips"): str
   return validIds;
 }
 
+function isFixable(finding: Finding): finding is FixableFinding {
+  return isCodeFinding(finding) && finding.kind !== "security" && finding.size === "small";
+}
+
+const NOT_FIXABLE = "/e-fix does not take security or large findings, follow-ups or retro notes.";
+
 export function approveFindings(repo: Repo, ids: string[], priority: unknown): void {
   const validIds = triageIds(repo, ids, "approves");
   const checkedPriority = choice(priority, PRIORITIES, "priority");
@@ -532,8 +607,7 @@ export function approveFindings(repo: Repo, ids: string[], priority: unknown): v
     const findings = validIds.map((id) => {
       const finding = readFinding(repo, id);
       if (finding.state !== "open") throw new WtError(1, `Finding ${id} is claimed or resolved. Nothing was changed.`);
-      if (finding.kind === "security" || finding.size === "large")
-        throw new WtError(2, "/e-fix does not take security or large findings. Nothing was changed.");
+      if (!isFixable(finding)) throw new WtError(2, `${NOT_FIXABLE} Nothing was changed.`);
       return { ...finding, approval };
     });
     writeFindings(repo, findings);
@@ -546,6 +620,8 @@ export function skipFindings(repo: Repo, ids: string[]): void {
     const resolution = { at: new Date().toISOString(), reason: "skipped by the owner in triage" };
     const findings = validIds.map((id) => {
       const finding = readFinding(repo, id);
+      if (!isCodeFinding(finding))
+        throw new WtError(2, "Follow-ups and retro notes are outside triage. Nothing was changed.");
       if (finding.state !== "open" || finding.approval)
         throw new WtError(1, `Finding ${id} is claimed, resolved or approved. Nothing was changed.`);
       return { ...finding, state: "dismissed" as const, resolution };
@@ -563,8 +639,7 @@ export function readBundleFindings(repo: Repo, ids: string[]): BundleFinding[] {
   return checkedFindingIds(ids).map((id) => {
     const finding = readFinding(repo, id, 2);
     if (finding.state !== "open") throw new WtError(3, `Finding ${id} is already claimed or resolved.`);
-    if (finding.kind === "security" || finding.size === "large")
-      throw new WtError(2, `Finding ${id} needs an issue. Only small, non-security findings can be bundled.`);
+    if (!isFixable(finding)) throw new WtError(2, `Cannot bundle finding ${id}. ${NOT_FIXABLE}`);
     requireFindingApproval(finding);
     return finding;
   });
@@ -575,8 +650,9 @@ export function claimFindings(repo: Repo, ids: string[], target: ClaimOwner): vo
   const claim = { ...claimTarget(target), at: new Date().toISOString() };
   mutate(repo, () => {
     const findings = validIds.map((id) => readFinding(repo, id));
-    if (findings.some((finding) => finding.state !== "open" || finding.kind === "security" || finding.size === "large"))
-      throw new WtError(1, "Only open, small, non-security findings can be claimed. Nothing was changed.");
+    if (findings.some((finding) => !isFixable(finding))) throw new WtError(1, `${NOT_FIXABLE} Nothing was changed.`);
+    if (findings.some((finding) => finding.state !== "open"))
+      throw new WtError(1, "Only open findings can be claimed. Nothing was changed.");
     for (const finding of findings) requireFindingApproval(finding);
     writeFindings(
       repo,
@@ -636,7 +712,7 @@ export function releaseOrphanedClaim(
     const claim = finding?.claim;
     if (finding?.state !== "claimed" || !claim) return false;
     if (claim.branch !== seen.branch || claim.worktree !== seen.worktree || claim.at !== seen.at) return false;
-    if (!withOrphaned(finding).orphaned || isLocked(claim.worktree)) return false;
+    if (!isOrphaned(finding) || isLocked(claim.worktree)) return false;
     writeFindings(repo, [reopened(finding)]);
     return true;
   });
