@@ -408,6 +408,11 @@ test("nothing is packed for commits that a push would refuse", (t) => {
     assert(!result.stderr.includes(".."), result.stderr);
     assert(result.stderr.includes("; run <main>/bin/wt notify blocked and report this reason. No tests run here\n"), result.stderr);
     assert.doesNotMatch(result.stderr, /Remove |remove |global git config/);
+    if (reason === "author email") {
+      const line = "gate: check:public refuses commits that would go to a box; run <main>/bin/wt notify blocked and report this reason. No tests run here\n";
+      assert(result.stderr.includes(line), result.stderr);
+      assert(result.stderr.indexOf(reason) < result.stderr.indexOf(line), result.stderr);
+    }
     assert.deepEqual(dispatched(gate), []);
     assert(!existsSync(join(gate.cwd, ".gate/head.pack")));
   }
@@ -1182,7 +1187,7 @@ test("every refusal names the owner step, unless the step is harmless and the ag
     ["Found replace refs", owner],
     ["Found a graft file", owner],
     ["check:public: private terms list required", owner],
-    ["check:public refuses commits that would go to a box:\ncommit 1111111 author email:1:1: email address", owner],
+    ["check:public refuses commits that would go to a box", owner],
     [".gate must be a directory in the checkout", owner],
     ["Found GIT_REPLACE_REF_BASE", owner],
     ["Found GIT_GRAFT_FILE", owner],

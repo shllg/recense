@@ -199,7 +199,10 @@ function checkSentCommits(cwd: string, head: string): void {
   const known = spawnSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd, stdio: "ignore" }).status === 0;
   const { hits } = checkPublic({ cwd, root: repo.mainRoot, requireTerms: true,
     commits: known ? `${ref}..${head}` : `${head}^!`, identities: true });
-  if (hits.length) throw new Error(`check:public refuses commits that would go to a box:\n${hits.join("\n")}`);
+  if (!hits.length) return;
+  // The hits come first, so that the gate's one line with the reason and the step ends the output.
+  console.error(hits.join("\n"));
+  throw new Error("check:public refuses commits that would go to a box");
 }
 
 /** Writes .gate/head.pack and returns the base it packed with HEAD, if any. */
