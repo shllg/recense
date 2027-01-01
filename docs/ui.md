@@ -503,8 +503,9 @@ States. A part that can be in one of these states shows it:
 
 - The writeup runs in four layers: Decide, Frame, Topics, Trail. `DepthMarker` follows the
   scroll: in the reading tab row on desktop and tablet, compact in the header on the phone. A
-  layer without content shows at 0.4 opacity; the current one has `aria-current="step"`. On a
-  review with a Questions tab, the marker moves to a second line when both do not fit.
+  layer without content shows at 0.4 opacity; the current one has `aria-current="step"`. On an
+  item with a Questions tab, the tabs and the marker wrap onto further lines when they do not
+  fit, so no tab or count scrolls out of view.
 - On desktop and tablet the opening card ends with a full-width foot. A `--border-1` hairline
   separates the `--bg-sunken` well from the prose. The facts wrap in `--type-meta` and `--fg-2`
   without an accent. They show the machine, project and area, branch, commits, line totals, file
