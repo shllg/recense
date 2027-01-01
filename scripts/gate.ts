@@ -464,7 +464,12 @@ function boxRoute(): Route {
     if (aws.stdout.split("\n").includes(profile)) return refused(`box cannot read the AWS profile ${profile}`);
     return { remote: false, why: `this device has no AWS profile ${profile}` };
   }
-  return refused(`box would not use a box: ${why ?? "box status named no routing"}`);
+  return refused(`box would not use a box: ${reasonOnly(why ?? "box status named no routing")}`);
+}
+
+// box words some reasons with advice on the owner's setup. The gate names its own step, so it keeps the reason.
+function reasonOnly(text: string): string {
+  return text.replace(/ \((?:run|see) [^()]*\)|(?: —|;) (?:add|clear|fix|install|lift|reissue|remove|run|set|start|unset) .*$/g, "");
 }
 
 // A refusal names the owner step unless it is listed here as a step an agent can do without touching
@@ -591,9 +596,9 @@ async function dispatch(command: Command, local: boolean): Promise<{ code: numbe
       if (!text) return;
       const refusal = /^not running locally \(BOX_NO_LOCAL\): (.+)$|^(.+); not running locally$/.exec(text);
       // A usage error ends with the usage text, which is not the reason.
-      if (from === "box-aws") said.aws = text.startsWith("usage: ") ? said.aws : text;
-      else if (refusal) said.refusal = refusal[1]?.replace(/; (?:add|fix|install|set|clear|start) [^;]*$/, "") ?? refusal[2];
-      else if (!text.startsWith("routing to ")) said.box = text;
+      if (from === "box-aws") said.aws = text.startsWith("usage: ") ? said.aws : reasonOnly(text);
+      else if (refusal) said.refusal = reasonOnly((refusal[1] ?? refusal[2])!);
+      else if (!text.startsWith("routing to ")) said.box = reasonOnly(text);
     });
   }
   let count = 0;

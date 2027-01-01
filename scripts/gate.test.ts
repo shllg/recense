@@ -557,6 +557,9 @@ case "$REPLY" in
     echo "box: mise install failed" >&2
     echo "box: the command did not start on i-synthetic; not running locally" >&2; exit 69;;
   blocked) echo "box: invalid config/recipe: synthetic; not running locally" >&2; exit 69;;
+  no-local) echo "box: not running locally (BOX_NO_LOCAL): the box stayed silent; start the box or fix the connection" >&2; exit 69;;
+  budget) echo "box-aws: AWS refused run-instances: UnauthorizedOperation: the budget stop is active; lift it from the other account (a readme)" >&2
+    echo "box: no AWS box (box-aws exit 69); not running locally" >&2; exit 69;;
   reclaimed) echo "box: spot box was reclaimed, run again" >&2; exit 75;;
   missing) exit 0;;
   forged) echo "gate-heavy: wrong-nonce green"; exit 0;;
@@ -655,13 +658,15 @@ function boxConfig(t: TestContext) {
 test("a box that refuses the run makes both gates red with its reason and runs no tests here", (t) => {
   for (const args of [["--force"], ["--quick", "--force"]]) {
     for (const [reply, reason] of [["refused", "the account is at its box limit"], ["blocked", "invalid config/recipe: synthetic"],
-      ["setup", "mise install failed; the command did not start on i-synthetic"]] as const) {
+      ["setup", "mise install failed; the command did not start on i-synthetic"],
+      ["no-local", "the box stayed silent"],
+      ["budget", "AWS refused run-instances: UnauthorizedOperation: the budget stop is active"]] as const) {
       const gate = dispatcherFixture(t);
       const result = gate.run(args, { REPLY: reply });
       assert.equal(result.status, 69, result.stderr);
       assert(result.stderr.includes(`gate: the box refused this run (${reason}); rerun the gate once later; if it happens again, run <main>/bin/wt notify blocked and report this reason. No tests run here\n`), result.stderr);
       assert.match(result.stderr, /gate: red (full|quick) at bin\/box \(exit 69\)/);
-      assert(result.stderr.includes("; not running locally\n"), "the box's own lines still show");
+      assert.match(result.stderr, /^box: .*not running locally/m, "the box's own lines still show");
       assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\n$/);
       assert(!gate.steps().some((step) => /^(verify:test|verify:build|verify:harness|exec vitest)/.test(step)));
       assert(!existsSync(gate.receiptPath));
@@ -787,7 +792,7 @@ test("a device with a box set up never runs the tests here, unless the owner's s
     [{ PROBE: "1", RECENSE_BOX: "0" }, "RECENSE_BOX=0 turns the box off"],
     [{ PROBE: "1" }, "box is not on PATH"],
     [{ ROUTING: "LOCAL (recense not enabled on this machine (run box up))" },
-      "box would not use a box: recense not enabled on this machine (run box up)"],
+      "box would not use a box: recense not enabled on this machine"],
     [{ ROUTING: "BLOCKED (rsync missing)" }, "box would not use a box: rsync missing"],
   ] as const) {
     for (const args of [["--force"], ["--quick", "--force"]]) {
@@ -1165,7 +1170,7 @@ test("every refusal names the owner step, unless the step is harmless and the ag
     ["the aws command is not on PATH", owner],
     ["the aws command fails", owner],
     ["box cannot read the AWS profile boxes", owner],
-    ["box would not use a box: recense not enabled on this machine (run box up)", owner],
+    ["box would not use a box: recense not enabled on this machine", owner],
     ["a git identity with local scope is set; bin/wt checks only global and system identities", owner],
     ["Found replace refs", owner],
     ["Found a graft file", owner],
