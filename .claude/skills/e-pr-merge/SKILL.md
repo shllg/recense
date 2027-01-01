@@ -110,6 +110,7 @@ and it refuses while an owner answer waits in recense, also in the main checkout
   - `Stop` — stop here.
 - Exit 1 with `not approved: an owner answer is waiting in review <id>` gives the kind on the next
   line as `waiting answer: go`, `waiting answer: approve` or `waiting answer: unknown`.
+  A missing kind line means `unknown`.
   In the PR's worktree, run "Take the waiting answer" with that id and kind.
   In the main checkout, run `<main>/bin/wt notify blocked`, report the review id and kind,
   say that the answer waits for the PR's worktree to take it, and stop.
@@ -153,13 +154,17 @@ Otherwise continue where this procedure was called.
 
 ### Take the waiting answer
 
-Run this procedure only in the PR's worktree. Run "Check saved feedback" first.
+Run this procedure only in the PR's worktree. First report the review id and the kind, and say that
+the answer still waits in recense, because a later check can stop this procedure.
+Then run "Check saved feedback".
 In a fresh session, with no folder passed, go on only when the kind is `approve`.
-A Go carries the owner's feedback. On `go` or `unknown`, take nothing.
-Run `<main>/bin/wt notify blocked` and report the review id and kind. Say that the answer still waits
-in recense and that the hand-off session or `/e-pr-finalize` in this worktree takes it.
-For `unknown`, also say that recense did not report the kind and may need an update.
-Stop in either case.
+A Go carries the owner's feedback. On `go` or `unknown`, take nothing, run
+`<main>/bin/wt notify blocked`, say who can take the answer, and stop:
+
+- `go`: the hand-off session, or `/e-pr-finalize` in this worktree.
+- `unknown`: the hand-off session while it still runs. Otherwise the owner updates recense and its
+  service and runs `/e-pr-merge` again. Say that recense did not report the kind, and that a fresh
+  `/e-pr-finalize` publishes a new revision, which drops a waiting approval.
 
 When `/e-pr-finalize` passed a folder, use it as `<folder>`. The id from the `bin/wt approval` refusal
 must be the review id `/e-pr-finalize` reported with it in this session.
