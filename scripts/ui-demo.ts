@@ -26,6 +26,7 @@ import { seedAddressed } from "./ui-demo-addressed.ts";
 import { seedContributors } from "./ui-demo-contributors.ts";
 import { seedNeedsYou, seedNeedsYouAnswered } from "./ui-demo-needs-you.ts";
 import { seedPicks } from "./ui-demo-picks.ts";
+import { seedQuestionsPub, seedQuestionsReview } from "./ui-demo-questions.ts";
 import { seedRecordings } from "./ui-demo-recordings.ts";
 import { seedShots } from "./ui-demo-shots.ts";
 
@@ -473,6 +474,8 @@ function makeReviewer(result: Awaited<ReturnType<typeof playRound>>): Reviewer {
 
 type UiRoundResult = Awaited<ReturnType<DemoRound>> & {
   askReviewId?: string;
+  questionsPubId?: string;
+  questionsReviewId?: string;
   recordings?: Awaited<ReturnType<typeof seedRecordings>>;
   shots?: Awaited<ReturnType<typeof seedShots>>;
   addressedReviewId?: string;
@@ -486,8 +489,8 @@ export function startRound(
   agentTags: boolean, pdfs = false, asks = false, recordings = false, shots = false, addressed = false,
   contributors = false, picks = false, needsYou = false,
   steps = {
-    playRound, makeReviewer, seedAgentTags, seedIssueReview, seedAskReview, seedPdfReview, seedRecordings, seedShots,
-    seedAddressed, seedContributors, seedPicks, seedNeedsYou, seedNeedsYouAnswered,
+    playRound, makeReviewer, seedAgentTags, seedIssueReview, seedAskReview, seedQuestionsPub, seedQuestionsReview,
+    seedPdfReview, seedRecordings, seedShots, seedAddressed, seedContributors, seedPicks, seedNeedsYou, seedNeedsYouAnswered,
   },
 ): UiRound {
   return async (context) => {
@@ -496,6 +499,8 @@ export function startRound(
     const tags = agentTags ? await steps.seedAgentTags(context, reviewer) : undefined;
     const issueReviewId = await steps.seedIssueReview(context, reviewer);
     const askReviewId = asks ? await steps.seedAskReview(context, reviewer) : undefined;
+    const questionsPubId = asks ? await steps.seedQuestionsPub(context, reviewer) : undefined;
+    const questionsReviewId = asks ? await steps.seedQuestionsReview(context, reviewer) : undefined;
     if (picks && askReviewId) await steps.seedPicks(context, reviewer, askReviewId);
     const pdfReviewId = pdfs ? await steps.seedPdfReview(context) : undefined;
     const recordingReviews = recordings ? await steps.seedRecordings(context) : undefined;
@@ -505,8 +510,9 @@ export function startRound(
     const needsYouReviewId = needsYou ? await steps.seedNeedsYou(context, reviewer) : undefined;
     const needsYouAnsweredReviewId = needsYou ? await steps.seedNeedsYouAnswered(context, reviewer) : undefined;
     return {
-      ...result, agentTags: tags, issueReviewId, askReviewId, pdfReviewId, recordings: recordingReviews, shots: shotReviews,
-      addressedReviewId, contributorsReviewId, needsYouReviewId, needsYouAnsweredReviewId,
+      ...result, agentTags: tags, issueReviewId, askReviewId, questionsPubId, questionsReviewId, pdfReviewId,
+      recordings: recordingReviews, shots: shotReviews, addressedReviewId, contributorsReviewId,
+      needsYouReviewId, needsYouAnsweredReviewId,
     };
   };
 }
@@ -629,6 +635,8 @@ export async function startDemo(top: string, round?: UiRound, port = worktreePor
       ...(demo.agentTags && { agentTags: demo.agentTags }),
       ...(demo.issueReviewId && { issueReviewId: demo.issueReviewId }),
       ...(demo.askReviewId && { askReviewId: demo.askReviewId }),
+      ...(demo.questionsPubId && { questionsPubId: demo.questionsPubId }),
+      ...(demo.questionsReviewId && { questionsReviewId: demo.questionsReviewId }),
       ...(demo.pdfReviewId && { pdfReviewId: demo.pdfReviewId }),
       ...(recordings && { recordings }),
       ...(shots && { shots }),
@@ -878,6 +886,8 @@ export function startLines(demo: UiRoundResult & { origin: string }): string[] {
   const lines = [`origin: ${demo.origin}`, `review: ${demo.origin}/r/${demo.reviewId}`];
   if (demo.issueReviewId) lines.push(`issue cards: ${demo.origin}/r/${demo.issueReviewId}`);
   if (demo.askReviewId) lines.push(`ask: ${demo.origin}/r/${demo.askReviewId}`);
+  if (demo.questionsPubId) lines.push(`questions pub: ${demo.origin}/r/${demo.questionsPubId}`);
+  if (demo.questionsReviewId) lines.push(`questions review: ${demo.origin}/r/${demo.questionsReviewId}`);
   if (demo.agentTags) {
     lines.push(`agent tag: ${demo.origin}/r/${demo.agentTags.agentItem}`);
     lines.push(`shared tag: ${demo.origin}/r/${demo.agentTags.sharedItem}`);
