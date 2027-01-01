@@ -35,7 +35,7 @@ import {
   showFinding,
 } from "./findings.ts";
 import { renderTriagePage } from "./findings-page.ts";
-import { stateDir, withStateLock } from "./registry.ts";
+import { stateDir, withRegistry, withStateLock } from "./registry.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
 import {
   commitFile,
@@ -497,6 +497,37 @@ test("repeat counts each linked branch once, including the original review branc
   assert.deepEqual(JSON.parse((await cli("list", "--json")).stdout), [shown]);
   assert.match((await cli("list")).stdout, /\tmedium\t3\tREADME\.md:1\t/);
 });
+
+for (const match of ["source", "sighting"]) {
+  test(`repeat counts a reused branch once when its ${match} predates the worktree`, async () => {
+    const branch = match === "source" ? "recense-fixture" : "row-height";
+    const cwd = join(env.root, "linked");
+    gitIn(fx.main, "worktree", "add", "--quiet", "-b", branch, cwd);
+    const { id } = addFinding(repo, input());
+    const at = "2000-01-02T00:00:00.000Z";
+    const record = JSON.parse(readFileSync(stored(id), "utf8"));
+    record.createdAt = match === "source" ? at : "2000-01-01T00:00:00.000Z";
+    if (match === "sighting") record.sightings = [{ at, branch }];
+    writeFileSync(stored(id), JSON.stringify(record));
+
+    const repeat = () => runWt(join(fx.main, "bin/findings"), ["repeat", id], { cwd });
+    const register = (createdAt: string) =>
+      withRegistry(repo, (registry) => {
+        registry.worktrees[branch] = { path: cwd, port: 3637, mode: "local", createdAt };
+      });
+    const seen = match === "source" ? 1 : 2;
+    for (const start of [undefined, "unreadable", "2000-01-01T12:00:00.000Z", at]) {
+      if (start !== undefined) register(start);
+      assert.deepEqual(await repeat(), { code: 3, stdout: `${id}\t${seen}\n`, stderr: "" }, start ?? "unregistered");
+    }
+
+    register("2000-01-02T00:00:00.001Z");
+    assert.deepEqual(await repeat(), { code: 0, stdout: `${id}\t${seen + 1}\n`, stderr: "" });
+    const once = readFileSync(stored(id));
+    assert.deepEqual(await repeat(), { code: 3, stdout: `${id}\t${seen + 1}\n`, stderr: "" });
+    assert.deepEqual(readFileSync(stored(id)), once);
+  });
+}
 
 test("repeat from main counts every call under the lock and preserves a dismissed note", async () => {
   const { id } = addFinding(repo, note("follow-up"));

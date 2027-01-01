@@ -30,7 +30,7 @@ import {
   STATES,
 } from "./findings-types.ts";
 import { run, runBytes } from "./proc.ts";
-import { isFindingId, stateDir, withStateLock } from "./registry.ts";
+import { isFindingId, readRegistry, stateDir, withStateLock } from "./registry.ts";
 import { GIT_BASE, type Repo } from "./repo.ts";
 import { branchName, commitSha, readFileBytes, readTextFile, WtError } from "./validate.ts";
 
@@ -470,12 +470,18 @@ export function repeatFinding(repo: Repo, id: string): { added: boolean; seen: n
   }
   return mutate(repo, () => {
     const finding = readFinding(repo, id);
-    if (
-      branch !== undefined &&
-      ((finding.source.kind === "review" && finding.source.branch === branch) ||
-        finding.sightings?.some((sighting) => sighting.branch === branch))
-    )
-      return { added: false, seen: seenCount(finding) };
+    if (branch !== undefined) {
+      // A reused branch name starts counting again when its new worktree is created.
+      const createdAt = readRegistry(repo).worktrees[branch]?.createdAt;
+      const start = typeof createdAt === "string" ? Date.parse(createdAt) : Number.NaN;
+      const sameRun = (name: string | undefined, at: string) =>
+        name === branch && (!Number.isFinite(start) || Date.parse(at) >= start);
+      if (
+        (finding.source.kind === "review" && sameRun(finding.source.branch, finding.createdAt)) ||
+        finding.sightings?.some((sighting) => sameRun(sighting.branch, sighting.at))
+      )
+        return { added: false, seen: seenCount(finding) };
+    }
     const at = new Date().toISOString();
     finding.sightings ??= [];
     finding.sightings.push(branch === undefined ? { at } : { at, branch });
