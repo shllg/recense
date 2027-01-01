@@ -206,6 +206,10 @@ test("e-work records follow-ups in the ledger before closing and counts duplicat
   const step = skillStep("e-work", 4);
   assert.match(step, /Record every follow-up in the ledger/);
   assert.match(step, /`set -o pipefail; [^`]*bin\/findings list --kind follow-up\b[^`]*\| jq\b/);
+  const repeat = step.match(/ 2\. .*?(?= 3\. )/)?.[0];
+  assert.ok(repeat, "missing follow-up repeat instruction");
+  assert.match(repeat, /earlier item says the same[^.]*run `<main>\/bin\/findings repeat <id>`/);
+  assert.match(repeat, /adds no item\b/);
   const add = step.match(/bin\/findings add --file .*?(?= 4\. )/)?.[0];
   assert.ok(add, "missing follow-up add instruction");
   assert.match(add, /`kind` `"follow-up"`/);
@@ -225,16 +229,34 @@ test("e-work lists exactly the severity and size choices accepted by the registr
   }
 });
 
-test("e-work keeps security problems private and adds the manager's finding unchanged", () => {
-  const bullets = skillStep("e-work", 4).split(" - ");
-  const security = bullets.find((bullet) => bullet.includes("security problem"));
-  assert.ok(security);
-  assert.match(security, /security problem[^.]*add [^.]*`kind` `"security"`/);
-  assert.match(security, /follow the `private` rule/);
+test("e-work records three kinds of problem separately from follow-ups at the worktree's HEAD", () => {
+  const [problems = ""] = skillStep("e-work", 4).split("For each follow-up:");
+  const [rule = "", ...bullets] = problems.split(" - ");
+  assert.match(rule, /Three kinds [^.]*are not follow-ups/);
+  assert.match(rule, /Add each one [^.]*item 3[^.]*own `kind`/);
+  assert.match(rule, /`path` and `line`[^.]*at this worktree's `HEAD`/);
+
   const finding = bullets.find((bullet) => bullet.includes("`finding` object"));
   assert.ok(finding);
   assert.match(finding, /`followUps` entry with a `finding` object/);
-  assert.match(finding, /object unchanged [^.]*add it/);
+  assert.match(finding, /Keep [^.]*other fields as they are/);
+  assert.match(finding, /Skip [^.]*the change has fixed it/);
+
+  const defect = bullets.find((bullet) => bullet.includes("bug or defect you found yourself"));
+  assert.ok(defect);
+  assert.match(defect, /outside the task's scope[^.]*use the `kind` that fits/);
+});
+
+test("e-work keeps security problems private even when a follow-up would be listed without an id", () => {
+  const [problems = "", followUps = ""] = skillStep("e-work", 4).split("For each follow-up:");
+  const security = problems.split(" - ").find((bullet) => bullet.includes("security problem"));
+  assert.ok(security);
+  assert.match(security, /security problem[^.]*use `kind` `"security"`/);
+  assert.match(security, /follow the `private` rule/);
+
+  const fallback = followUps.split(" 4. ")[1] ?? "";
+  assert.match(fallback, /list the follow-up without an id/);
+  assert.match(fallback, /never applies to a security problem[^.]*`private` rule alone/);
 });
 
 test("e-pr records follow-ups missing an id before listing each with its ledger id", () => {

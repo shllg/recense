@@ -232,14 +232,16 @@ If a read fails, run `<main>/bin/wt notify blocked` and stop.
 
 Record every follow-up in the ledger, the registry behind `bin/findings`: each one in `followUps` of
 `.wt/review-findings.json` and each one you found yourself. Skip a finding the registry already
-holds, such as a `not fixed` one. Two kinds of problem are not follow-ups:
+holds, such as a `not fixed` one. Three kinds of problem are not follow-ups. Add each one as in
+item 3, but with its own `kind`, and with the `path` and `line` it has at this worktree's `HEAD`:
 
-- A `followUps` entry with a `finding` object is a bug or defect the manager could not record. Write
-  that object unchanged to a file and add it as in item 3. Once it has an id, leave it out of the
-  PR body.
-- A security problem you found outside the task's scope: add it as in item 3 with `kind`
-  `"security"` and its `path` and `line`. Then follow the `private` rule in
-  `.claude/rules/review-rounds.md`. It never enters a PR body, an issue or a commit.
+- A `followUps` entry with a `finding` object is a bug or defect the manager could not record. Keep
+  the object's other fields as they are. Skip it when the change has fixed it since. Once it has an
+  id, leave it out of the PR body.
+- A bug or defect you found yourself outside the task's scope: use the `kind` that fits, such as
+  `bug`, `docs` or `test`. Once it has an id, leave it out of the PR body.
+- A security problem you found outside the task's scope: use `kind` `"security"`. Then follow the
+  `private` rule in `.claude/rules/review-rounds.md`. It never enters a PR body, an issue or a commit.
 
 For each follow-up:
 
@@ -257,7 +259,8 @@ For each follow-up:
    exists: run `repeat` with it, as in item 2.
 4. Keep the id for the PR body's "Follow-ups" line. On exit 2, fix the field it names and run it
    again. On exit 69, retry once. After any other failure, list the follow-up without an id and name
-   the failure in your report. A security problem goes only into that report.
+   the failure in your report. This never applies to a security problem: the `private` rule alone
+   says where that goes.
 
 `pnpm gate --quick` must be green at exactly this content, and the tree must be clean. The
 hand-off gate runs in the route's skill: `pnpm gate` in `/e-pr`, `RECENSE_HARNESS=all pnpm gate` in
