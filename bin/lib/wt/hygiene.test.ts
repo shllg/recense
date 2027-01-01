@@ -252,7 +252,7 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
     gate,
     /Exit 1 with `not approved: an owner answer is waiting in review <id>` gives the kind on the next\s+line as `waiting answer: go`, `waiting answer: approve` or `waiting answer: unknown`\./,
   );
-  assert.match(gate, /A missing kind line means `unknown`\./);
+  assert.match(gate, /Without that line, main's bin\/wt is older than this skill: take the kind as `unknown`\./);
   assert.match(
     gate,
     /In the PR's worktree, run "Take the waiting answer" with that id and kind\.\s+In the main checkout, run `<main>\/bin\/wt notify blocked`, report the review id and kind,\s+say that the answer waits for the PR's worktree to take it, and stop/,
@@ -305,9 +305,14 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.match(kindCheck, /notify blocked`, say who can take the answer, and stop:/);
   assert.match(kindCheck, /- `go`: the hand-off session, or `\/e-pr-finalize` in this worktree\./);
   const unknown = kindCheck.slice(kindCheck.indexOf("- `unknown`:")).replace(/\s+/g, " ");
-  assert.match(unknown, /^- `unknown`: the hand-off session while it still runs\./);
-  assert.match(unknown, /Otherwise the owner updates recense and its service and runs `\/e-pr-merge` again\./);
-  assert.match(unknown, /Say that recense did not report the kind/);
+  assert.match(unknown, /^- `unknown`: the hand-off session while it still runs\. Say that a fresh /);
+  const [, printed = "", missing = ""] = unknown.split(" - ");
+  assert.match(printed, /^When bin\/wt printed `unknown`, say that recense did not report the kind\./);
+  assert.match(printed, /The owner updates recense and its service, then runs `\/e-pr-merge` again\./);
+  assert.doesNotMatch(printed, /older|too old|main checkout/);
+  assert.match(missing, /^When the kind line was missing, say that main's bin\/wt is older than this skill\./);
+  assert.match(missing, /The owner updates the main checkout, then runs `\/e-pr-merge` again\./);
+  assert.doesNotMatch(missing, /recense/);
   const warning = "a fresh `/e-pr-finalize` publishes a new revision, which drops a waiting approval.";
   assert.ok(unknown.includes(warning));
   assert.doesNotMatch(unknown.replace(warning, ""), /\/e-pr-finalize/);

@@ -110,7 +110,7 @@ and it refuses while an owner answer waits in recense, also in the main checkout
   - `Stop` — stop here.
 - Exit 1 with `not approved: an owner answer is waiting in review <id>` gives the kind on the next
   line as `waiting answer: go`, `waiting answer: approve` or `waiting answer: unknown`.
-  A missing kind line means `unknown`.
+  Without that line, main's bin/wt is older than this skill: take the kind as `unknown`.
   In the PR's worktree, run "Take the waiting answer" with that id and kind.
   In the main checkout, run `<main>/bin/wt notify blocked`, report the review id and kind,
   say that the answer waits for the PR's worktree to take it, and stop.
@@ -162,9 +162,12 @@ A Go carries the owner's feedback. On `go` or `unknown`, take nothing, run
 `<main>/bin/wt notify blocked`, say who can take the answer, and stop:
 
 - `go`: the hand-off session, or `/e-pr-finalize` in this worktree.
-- `unknown`: the hand-off session while it still runs. Otherwise the owner updates recense and its
-  service and runs `/e-pr-merge` again. Say that recense did not report the kind, and that a fresh
-  `/e-pr-finalize` publishes a new revision, which drops a waiting approval.
+- `unknown`: the hand-off session while it still runs. Say that a fresh `/e-pr-finalize` publishes a
+  new revision, which drops a waiting approval.
+  - When bin/wt printed `unknown`, say that recense did not report the kind. The owner updates
+    recense and its service, then runs `/e-pr-merge` again.
+  - When the kind line was missing, say that main's bin/wt is older than this skill. The owner
+    updates the main checkout, then runs `/e-pr-merge` again.
 
 When `/e-pr-finalize` passed a folder, use it as `<folder>`. The id from the `bin/wt approval` refusal
 must be the review id `/e-pr-finalize` reported with it in this session.
