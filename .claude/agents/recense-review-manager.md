@@ -282,7 +282,8 @@ attribution.
   recorded. Fix a length or format mistake once and retry; otherwise count a non-security finding
   as dropped. Never move refused text into a follow-up.
 - Any other exit, including exit 1, means unavailable. List a non-security finding as a follow-up
-  whenever the registry is unavailable.
+  whenever the registry is unavailable. Add the whole JSON object you tried to record as `finding`
+  to that entry, so the worker can record it later with its own kind. An idea has no `finding`.
 
 When the registry is unavailable or refuses a security finding that the change did not cause,
 put it in `private` as `{file, line, claim, reviewers}`, never in `followUps` or `preferences`.

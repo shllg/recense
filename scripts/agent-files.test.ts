@@ -322,6 +322,15 @@ test("the manager keeps the reviewers of every finding in its round output", () 
   }
 });
 
+test("the manager attaches the finding to the follow-up when the registry is unavailable", () => {
+  const unavailable = agentWords("recense-review-manager")
+    .split(" - ")
+    .find((bullet) => bullet.includes("non-security finding as a follow-up"));
+  assert.ok(unavailable);
+  assert.match(unavailable, /follow-up [^.]*the registry is unavailable/);
+  assert.match(unavailable, /Add the whole JSON object [^.]*as `finding` to that entry/);
+});
+
 test("the script command of the two reviewers keeps recense's real folders out of reach", async (t) => {
   const rule = "Never open recense's real state or config, and never call an installed `recense`.";
   const command =

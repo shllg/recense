@@ -9,6 +9,7 @@ import {
   groomVisited,
   listFindings,
   releaseFindings,
+  repeatFinding,
   resolveFinding,
   showFinding,
   skipFindings,
@@ -86,10 +87,13 @@ const commands: CommandTable = {
     );
     if (flags.json) process.stdout.write(`${JSON.stringify(findings, null, 2)}\n`);
     else
-      for (const finding of findings)
-        process.stdout.write(
-          `${finding.id}\t${finding.state}${finding.orphaned ? " orphaned" : ""}\t${finding.approval?.priority ?? "-"}\t${finding.kind}\t${finding.severity}\t${finding.path}:${finding.line}\t${finding.title}\n`,
-        );
+      for (const finding of findings) {
+        const state = finding.orphaned ? `${finding.state} orphaned` : finding.state;
+        const place = finding.path === undefined ? "-" : `${finding.path}:${finding.line}`;
+        const { id, approval, kind, severity, seen, title } = finding;
+        const columns = [id, state, approval?.priority ?? "-", kind, severity, seen, place, title];
+        process.stdout.write(`${columns.join("\t")}\n`);
+      }
     return 0;
   },
   page({ repo, args }) {
@@ -102,6 +106,13 @@ const commands: CommandTable = {
     const id = checkedFindingIds(positionals)[0] as string;
     process.stdout.write(`${JSON.stringify(showFinding(repo, id), null, 2)}\n`);
     return 0;
+  },
+  repeat({ repo, args }) {
+    const { positionals } = options(args, {}, 1);
+    const id = checkedFindingIds(positionals)[0] as string;
+    const result = repeatFinding(repo, id);
+    process.stdout.write(`${id}\t${result.seen}\n`);
+    return result.added ? 0 : 3;
   },
   approve({ repo, args }) {
     const { flags, positionals } = options(args, { priority: "string" }, args.length);
@@ -131,10 +142,14 @@ const HELP = `bin/findings: the local findings registry
 
 Registry:
   add --file <file>                                record a local finding (3 when already recorded)
+                                                   follow-up and retro may omit both path and line
   list [--state <s>] [--kind <k>] [--path <p>] [--triage approved|untriaged] [--json]
-                                                   untriaged means open with no approval. approved means an approval in any state.
+                                                   untriaged means open with no approval, excluding follow-ups and retro notes.
+                                                   approved means an approval in any state.
   page                                             write the main checkout's triage page (JSON)
   show <id>
+  repeat <id>                                      record another sighting (3 if this branch already counted)
+                                                   every call from the main checkout counts
   approve <id>... --priority P0|P1|P2              approve open findings from the main checkout
   skip <id>...                                     dismiss untriaged findings from the main checkout
   release <id>...

@@ -1,5 +1,5 @@
 import { findingAnchor, findingLines } from "./findings-source.ts";
-import type { Finding } from "./findings-types.ts";
+import { type CodeFinding, type Finding, isCodeFinding } from "./findings-types.ts";
 import { gitBytes, type Repo } from "./repo.ts";
 
 const INSTRUCTIONS = `# Findings triage
@@ -33,7 +33,7 @@ function shortenFindingIds(text: string): string {
   return text.replace(/(f-[0-9a-f]{4})[0-9a-f]{8}/g, "$1…");
 }
 
-function excerpt(repo: Repo, { path, line, anchor }: Finding): string {
+function excerpt(repo: Repo, { path, line, anchor }: CodeFinding): string {
   const untracked = "Not tracked as a file in the main checkout's HEAD.";
   const readFailure = "Could not read the file from the main checkout's HEAD.";
   const nonText = "The file is too large or not text.";
@@ -62,7 +62,7 @@ function excerpt(repo: Repo, { path, line, anchor }: Finding): string {
   return block;
 }
 
-function renderFinding(repo: Repo, finding: Finding): string {
+function renderFinding(repo: Repo, finding: CodeFinding): string {
   const location = codeSpan(`${finding.path}:${finding.line}`);
   const meta = `${finding.kind} · ${finding.severity} · ${finding.size} · ${location} · ${finding.createdAt}`;
   const body = [meta, codeSpan(finding.title), codeBlock(finding.detail, "text"), excerpt(repo, finding)].join("\n\n");
@@ -71,10 +71,11 @@ function renderFinding(repo: Repo, finding: Finding): string {
 
 /** Open findings arrive oldest first, with id breaking ties. Map insertion order preserves each area's first finding. */
 export function renderTriagePage(repo: Repo, findings: Finding[]): { markdown: string; ids: string[] } | null {
-  const groups = new Map<string | null, Finding[]>();
-  const large: Finding[] = [];
+  const groups = new Map<string | null, CodeFinding[]>();
+  const large: CodeFinding[] = [];
   let securityCount = 0;
   for (const finding of findings) {
+    if (!isCodeFinding(finding)) continue;
     if (finding.kind === "security") {
       securityCount++;
       continue;

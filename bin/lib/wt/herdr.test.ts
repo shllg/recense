@@ -11,6 +11,7 @@ import {
   type FindingInput,
   findingsDir,
   listFindings,
+  readBundleFindings,
   releaseFindings,
   showFinding,
 } from "./findings.ts";
@@ -339,8 +340,8 @@ test("fixer setup refuses a live origin branch and accepts a stale tracking ref"
   scenario({}, ({ fx, repo }) => {
     const id = recordFinding(repo);
     approveFindings(repo, [id], "P1");
-    const finding = showFinding(repo, id);
-    const start = () => setup(repo, { branch: FIXER_BRANCH, findings: [finding] });
+    const findings = readBundleFindings(repo, [id]);
+    const start = () => setup(repo, { branch: FIXER_BRANCH, findings });
     const remoteHead = `refs/heads/${FIXER_BRANCH}`;
     gitIn(fx.origin, "update-ref", remoteHead, "refs/heads/main");
     assert.throws(start, { code: 3, message: "The branch already exists. Nothing was created." });
@@ -350,7 +351,7 @@ test("fixer setup refuses a live origin branch and accepts a stale tracking ref"
     gitIn(fx.main, "update-ref", `refs/remotes/origin/${FIXER_BRANCH}`, "HEAD");
     const wt = start();
     assert.equal(gitIn(wt.path, "symbolic-ref", "--short", "HEAD"), FIXER_BRANCH);
-    assert.deepEqual(readRegistry(repo).worktrees[FIXER_BRANCH]?.findings, [finding.id]);
+    assert.deepEqual(readRegistry(repo).worktrees[FIXER_BRANCH]?.findings, [id]);
   }));
 
 test("bin/findings spawn reports a refused claim without a release command", () =>
