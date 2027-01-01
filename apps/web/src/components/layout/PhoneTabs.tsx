@@ -11,7 +11,10 @@ export function PhoneTabs(props: ReviewTabsProps) {
   return (
     <nav
       aria-label="Review tabs"
-      className="grid shrink-0 auto-cols-fr grid-flow-col border-t border-line-1 bg-surface pb-[env(safe-area-inset-bottom)]"
+      className={cn(
+        "grid shrink-0 grid-flow-col border-t border-line-1 bg-surface pb-[env(safe-area-inset-bottom)]",
+        props.openQuestions === undefined ? "auto-cols-fr" : "auto-cols-[minmax(max-content,1fr)]",
+      )}
     >
       {reviewTabItems(props).map((tab) => (
         <Link
