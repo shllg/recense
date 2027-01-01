@@ -32,11 +32,14 @@ const touch = "max-md:min-h-(--touch-min) any-pointer-coarse:min-h-(--touch-min)
 // Tighter on the phone, so Accept, Decline and Comment share one line at 390px.
 const inLine = cn(touch, "max-md:gap-1 max-md:px-2");
 
+function choiceWord(id?: string) {
+  return id && <p className="m-0 font-medium">{id === "yes" ? "Accepted" : "Declined"}</p>;
+}
+
 function AnswerWords({ comment }: { comment: ThreadView["comments"][number] }) {
-  const choice = comment.answer?.choices[0];
   return (
     <>
-      {choice && <p className="m-0 font-medium">{choice.id === "yes" ? "Accepted" : "Declined"}</p>}
+      {choiceWord(comment.answer?.choices[0]?.id)}
       {comment.body && <p className="m-0 whitespace-pre-wrap">{comment.body}</p>}
       <SetAside comment={comment} />
     </>
@@ -65,7 +68,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
   const [changing, setChanging] = useState<{ id: string; focusFirst?: boolean }>();
   const [error, setError] = useState<string>();
   const { locked, write, mutation } = useAnswerWrite(reviewId, revision);
-  const { retry, waiting } = use(AnswerControls);
+  const { retry, waiting, takeRowFocus } = use(AnswerControls);
   const choices = draft?.answer?.choices.map((c) => c.id) ?? [];
   const problem = useAnswerProblem(reviewId, target, choices);
   const disabled = locked || mutation.isPending || !!problem;
@@ -81,6 +84,9 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
     if (!dirty && note.comment && note.comment.id !== draft?.id) setNote(undefined);
     else setNote(current);
   }
+  useLayoutEffect(() => {
+    if (takeRowFocus?.(id)) focusReadingTarget(region.current);
+  }, [id, takeRowFocus]);
   useLayoutEffect(() => {
     if (changing?.focusFirst) focusReadingTarget(region.current?.querySelector("button"));
   }, [changing]);
@@ -189,6 +195,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
           </Button>
         )
       )}
+      {!readOnly && text && choiceWord(choices[0])}
       {!readOnly && draft && <SetAside comment={draft} />}
       {!readOnly && !note && savedBody && <p className="m-0 whitespace-pre-wrap">{savedBody}</p>}
       {!readOnly && retry && (

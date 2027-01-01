@@ -24,14 +24,14 @@ export function RemovedNeedsYou({
 }) {
   const readOnly = useReadOnlyReview();
   const entry = useRef<HTMLDivElement>(null);
-  const takeFocus = use(AnswerControls).removedRowNote?.takeFocus;
+  const { takeRowFocus } = use(AnswerControls);
   const note = useSyncExternalStore(subscribeDrafts, () => noteKey && loadDraft(noteKey));
   useEffect(() => {
-    if (!noteKey || !entry.current || !takeFocus?.()) return;
+    if (!noteKey || !entry.current || !takeRowFocus?.(noteKey)) return;
     entry.current.scrollIntoView?.({ block: "center" });
     entry.current.focus({ preventScroll: true });
     captureReadingPosition();
-  }, [noteKey, takeFocus]);
+  }, [noteKey, takeRowFocus]);
   const { draft, earlier } = questionDrafts(thread);
   const row = thread?.needsYou;
   return (

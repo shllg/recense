@@ -1,6 +1,6 @@
 import { revisionItemKind, type ThreadView, type TopicMeta } from "@recense/contract";
 import { Copy, MessageSquare, Pencil, Trash2 } from "lucide-react";
-import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type RefObject, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AnswerControls } from "../../api/use-answer-write.ts";
 import { pendingDraftList, subscribeDraftListRequests, takeDraftListRequest } from "../../lib/draft-list-request.ts";
 import { clearDraft, listDrafts, loadDraft, type SavedDraft, subscribeDrafts } from "../../lib/drafts.ts";
@@ -51,11 +51,13 @@ export function DraftList({
   reviewId,
   topics,
   threads,
+  returnFocus,
   onResume,
 }: {
   reviewId: string;
   topics?: TopicMeta[];
   threads?: ThreadView[];
+  returnFocus?: RefObject<HTMLElement | null>;
   onResume: (draft: SavedDraft) => void;
 }) {
   const [drafts, setDrafts] = useState(() => listDrafts(reviewId));
@@ -96,7 +98,7 @@ export function DraftList({
               reviewId={reviewId}
               revision={view.seq}
               noteKey={draft.key}
-              returnFocus={headingRef}
+              returnFocus={drafts.length === 1 && returnFocus ? returnFocus : headingRef}
             />
           );
         const state =

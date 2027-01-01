@@ -5,6 +5,7 @@ import {
   type FileView,
   type InboxItem,
   LIMITS,
+  NEEDS_YOU_OPTIONS,
   type NeedsYouKind,
   type RenderedBlock,
   type RevisionView,
@@ -21,6 +22,8 @@ import { App } from "./App.tsx";
 import { type InboxData, inboxQuery, reviewQuery, revisionQuery, settingsQuery } from "./api/queries.ts";
 import type { PhoneTabs } from "./components/layout/PhoneTabs.tsx";
 import type { ReviewTabs, ReviewTabsProps } from "./components/layout/ReviewTabs.tsx";
+import * as writeupView from "./components/reading/Writeup.tsx";
+import { ThreadCard } from "./components/threads/ThreadCard.tsx";
 import { contributorKey } from "./lib/contributors.ts";
 import {
   beginReviewSend,
@@ -9411,6 +9414,46 @@ test("a new revision keeps an unchanged Needs you draft and sets aside an Accept
   expect(askButton("Approve revision 2").disabled).toBe(true);
 });
 
+test.each(NEEDS_YOU_OPTIONS)("an older Answer row shows a live unsent $label without thumbs", async (choice) => {
+  const rows = await needsYouFixture(["decide"]);
+  const answer = rows.add("decide").comments[0]?.answer;
+  if (!answer) throw new Error("Missing answer");
+  answer.choices = [choice];
+  const current = rows.view();
+  const middle = structuredClone(current);
+  const row = middle.writeup.needsYou?.[0];
+  const thread = middle.threads[0];
+  if (!row?.question || !thread?.needsYou) throw new Error("Missing row");
+  row.kind = "answer";
+  thread.needsYou.kind = "answer";
+  row.question.open = true;
+  newest = 3;
+  review = { ...item, unsentCount: 1 };
+  openingRevision((seq) => ({ ...(seq === 2 ? middle : current), writeupEmpty: false }));
+  mount(`/r/${id}?rev=2&tab=writeup`);
+  const card = within(await screen.findByRole("region", { name: /^Needs you/ }));
+  expect(card.getByText("Unsent")).toBeTruthy();
+  expect(card.getByText(choice.id === "yes" ? "Accepted" : "Declined")).toBeTruthy();
+  expect(card.queryByRole("button", { name: /^(Accept|Decline)$/ })).toBeNull();
+});
+
+test("revision one does not list a draft on a Needs you row first asked in revision two", async () => {
+  const first = await needsYouFixture([]);
+  const second = await needsYouFixture(["decide"]);
+  const thread = second.add("decide");
+  thread.createdOn = 2;
+  first.threads.push({ ...thread, placement: { status: "unplaced", reason: "block-gone" } });
+  newest = 2;
+  review = { ...item, unsentCount: 1 };
+  openingRevision({ ...second.view(), writeupEmpty: false }, { ...first.view(), writeupEmpty: false });
+  mount(`/r/${id}?rev=1&tab=writeup`);
+  await screen.findByText("Reroute the morning service.");
+  expect(screen.queryByText("No longer asked")).toBeNull();
+  expect(screen.queryByText("Keep both platforms open?")).toBeNull();
+  await chooseRevision(2);
+  expect(await screen.findByRole("button", { name: "Accept", pressed: true })).toBeTruthy();
+});
+
 test("Needs you keeps the Writeup tab for removed answers when the revision omits the writeup", async () => {
   const rows = await needsYouFixture([]);
   rows.add("answer", false, "Beside the harbour.");
@@ -9547,6 +9590,62 @@ test("Comments opens a Needs you row in Writeup and keeps the Questions summary 
   expect(screen.getByText("Beside the station.")).toBeTruthy();
   expect(screen.getByText(/A removed row/)).toBeTruthy();
   expect(loadReadingPosition(readingPositionKey(id, "questions"))?.id).toBe("questions:summary:1");
+});
+
+test.each([1280, 390])("Answer on the card focuses the Needs you row once per press at %i px", async (size) => {
+  width = size;
+  await openRows(["answer", "decide"], ({ add }) => add("decide"), "comments");
+  const open = async () => {
+    const button = await screen.findByRole("button", { name: "Answer on the card" });
+    act(() => button.focus());
+    fireEvent.click(button);
+    const accept = await screen.findByRole("button", { name: "Accept" });
+    expect(button.isConnected).toBe(false);
+    expect(document.activeElement).toBe(accept.closest('[tabindex="-1"]'));
+  };
+  await open();
+  const role = size === 390 ? "link" : "tab";
+  fireEvent.click(screen.getByRole(role, { name: /^Comments/ }));
+  await screen.findByRole("button", { name: "Answer on the card" });
+  const writeup = screen.getByRole(role, { name: "Writeup" });
+  act(() => writeup.focus());
+  fireEvent.click(writeup);
+  await screen.findByRole("button", { name: "Accept" });
+  expect(document.activeElement).toBe(writeup);
+  fireEvent.click(screen.getByRole(role, { name: /^Comments/ }));
+  await open();
+});
+
+test("Answer on the card focuses an already mounted row on each press and never on a later tab visit", async () => {
+  // Keep the Comments action beside the writeup so the destination stays mounted.
+  const { Writeup } = writeupView;
+  vi.spyOn(writeupView, "Writeup").mockImplementation((props) => (
+    <>
+      <Writeup {...props} />
+      {props.threads[0] && <ThreadCard {...props} thread={props.threads[0]} surface="comments" />}
+    </>
+  ));
+  await openRows(["decide", "accept"], ({ add }) => {
+    add("decide");
+    add("accept", true);
+  });
+  const accept = await screen.findByRole("button", { name: "Accept" });
+  const row = accept.closest('[tabindex="-1"]');
+  fireEvent.click(askButton("Change answer"));
+  for (let press = 0; press < 2; press++) {
+    const button = askButton("Answer on the card");
+    act(() => button.focus());
+    fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    expect(accept.isConnected).toBe(true);
+  }
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByRole("region", { name: "Writeup · Needs you" });
+  const writeup = screen.getByRole("tab", { name: "Writeup" });
+  act(() => writeup.focus());
+  fireEvent.click(writeup);
+  await screen.findByRole("button", { name: "Accept" });
+  expect(document.activeElement).toBe(writeup);
 });
 
 test("the Questions tab leaves removed Needs you answers in Comments and out of its summary", async () => {
@@ -9722,6 +9821,22 @@ test("a removed Needs you row note stays in Comments when the new revision only 
   expect(drafts.queryByRole("button", { name: "Resume" })).toBeNull();
   fireEvent.click(drafts.getByRole("button", { name: "Discard" }));
   expect(listDrafts(id)).toHaveLength(0);
+  expect(screen.queryByRole("region", { name: "Unsaved comments" })).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector("[data-comments-list]"));
+});
+
+test("discarding a removed Needs you note focuses Unsaved comments while another draft remains", async () => {
+  saveDraft(draftKey(id, needsYouTarget("decide")), "Keep both platforms.");
+  saveDraft(draftKey(id, { kind: "review" }), "Check the timetable.");
+  openAsk(1280, "?tab=comments");
+  const note = (await screen.findByText("Keep both platforms.")).closest("article");
+  if (!note) throw new Error("Missing note");
+  fireEvent.click(within(note).getByRole("button", { name: "Resume" }));
+  const entry = screen.getByText("No longer asked").closest('[tabindex="-1"]');
+  if (!(entry instanceof HTMLElement)) throw new Error("Missing removed row");
+  fireEvent.click(within(entry).getByRole("button", { name: "Discard" }));
+  expect(listDrafts(id)).toHaveLength(1);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { name: /Unsaved comments/ }));
 });
 
 test("Needs you row preserves a local edit across a choice and typing during save", async () => {

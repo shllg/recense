@@ -378,7 +378,7 @@ export function Writeup({
     const currentRows = new Set(writeup.needsYou?.map((row) => row.question?.id));
     const removed = new Set<string>();
     for (const [id, thread] of rowThreads) {
-      if (!currentRows.has(id) && draftAnswer(thread)) removed.add(id);
+      if (thread.createdOn <= props.revision && !currentRows.has(id) && draftAnswer(thread)) removed.add(id);
     }
     if (removedId && !currentRows.has(removedId) && !readOnly) removed.add(removedId);
     if (removed.size) {

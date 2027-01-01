@@ -36,7 +36,8 @@ export const AnswerControls = createContext<{
   waiting?: boolean;
   retry?: () => void;
   openQuestion?: (id: string, key?: string) => void;
-  removedRowNote?: { id: string; key: string; takeFocus: () => boolean };
+  removedRowNote?: { id: string; key: string };
+  takeRowFocus?: (key: string) => boolean;
 }>({});
 
 function busy(reviewId: string) {

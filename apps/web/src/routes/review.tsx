@@ -216,6 +216,24 @@ function LoadedReview({
     );
   };
   const [selection, select] = useState<{ id: string; key?: string; seq: number }>();
+  // Each press reaches mounted rows too. Keep it through the jump, never past another destination.
+  const from = address.location;
+  const [rowFocus, setRowFocus] = useState<{ key: string; from: typeof from; hash: string; seq: number }>();
+  const taken = useRef<typeof rowFocus>(undefined);
+  if (
+    rowFocus &&
+    rowFocus.from !== from &&
+    (tab !== "writeup" || rowFocus.hash !== address.hash || rowFocus.seq !== seq)
+  )
+    setRowFocus(undefined);
+  const takeRowFocus = useCallback(
+    (key: string) => {
+      if (rowFocus?.key !== key || taken.current === rowFocus) return false;
+      taken.current = rowFocus;
+      return true;
+    },
+    [rowFocus],
+  );
   const openQuestion = (id: string, key?: string, path?: string) => {
     draft.setResumed(null);
     // A saved file note can predate a row that now has the same id.
@@ -223,11 +241,14 @@ function LoadedReview({
       (!path || path === NEEDS_YOU_PATH) && revision?.writeup.needsYou?.find((item) => item.question?.id === id);
     if (row) {
       select(undefined);
-      if (key) claimDraft(key, "needs-you");
       const block = row.blockIds[0];
-      navigateReading({ ...search, tab: "writeup", thread: undefined }, block && `block-${block}`);
+      const hash = block ? `block-${block}` : "";
+      setRowFocus(key ? undefined : { key: id, from, hash, seq });
+      if (key) claimDraft(key, "needs-you");
+      navigateReading({ ...search, tab: "writeup", thread: undefined }, hash);
       return;
     }
+    setRowFocus(undefined);
     select({ id, key, seq });
     if (tabs.ask) navigateReading({ ...search, tab: "writeup", thread: undefined });
   };
@@ -237,6 +258,7 @@ function LoadedReview({
       if (path === NEEDS_YOU_PATH && !revision?.writeup.needsYou?.some((row) => row.question?.id === questionId)) {
         select(undefined);
         // A later Questions-only revision has no writeup pane. Keep its discarded row out of the deck.
+        setRowFocus({ key: note.key, from, hash: "", seq });
         draft.setResumed({ ...note, tab: tabs.ask ? "comments" : "writeup" });
         if (!tabs.ask) navigateReading({ ...search, tab: "writeup", thread: undefined });
       } else openQuestion(questionId, note.key, path);
@@ -279,17 +301,10 @@ function LoadedReview({
   const showQuestions = tabs.ask && readingTab === "writeup";
   const requested = selection?.seq === seq ? selection : undefined;
   const sheet = !tabs.ask && !!requested;
-  // The pane remounts on tab changes. Each Resume creates a fresh request, even for the same note.
   const { resumed } = draft;
-  const focusedRowNote = useRef<SavedDraft | null>(null);
-  const takeFocus = useCallback(() => {
-    if (focusedRowNote.current === resumed) return false;
-    focusedRowNote.current = resumed;
-    return true;
-  }, [resumed]);
   const removedRowNote =
     resumed?.target?.kind === "question" && resumed.target.path === NEEDS_YOU_PATH
-      ? { id: resumed.target.questionId, key: resumed.key, takeFocus }
+      ? { id: resumed.target.questionId, key: resumed.key }
       : undefined;
   const feedback =
     revision &&
@@ -479,7 +494,7 @@ function LoadedReview({
   return (
     <TopicProgress value={topicProgress}>
       <ReviewIssues value={issues}>
-        <AnswerControls value={{ openQuestion, removedRowNote, waiting, retry, view: revision, ready }}>
+        <AnswerControls value={{ openQuestion, removedRowNote, takeRowFocus, waiting, retry, view: revision, ready }}>
           <QuestionPicks value={picks}>
             <ContributorFilter value={filter}>{page}</ContributorFilter>
           </QuestionPicks>
