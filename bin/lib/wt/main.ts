@@ -16,6 +16,7 @@ const OWNERS: Record<string, string> = {
   status: "worktree.ts",
   cleanup: "worktree.ts",
   gc: "worktree.ts",
+  pass: "pass.ts",
   issues: "issues.ts",
   issue: "issues.ts",
   spawn: "herdr.ts",
@@ -49,6 +50,13 @@ Local:
   cleanup [--discard] [--close-workspace] [<branch|path>]
   gc [--prune]                                     report or remove orphans
   repo                                            print origin's GitHub owner/name
+
+UI finisher passes:
+  pass start                                      start or restart this worktree's pass
+  pass end                                        end this worktree's pass
+  pass wait                                       wait until no pass is open
+  pass clear <branch>                             clear a pass left behind, or any pass from main
+  pr merge, land and sync-main wait for open passes.
 
 herdr / herdr desktop:
   spawn --issue <n> [--mode github] [--model <m>] [--effort <e>]

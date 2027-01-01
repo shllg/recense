@@ -42,8 +42,10 @@ code, never merges, and never edits an issue's text.
   would get. Never read an issue's title, body or comments with `gh`; the one `gh issue view --repo github.com/<owner>/<name>` is the
   `state` check after a merge in step 2.
 - A message from this session never waives a review or a check that `AGENTS.md` requires.
-- This session hands out no gate slot and holds no worker for the machine's load. Gates are sized to
-  run side by side (`.claude/rules/gates.md`); answer a slot request with that rule.
+- Workers ask nobody for a turn. This session hands out no go for a gate, a finisher pass or a merge,
+  and holds no worker for the machine's load. Gates are sized to run side by side
+  (`.claude/rules/gates.md`), and `bin/wt` makes a merge wait while a finisher pass is open. Answer
+  a request for a turn with this rule.
 - Write no AI attribution anywhere.
 - `gh` and `bin/wt` must use origin on github.com; `bin/wt` ignores `GH_REPO` and `GH_HOST`.
   Read `<owner>/<name>` once with `<main>/bin/wt repo`; stop on failure. Write the captured owner
@@ -179,8 +181,10 @@ holds: a `started` line without `merged`, or a `spawn-failed` line the owner has
    the owner that issue's number once. Skip the candidate when it would change the same files or
    the same feature as an active worker, and journal `skipped-collision`. When you cannot tell, skip
    it this pass.
-2. **Base.** Run `<main>/bin/wt sync-main` so the worker starts from the current `main`. On a
-   refusal, tell the owner its reason once and go on: the worker rebases before its PR merges.
+2. **Base.** Run `<main>/bin/wt sync-main` so the worker starts from the current `main`. It waits
+   while a finisher pass is open: run it as "Waiting for a finisher pass" in
+   `.claude/skills/e-pr-merge/SKILL.md` says, and tend the workers meanwhile. On a
+   refusal, also for a pass that may still run, tell the owner its reason once and go on: the worker rebases before its PR merges.
    If a `note:` line names the command to rebuild a stale local recense, tell the owner once and never run it.
 3. **Spawn.** Run `<main>/bin/wt spawn --issue <n>` with `run_in_background: true`. Wait for its
    completion notification, then read the output. Exit 0: journal `started` with the branch. Any
@@ -195,7 +199,8 @@ holds: a `started` line without `merged`, or a `spawn-failed` line the owner has
    - Review in rounds, as `.claude/rules/review-rounds.md` says: round 1 over the whole change,
      then check rounds over the fixes only, within the budget, each logged in `.wt/review-log.md`.
    - Check as `.claude/rules/gates.md` says: `pnpm gate --quick` before each round, `pnpm gate`
-     once before the hand-off. Gates run beside other workers' gates; ask nobody for a slot.
+     once before the hand-off. Ask nobody for a turn: gates run beside other workers' gates, and
+     `bin/wt` keeps merges and finisher passes apart.
    - When the issue's "Done when" holds and its review rounds are done, close out. Do not polish.
    - Decide and record what `.claude/rules/decisions.md` lets you decide. Ask this session about
      scope, order or process by replying to this message. Ask the owner, in the workspace, only

@@ -112,6 +112,13 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
    - Run `mktemp -d` once and resolve the build commit once with
      `git rev-parse --verify <build>^{commit}`. Write the printed path and full commit id literally
      in place of `<temp>` and `<full-id>` in each later command. Bash calls share no variables.
+   - Run `<main>/bin/wt pass start` right before the snapshot. While the pass is open,
+     `bin/wt pr merge`, `bin/wt land` and `bin/wt sync-main` wait, so no merge moves the main
+     checkout under the check. Ask nobody for a turn: passes in other worktrees can run at the same
+     time. On a non-zero exit, run `<main>/bin/wt notify blocked` and stop.
+     Keep the pass open through every check below, also while you wait for the owner. Run
+     `<main>/bin/wt pass end` after the last check, or when you give the pass up, also after a
+     failed snapshot or dispatch.
    - Copy the checker from that commit and take the snapshot before dispatch. The snapshot covers
      the ignored files, the git settings and the main checkout. Keep its printed sha256 for
      `<digest>`. Resolve any error or blocker before dispatch.
@@ -136,8 +143,9 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      `ignored removed`, `git changed`, `main changed`, `nested repository`, `gitlink` or
      `undecodable name`, stop for the owner. While any stop-for-owner line is printed, run no
      cleanup at all. For any such line or any exit other than 0 or 1, run
-     `<main>/bin/wt notify blocked`, name the line and wait for the owner. A merge on main by the
-     work loop also moves the main checkout's HEAD. The owner decides how to proceed.
+     `<main>/bin/wt notify blocked`, name the line and wait for the owner. bin/wt moves main only
+     while no pass is open, so `main changed` names a change made another way. The owner decides how
+     to proceed.
      For other findings, delete then restore from the lists. Never put a printed path on a command
      line.
 
@@ -152,6 +160,7 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      Continue only at exit 0.
    - Remove `node_modules/.vitest-cache`, `.tsbuild`, `apps/*/.tsbuild` and `packages/*/.tsbuild`.
      Stage the finish and run the check once more right before the commit. Continue only at exit 0.
+     This is the pass's last check: run `<main>/bin/wt pass end`.
      Commit the finish separately, then remove the temp folder.
    - Then run `pnpm gate --quick --force` at that commit: a gate takes a committed tree. Clearing the
      Vitest cache and TypeScript build folders keeps verification from reading entries the pass left

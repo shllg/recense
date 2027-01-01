@@ -16,6 +16,7 @@ import { changeDigest } from "./digest.ts";
 import { resolveMergedFindings } from "./findings.ts";
 import { asObject, gh, ghFailure, ghTry, githubRepository, originRepository, parseJson } from "./gh.ts";
 import { checkIssue } from "./issues.ts";
+import { waitForPasses } from "./pass.ts";
 import {
   ClosingMismatchError,
   callerBranch,
@@ -363,6 +364,8 @@ export function prMerge(
 ): string {
   const sha = commitSha(o.matchHead);
   const subject = oneLine(o.subject, "subject");
+  // The merge changes only GitHub. sync-main checks again before moving the main checkout.
+  waitForPasses(repo, "Nothing was merged.");
   assertNoHistoryOverrides(repo, "Nothing was merged.");
   requirePublicText(repo, { message: `${subject}\n\n${o.body}`, branch: repo.callerBranch ?? undefined });
   const identity = originRepository(repo);

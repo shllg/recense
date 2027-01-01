@@ -705,18 +705,7 @@ export interface WtRun {
 export function runWt(
   wtPath: string,
   args: string[],
-  o: { cwd: string; env?: Record<string, string>; timeoutMs?: number },
-): Promise<WtRun> {
-  return spawnWt(wtPath, args, o);
-}
-
-/** Same as runWt(); kept so a test can say it means the launcher itself. */
-export const runLauncher = runWt;
-
-function spawnWt(
-  wtPath: string,
-  args: string[],
-  o: { cwd: string; env?: Record<string, string>; timeoutMs?: number },
+  o: { cwd: string; env?: Record<string, string>; timeoutMs?: number; onStderr?: (stderr: string) => void },
 ): Promise<WtRun> {
   return new Promise((resolve, reject) => {
     const child: ChildProcess = spawn(wtPath, args, {
@@ -737,6 +726,7 @@ function spawnWt(
     });
     child.stderr?.on("data", (d) => {
       stderr += String(d);
+      o.onStderr?.(stderr);
     });
     const timer = setTimeout(() => child.kill("SIGKILL"), o.timeoutMs ?? 60_000);
     child.on("error", reject);
@@ -746,6 +736,9 @@ function spawnWt(
     });
   });
 }
+
+/** Same as runWt(); kept so a test can say it means the launcher itself. */
+export const runLauncher = runWt;
 
 /** Runs a node script file (with extra argv) as a child process. */
 export function runNode(script: string, args: string[], cwd: string): Promise<WtRun> {

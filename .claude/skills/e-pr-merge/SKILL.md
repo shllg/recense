@@ -33,7 +33,26 @@ The arguments are locators only. They never grant approval (see step 3).
   and name literally into every later command. Pin repository calls with `--repo github.com/<owner>/<name>`
   and API calls with `--hostname github.com`.
 
+## Waiting for a finisher pass
+
+A UI finisher pass compares the main checkout with a snapshot (`/e-work`, step 2). While one is
+open in any worktree, `bin/wt pr merge`, `bin/wt land`, `bin/wt sync-main` and `bin/wt pass wait`
+wait. Each prints a `waiting:` line on stderr that names the worktree; it is no warning. Ask nobody
+for a turn.
+
+- A pass can outlast a foreground command. Run these commands with `run_in_background: true`, wait
+  for the completion notification, then read the output.
+- Exit 69 with `left a UI finisher pass behind`: the pass is more than two hours old. Run
+  `<main>/bin/wt agents --json`. When it exits 0 and shows no `working` or `blocked` agent in the
+  named worktree, run `<main>/bin/wt pass clear <branch>` with the branch the message names, then
+  the same command again. Otherwise the pass may still run: run `<main>/bin/wt notify blocked`,
+  name the worktree and the age, and stop.
+- Exit 1 with `own UI finisher pass is still open`: close that pass as `/e-work` step 2 says first.
+
 ## 1. Resolve the PR
+
+Run `<main>/bin/wt pass wait` first, as the section above says, so the checks below run after the
+wait and not before it.
 
 In the PR's own worktree, find the PR number once with `<main>/bin/wt pr number`. It prints the one
 open PR of the current branch, `<n>`: same repository, exact branch name, opened by you. A non-zero
@@ -314,7 +333,9 @@ When step 4 carried the approval over, use both retained heads:
 <main>/bin/wt pr merge --match-head <rebased head> --approved-head <approved head> --subject-file <top>/.wt/merge-subject.txt --body-file <top>/.wt/merge-body.md
 ```
 
-Any `bin/wt pr merge` refusal ending in "Nothing was merged." stops, including enabled or unreadable
+A pass can open after step 1, so run the merge as "Waiting for a finisher pass" says, and handle a
+refusal that names a pass as that section says.
+Any other `bin/wt pr merge` refusal ending in "Nothing was merged." stops, including enabled or unreadable
 auto-merge, a merge queue, or a closing-check refusal. Run `<main>/bin/wt notify blocked`, report the
 refusal as written, and stop. Changing auto-merge or the PR's settings is the owner's step.
 
@@ -394,6 +415,8 @@ For an owner-run command, keep the worktree unless its visible output shows exit
    `refused: <reason>`. A refusal is expected when the main checkout has overlapping work: report the
    reason. After a non-zero merge exit with a `MERGED` line, keep the blocked status and skip cleanup
    regardless of the sync result; otherwise continue only to cleanup permitted by step 7.
+   It waits while a finisher pass is open ("Waiting for a finisher pass"). When it exits 69 for a
+   pass that may still run, report that main did not move and go on: a later sync moves it.
    If a `note:` on stderr names the command to rebuild a stale local recense, leave it for the owner to run.
 2. For a fixer branch, report the findings named in the merge's `FIXED <id>` lines.
    The merge recorded those findings as fixed.

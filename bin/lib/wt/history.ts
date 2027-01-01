@@ -7,6 +7,7 @@ import type { CommandTable } from "./command.ts";
 import { gitLocalDiagnostic, repoDiagnostic } from "./diagnostics.ts";
 import { changeDigest } from "./digest.ts";
 import { localBuildNote } from "./local-build.ts";
+import { waitForPasses, whenNoPass } from "./pass.ts";
 import { requirePublic, requirePublicText } from "./public.ts";
 import { withRegistry } from "./registry.ts";
 import {
@@ -21,6 +22,7 @@ import {
   type Repo,
   requireGlobalIdentity,
 } from "./repo.ts";
+import { printable } from "./terminal.ts";
 import {
   oneLine as checkOneLine,
   commitSha,
@@ -376,11 +378,15 @@ function moveMain(repo: Repo, target: string): SyncResult {
 }
 
 export function syncMain(repo: Repo): SyncResult {
-  fetchOrigin(repo);
-  if (gitTry(repo, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]).code !== 0) {
-    return { result: "refused", reason: "origin/main does not exist" };
+  for (;;) {
+    waitForPasses(repo, "main did not move.");
+    fetchOrigin(repo);
+    if (gitTry(repo, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]).code !== 0) {
+      return { result: "refused", reason: "origin/main does not exist" };
+    }
+    const moved = whenNoPass(repo, () => moveMain(repo, "refs/remotes/origin/main"));
+    if (moved) return moved.value;
   }
-  return moveMain(repo, "refs/remotes/origin/main");
 }
 
 function checkMessage(subject: string, body: string): string {
@@ -402,15 +408,16 @@ export function land(
   matchHead: string,
   approvedHead?: string,
 ): { commit: string; backups: string[] } {
+  commitSha(matchHead);
+  const message = checkMessage(subject, body);
+  waitForPasses(repo, "Nothing was changed.");
   assertNoHistoryOverrides(repo, "Nothing was changed.");
   requireGlobalIdentity(repo, top);
   const branch = currentBranch(repo, top);
   if (issueFromBranch(branch) !== null) throw new WtError(1, "Issue branches must land through a pull request.");
   if (isFixerBranch(branch)) throw new WtError(1, "Fixer branches must land through a pull request.");
-  commitSha(matchHead);
   const head = requireRef(repo, top, "HEAD");
   if (head !== matchHead) throw new WtError(1, "HEAD is not the approved head commit.");
-  const message = checkMessage(subject, body);
   requirePublicText(repo, { message, branch });
   closingGuard(repo, branch, message);
   assertNoGitlinks(repo, top);
@@ -459,15 +466,23 @@ export function land(
   const unlanded = recorded
     ? `landedAs points at the unlanded commit ${commit}; the next land replaces it. backup: ${names}`
     : `backup: ${names}`;
-  // Leave only the time to start moving main after the final approval check.
+  // A pass can start during the approval check. Check the approval afresh after every wait.
+  let moved: SyncResult;
   try {
-    const recheck = recheckApproval(repo, branch, approved, approval);
-    if (!recheck.ok) throw new WtError(1, `recense shows no approval of ${approved} on ${branch}: ${recheck.reason}.`);
+    for (;;) {
+      waitForPasses(repo, "The commit was created.");
+      const recheck = recheckApproval(repo, branch, approved, approval);
+      if (!recheck.ok)
+        throw new WtError(1, `recense shows no approval of ${approved} on ${branch}: ${recheck.reason}.`);
+      const result = whenNoPass(repo, () => moveMain(repo, commit));
+      if (!result) continue;
+      moved = result.value;
+      break;
+    }
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
     throw new WtError(e instanceof WtError ? e.code : 1, `${why} main did not move. ${unlanded}`);
   }
-  const moved = moveMain(repo, commit);
   if (moved.result === "refused") {
     throw new WtError(1, `main did not move: ${moved.reason ?? "refused"}. ${unlanded}`);
   }
@@ -476,16 +491,6 @@ export function land(
 
 // ---------------------------------------------------------------------------------------------
 // Commands
-
-/** Replaces C0 controls, DEL and C1 controls (U+0080 to U+009F): a path must not steer a terminal. */
-function printable(path: string): string {
-  let out = "";
-  for (const ch of path) {
-    const c = ch.codePointAt(0) ?? 0;
-    out += c < 0x20 || (c >= 0x7f && c <= 0x9f) ? "?" : ch;
-  }
-  return out;
-}
 
 export function conflictLines(conflicts: string[]): string {
   return conflicts.map((p) => `conflict: ${printable(p)}\n`).join("");
