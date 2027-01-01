@@ -285,7 +285,7 @@ attribution.
   whenever the registry is unavailable.
 
 When the registry is unavailable or refuses a security finding that the change did not cause,
-put it in `private` as `{file, line, claim}`, never in `followUps` or `preferences`.
+put it in `private` as `{file, line, claim, reviewers}`, never in `followUps` or `preferences`.
 
 ## Earlier findings and fixes
 
@@ -399,7 +399,7 @@ Keep NOT FIXED and REGRESSED findings in `fix`; remove FIXED findings. Counts mu
 lists; `counts.dropped` equals `dropped.length`. `dropped` has one
 `{file, line, reviewer, claim, reason}` per dropped finding, keeps the original claim and stays
 local. `unavailable` is an array of strings naming every reviewer that could not run and any
-stand-in; name the missing Codex review explicitly. `private` is an array of `{file, line, claim}`
+stand-in; name the missing Codex review explicitly. `private` is an array of `{file, line, claim, reviewers}`
 for security findings the change did not cause that could not be recorded, and for security
 findings refuted in a dispute; add `reason` for a refuted finding. Give it only to the owner,
 never in a PR body, issue or commit (`SECURITY.md`). The orchestrator copies other claims and

@@ -24,12 +24,16 @@ import { dirname, join } from "node:path";
 import { type Duplex, duplexPair } from "node:stream";
 import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { answer, signInValues, stored, unavailable } from "./answer.ts";
+import { answer, reviewArgs, signInValues, stored, unavailable } from "./answer.ts";
 import { destination, proxy } from "./proxy.ts";
 import { main, realOptions, snapshot } from "./review.ts";
 import { bundle, type Options } from "./sandbox.ts";
 import { tunnel } from "./tunnel.ts";
 
+const gitPath = execFileSync("/bin/sh", ["-c", "command -v git"], {
+  encoding: "utf8",
+  stdio: ["ignore", "pipe", "inherit"],
+}).trim();
 const finding = {
   file: "note",
   line: 1,
@@ -59,6 +63,7 @@ const home = args[args.indexOf("--bind") + 1];
 const snapshot = login ? {home} : {
   review, tokenSize: fs.readFileSync(4).length,
   diff: fs.readFileSync(review + "/change.diff", "utf8"),
+  list: fs.readFileSync(review + "/files.txt", "utf8"),
   note: fs.readFileSync(review + "/files/note", "utf8"),
   files: fs.readdirSync(review + "/files"),
   contents: (plan.inspect ?? []).map(name => {
@@ -120,7 +125,7 @@ function fixture(t: TestContext) {
   process.env = {
     HOME: home,
     TMPDIR: root,
-    PATH: `${root}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    PATH: `${root}:${dirname(gitPath)}:${dirname(process.execPath)}:/usr/bin:/bin`,
     HOST_ONLY: "sample",
   };
   t.after(() => {
@@ -182,6 +187,11 @@ function fixture(t: TestContext) {
     diagnostics,
   };
 }
+
+test("fixtures put the caller's git directory immediately after their own", (t) => {
+  const f = fixture(t);
+  assert.deepEqual(process.env.PATH?.split(":").slice(0, 2), [f.root, dirname(gitPath)]);
+});
 
 test("the real sandbox needs Linux, bubblewrap and a system CA bundle", () => {
   assert.equal(realOptions("darwin"), undefined);
@@ -285,8 +295,9 @@ test("one review per round uses the pinned program, committed change, settings a
     assert.deepEqual(args.slice(index - 4, index), ["--perms", "0600", "--file", fd]);
   }
   assert.deepEqual(settings, {
-    agentMode: "default",
+    agentMode: "",
     permissions: {
+      allow: ["read_file(*)"],
       deny: [
         "command(*)",
         "read_url(*)",
@@ -295,6 +306,8 @@ test("one review per round uses the pinned program, committed change, settings a
         "write_file(*)",
         `read_file(${sandboxHome})`,
         "read_file(/proc)",
+        "read_file(/etc)",
+        "read_file(/dev)",
       ],
     },
   });
@@ -308,7 +321,7 @@ test("one review per round uses the pinned program, committed change, settings a
   assert.equal(f.runs().length, 2);
 });
 
-test("the reviewer has only the four read tools and cannot start subagents", () => {
+test("the reviewer has only read_file and finish and cannot start subagents", () => {
   const header = readFileSync(join(import.meta.dirname, "reviewer.md"), "utf8").split(/^---$/m)[1];
   assert(header);
   assert.match(header, /^name: reviewer$/m);
@@ -317,7 +330,15 @@ test("the reviewer has only the four read tools and cannot start subagents", () 
   assert.match(header, /^subagent: false$/m);
   assert.match(header, /^model: inherit$/m);
   const tools = header.match(/^tools:\n((?: +-.+\n)+)/m)?.[1];
-  assert.equal(tools, "  - read_file\n  - grep_search\n  - list_dir\n  - find_by_name\n");
+  assert.equal(tools, "  - read_file\n  - finish\n");
+});
+
+test("the review prompt uses absolute paths for the diff, file list and snapshot", () => {
+  const prompt = reviewArgs[reviewArgs.indexOf("-p") + 1];
+  assert(prompt);
+  for (const path of ["change.diff", "files.txt", "files/AGENTS.md", "files/.claude/rules/"])
+    assert(prompt.includes(`/review/${path}`), path);
+  assert.doesNotMatch(prompt, /(?<!\/review\/)(?:change\.diff|files\.txt|files\/)/);
 });
 
 for (const source of ["branch", "worktree", "info/attributes", "core.attributesFile", "XDG_CONFIG_HOME"]) {
@@ -362,9 +383,10 @@ for (const source of ["branch", "worktree", "info/attributes", "core.attributesF
 test("the snapshot preserves bytes, writes links as text and omits gitlinks", async (t) => {
   const f = fixture(t);
   const { head } = f.repository();
+  mkdirSync(join(f.cwd, "sub"));
   const files = {
     executable: Buffer.from("#!/bin/sh\nexit 0\n"),
-    empty: Buffer.alloc(0),
+    "sub/empty": Buffer.alloc(0),
     binary: Buffer.from([0, 10, 255, 13, 0, 128]),
     "café notes": Buffer.from("one\r\ntwo"),
   };
@@ -378,6 +400,7 @@ test("the snapshot preserves bytes, writes links as text and omits gitlinks", as
   assert.equal((await f.review()).status, "REVIEWED", f.diagnostics());
   const [run] = f.runs();
   assert(!run.files.includes("module"));
+  assert.equal(run.list, "binary\ncafé notes\nexecutable\nnote\nshortcut\nsub/empty\n");
   assert.deepEqual(
     run.contents,
     [...Object.values(files), Buffer.from(linkTarget)].map((bytes) => bytes.toString("hex")),
@@ -404,7 +427,7 @@ test("one batch supplies exact byte counts for ordinary, empty and symlink blobs
       Buffer.from(`\n${empty} blob 0\n\n${other} blob ${linkTarget.length}\n${linkTarget}\n`),
     ]);
   });
-  snapshot(root, tree, batch);
+  assert.deepEqual(snapshot(root, tree, batch), ["sub/café notes", "empty", "link"]);
   assert.equal(batch.mock.callCount(), 1);
   assert.deepEqual(readFileSync(join(root, "sub/café notes")), binary);
   assert.equal(statSync(join(root, "empty")).size, 0);
@@ -657,7 +680,10 @@ test("finding shape and count are checked again before returning or replaying an
     ["./files/note", "note"],
     ["/files/note", "note"],
     ["/review/note", "note"],
+    ["/review/./note", "note"],
+    ["/review/./files/note", "note"],
     ["/review/files/note", "note"],
+    ["/review/files/./note", "note"],
     ["/review/change.diff", "change.diff"],
     ["/note", null],
     ["/other/files/note", null],
@@ -943,7 +969,7 @@ test("bubblewrap exposes only the committed snapshot, sandbox home and filtered 
     assert.throws(() => openSync(reviewer, "r+"));
     for (const path of [${JSON.stringify(f.home)}, ${JSON.stringify(f.cwd)}, "files/.git", ".git", "files/untracked"])
       assert(!existsSync(path), path);
-    assert.deepEqual(readdirSync(".").sort(), ["change.diff", "files"]);
+    assert.deepEqual(readdirSync(".").sort(), ["change.diff", "files", "files.txt"]);
     assert(lstatSync("files/shortcut").isFile());
     assert.equal(readFileSync("files/shortcut", "utf8"), ${JSON.stringify(linkTarget)});
     assert.equal(readFileSync("files/note", "utf8"), "after\\n");

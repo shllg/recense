@@ -66,22 +66,24 @@ export function snapshot(root: string, tree: Buffer, batch: (input: Buffer) => B
     if (name.split("/").some((part) => !part || part === "." || part === "..")) throw new Error("Unsafe tree path.");
     if (mode === "160000" && type === "commit") continue;
     if (type !== "blob" || mode === "160000") throw new Error("Expected a blob.");
-    files.push({ path: join(root, name), id: objectId(id), mode });
+    files.push({ name, id: objectId(id), mode });
   }
   directory(root);
   const data = batch(Buffer.from(files.map(({ id }) => `${id}\n`).join("")));
   let pos = 0;
-  for (const { path, id, mode } of files) {
+  for (const { name, id, mode } of files) {
     const newline = data.indexOf(10, pos);
     const header = /^([0-9a-f]+) blob (\d+)$/.exec(data.toString("latin1", pos, newline));
     if (newline < 0 || !header || header[1] !== id) throw new Error("Missing or unexpected blob.");
     const end = newline + 1 + Number(header[2]);
     if (data[end] !== 10) throw new Error("Truncated blob.");
+    const path = join(root, name);
     directory(dirname(path));
     fs.writeFileSync(path, data.subarray(newline + 1, end), { flag: "wx", mode: mode === "100755" ? 0o700 : 0o600 });
     pos = end + 1;
   }
   if (pos !== data.length) throw new Error("Unexpected batch output.");
+  return files.map(({ name }) => name);
 }
 
 async function review(box: Box, round: Round, token: number) {
@@ -106,7 +108,8 @@ async function review(box: Box, round: Round, token: number) {
     result = await temporary(async (dir, signal) => {
       const root = join(dir, "review");
       const tree = command(box.cwd, ["ls-tree", "-r", "-z", "--full-tree", head]);
-      snapshot(join(root, "files"), tree, (input) => command(box.cwd, ["cat-file", "--batch"], input));
+      const names = snapshot(join(root, "files"), tree, (input) => command(box.cwd, ["cat-file", "--batch"], input));
+      fs.writeFileSync(join(root, "files.txt"), names.map((name) => `${name}\n`).join(""));
       const empty = objectId(git("hash-object", "-t", "tree", "/dev/null"));
       const diff = [`--attr-source=${empty}`, "diff-tree", "-p", "-M", "--no-color", "--no-ext-diff", "--no-textconv"];
       // info/attributes takes precedence even with --attr-source. Override its binary classification.

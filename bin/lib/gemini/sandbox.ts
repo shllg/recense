@@ -13,8 +13,8 @@ export const tokenName = "antigravity-oauth-token";
 export const bundle = "/etc/ssl/certs/ca-certificates.crt";
 const REVIEW_LIMIT_MS = 9 * 60 * 1000;
 const PROBE_LIMIT_MS = 15 * 1000;
-// The deny list is a second line of defense. Outside /review the program asks for approval,
-// which print mode turns into a refusal.
+// The sandbox is the boundary. The deny rules are a second line of defense.
+// The allow rule keeps a stray read from ending the run in print mode.
 const deny = [
   "command(*)",
   "read_url(*)",
@@ -23,8 +23,10 @@ const deny = [
   "write_file(*)",
   `read_file(${HOME})`,
   "read_file(/proc)",
+  "read_file(/etc)",
+  "read_file(/dev)",
 ];
-const settings = JSON.stringify({ agentMode: "default", permissions: { deny } });
+const settings = JSON.stringify({ agentMode: "", permissions: { allow: ["read_file(*)"], deny } });
 
 export type Options = { bwrap: string; ca: string; home: string; cwd: string; timeoutMs?: number; args?: string[] };
 export type Box = Options & { program: string };
