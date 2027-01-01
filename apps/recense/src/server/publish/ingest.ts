@@ -54,6 +54,7 @@ import { revisionTransition } from "./transitions.ts";
 import type { Executor, SharedSides, Work, WorkLast } from "./work.ts";
 
 type Deps = { db: Db; blobs: BlobStore; baseUrl: string; executor?: Executor; signal?: AbortSignal };
+type IngestResult = PublishResponseWire & { released: boolean };
 type FileRow = typeof files.$inferSelect;
 async function findReview(ownerId: string, instanceId: string, input: PublishRequest, q: Queries, create = true) {
   const owned = and(eq(reviews.ownerId, ownerId), eq(reviews.originInstanceId, instanceId));
@@ -105,7 +106,7 @@ export async function ingest(
   instanceId: string,
   input: PublishRequest,
   deps: Deps,
-): Promise<PublishResponseWire> {
+): Promise<IngestResult> {
   let release: (() => void) | undefined;
   try {
     release = await publishSlots.acquire(deps.signal);
@@ -125,7 +126,7 @@ async function computePublish(
   instanceId: string,
   input: PublishRequest,
   deps: Deps,
-): Promise<PublishResponseWire> {
+): Promise<IngestResult> {
   const writeupEmpty = writeupIsEmpty(input.writeup);
   const decisionCount = needsYouCount(input.writeup);
   const worker = deps.executor ? undefined : workerExecutor();
@@ -590,7 +591,9 @@ async function computePublish(
           const { path, sourceBlob, renderedBlob } = questionSet;
           await q.insert(questionSets).values({ ...scope, path, sourceBlob, renderedBlob });
         }
-        if (previous) await releaseStaleApprovals(ownerId, q, review.id, revision.id, Date.now());
+        const released = previous
+          ? (await releaseStaleApprovals(ownerId, q, review.id, revision.id, Date.now())).released
+          : false;
         if (questions.rows.length) {
           await q.insert(revisionQuestions).values(questions.rows.map((row) => ({ ...scope, ...row })));
           await pruneDraftChoices(ownerId, q, review.id, questions.rows);
@@ -758,6 +761,7 @@ async function computePublish(
         await yieldToLoop("publish-finalize");
         checkPublishSignal(deps.signal);
         return {
+          released,
           reviewId: review.id,
           revision: revision.seq,
           url: `${deps.baseUrl}/r/${review.id}`,

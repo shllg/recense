@@ -4548,7 +4548,8 @@ Review events contain ids and, except for `viewed`, `groups`, `pins`, `tags`, `v
 never paths, text bodies or instructions. `themes` carries no fields and goes only to global streams.
 `claimed` follows a take that returns a delivery, tries to give one back after a failed
 token recheck, releases Accepts or reopens the review, including a take that stays
-pending after a change. `confirmed` follows a successful
+pending after a change. When a publish releases Accepts from an older approval,
+`claimed` follows `publish` with the new revision. `confirmed` follows a successful
 delivery confirmation. `viewed` follows a successful viewed-mark PUT and invalidates that
 review's revision queries. On `media`, discard inactive revision views and refresh active ones
 and the storage query.
@@ -4655,8 +4656,9 @@ has sent a later comment in the same thread.
 `HandoffComment = { id, threadId, target: Target, placement: Placement, body, answer?: HandoffAnswer, history, historyTrimmed? }`.
 An answered comment includes `HandoffAnswer = { questionId, prompt, type, needsYou?: NeedsYouKind, choices, note, dropped?, questionChanged?: true, line? }`.
 On Go and Approve, a row answer carries its kind in `needsYou` and its text in `prompt`.
-The newest question matching the answer’s fingerprint supplies the prompt and type. The Send’s revision
-supplies them if there is no match. `questionChanged: true` means the Send’s revision changed or removed that
+The newest question matching the answer's fingerprint up to the Send's revision supplies the
+prompt, type and row kind. The Send's revision supplies them if there is no match.
+`questionChanged: true` means the Send’s revision changed or removed that
 question. Each chosen or dropped option is an `{ id, label }`
 pair with the stored label, and `note` is the comment body. The CLI and MCP add `line` to
 answers on both Go and Approve. This single-line summary of at most 2000 characters

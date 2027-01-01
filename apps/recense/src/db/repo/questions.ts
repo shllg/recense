@@ -6,7 +6,7 @@ import {
   restoreAnswerChoices,
   type StoredAnswer,
 } from "@recense/contract";
-import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lte, type SQL, sql } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Queries } from "../client.ts";
 import { comments, questionSets, revisionQuestions, revisions, threads } from "../schema.ts";
@@ -35,7 +35,7 @@ export const needsYouText = sql<
   string | null
 >`(select rq.prompt from revision_questions rq where ${threadRow} and rq.question_id=threads.question_id and rq.needs_you is not null)`;
 
-function findQuestion(ownerId: string, q: Queries, reviewId: string, questionId: string, version: SQL) {
+function findQuestion(ownerId: string, q: Queries, reviewId: string, questionId: string, ...version: SQL[]) {
   return q
     .select({
       questionId: revisionQuestions.questionId,
@@ -53,7 +53,7 @@ function findQuestion(ownerId: string, q: Queries, reviewId: string, questionId:
         eq(revisionQuestions.ownerId, ownerId),
         eq(revisionQuestions.reviewId, reviewId),
         eq(revisionQuestions.questionId, questionId),
-        version,
+        ...version,
       ),
     )
     .orderBy(desc(revisions.seq))
@@ -157,15 +157,22 @@ export function readHandoffAnswers(ownerId: string, q: Queries, reviewId: string
     if (!question) {
       const sent = await findQuestion(ownerId, q, reviewId, questionId, eq(revisionQuestions.revisionId, revisionId));
       const changed = sent?.fingerprint !== stored.fingerprint;
-      const row = changed
-        ? ((await findQuestion(
+      let row = sent;
+      if (changed) {
+        const sentSeq = q
+          .select({ seq: revisions.seq })
+          .from(revisions)
+          .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), eq(revisions.id, revisionId)));
+        row =
+          (await findQuestion(
             ownerId,
             q,
             reviewId,
             questionId,
             eq(revisionQuestions.fingerprint, stored.fingerprint),
-          )) ?? sent)
-        : sent;
+            lte(revisions.seq, sentSeq),
+          )) ?? sent;
+      }
       if (!row) throw new Error("Missing question for stored answer");
       question = {
         prompt: row.prompt,

@@ -575,6 +575,20 @@ test("a row follows its text, restores viewed choices and retains its latest kin
   });
 });
 
+test("a row restored after Send cannot change the kind of the answer already sent", async () => {
+  const id = await publishRows([decide]);
+  await answerRow(id, decide);
+  await publishRows([]);
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 2 })).status).toBe(201);
+  await publishRows([{ ...decide, kind: "confirm-drift" }]);
+  expect(await takeClosed(f, id)).toMatchObject({
+    kind: "go",
+    sentOn: 2,
+    revision: 3,
+    comments: [{ answer: { needsYou: "decide", prompt: decide.text, questionChanged: true } }],
+  });
+});
+
 async function expectApprovalRefused(id: string, revision: number, unsentCount: number) {
   const before = await view(id, revision);
   await error(await approve(id, revision), 409, "unsent_comments");
@@ -1078,7 +1092,8 @@ test.each([false, true])(
     const stop = f.deps.events?.subscribe(f.ownerId, id, (event) => events.push(event));
     await publishRows([{ ...decide, kind: "answer" }, accept, drift]);
     stop?.();
-    expect(events).toEqual([{ type: "publish", reviewId: id, revision: 2 }]);
+    const published = { type: "publish", reviewId: id, revision: 2 };
+    expect(events).toEqual(leased ? [published] : [published, { type: "claimed", reviewId: id, revision: 2 }]);
     if (claim?.kind === "approve") {
       expect(await inbox(id)).toMatchObject({ state: "open", unsentCount: 1 });
       expect(await takeClosed(f, id)).toMatchObject({ kind: "pending" });
