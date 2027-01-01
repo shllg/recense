@@ -9,7 +9,7 @@ import { QuestionCard } from "./QuestionCard.tsx";
 import { QuestionSummary } from "./QuestionSummary.tsx";
 import "./questions.css";
 
-type Reopen = { id: string; answerId?: string };
+type Reopen = { seq: number; id: string; answerId?: string };
 const reopened = new Map<string, Reopen>();
 
 function sentAnswerId(threads: RevisionView["threads"], id: string) {
@@ -41,27 +41,27 @@ export default function Questions({
   onRevisionChange: (seq: number) => void;
 }) {
   const [initial] = useState(selection);
-  const { questionSet: set, threads } = revision;
+  const { questionSet: set, threads, seq } = revision;
   const positionKey = readingPositionKey(review.id, "questions");
-  const summaryAnchor = `questions:summary:${revision.seq}`;
+  const summaryAnchor = `questions:summary:${seq}`;
   const [current, setCurrent] = useState<{ id?: string | null; noteKey?: string; reopen?: Reopen }>(() => {
     if (initial) {
       const { id, key } = initial;
       if (!set?.questions.some((q) => q.id === id)) return { id: null };
-      return { id, noteKey: key, reopen: { id, answerId: sentAnswerId(threads, id) } };
+      return { id, noteKey: key, reopen: { seq, id, answerId: sentAnswerId(threads, id) } };
     }
     const stored = loadReadingPosition(positionKey)?.id;
     if (stored === summaryAnchor) return { id: null };
     if (stored?.startsWith("question:")) {
       const id = stored.slice("question:".length);
       const reopen = reopened.get(positionKey);
-      return { id, reopen: reopen?.id === id ? reopen : undefined };
+      return { id, reopen: reopen?.seq === seq && reopen.id === id ? reopen : undefined };
     }
     return {};
   });
-  // The saved position alone cannot distinguish a reopen from a card sent on another tab.
+  // A reopened card stays open across tabs only while the revision and latest sent answer match.
   const { reopen } = current;
-  const requested = reopen && sentAnswerId(threads, reopen.id) === reopen.answerId ? reopen.id : undefined;
+  const requested = reopen?.seq === seq && sentAnswerId(threads, reopen.id) === reopen.answerId ? reopen.id : undefined;
   const model = useMemo(() => questionDeck(set, threads, requested), [set, threads, requested]);
   const { deck } = model;
   const position =

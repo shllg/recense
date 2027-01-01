@@ -6790,6 +6790,37 @@ test.each(["publish", "ask"] as const)(
   },
 );
 
+test.each(["publish", "ask"] as const)(
+  "a question reopened from Comments stays on that revision (%s)",
+  async (kind) => {
+    newest = 2;
+    openAsk(
+      1280,
+      "?tab=comments",
+      (fixture) => {
+        twoQuestions(fixture);
+        const previous = structuredClone(fixture.set);
+        for (const q of previous.questions) if (q.id === "start") q.open = false;
+        fixture.older.set(1, previous);
+        fixture.threads.push(questionThread("start", true));
+        for (const q of fixture.set.questions) if (q.id === "start") q.prompt = "Start planting today?";
+      },
+      kind,
+      kind === "ask" ? askResources : undefined,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Answer on the card" }));
+    await screen.findByRole("heading", { name: "Start planting today?" });
+    await chooseRevision(1);
+    await screen.findByRole("button", { name: "Revision 1, 2 is newer" });
+    const remaining = await screen.findByRole("region", { name: /^Question \d+ of/ });
+    expect(remaining.getAttribute("aria-label")).toBe("Question 1 of 1");
+    expect(within(remaining).getByRole("heading").textContent).toBe("Water now?");
+    fireEvent.click(askButton("Later"));
+    const answered = await screen.findByText("Answered (1)");
+    expect(answered.closest("details")?.textContent).toContain("Start planting?");
+  },
+);
+
 async function questionHeading() {
   const region = await screen.findByRole("region", { name: /^Question (\d+ of \d+|summary)$/ });
   return within(region).getByRole("heading", { level: 2 }).textContent;
