@@ -19,6 +19,7 @@ interface ReviewSendBarProps {
   ready: number;
   query: ReviewAddress["query"];
   feedback?: ReturnType<typeof unsentFeedback>;
+  openQuestions?: number;
   headerActions: HTMLElement | null;
   actionsTrigger: RefObject<HTMLButtonElement | null>;
   opinions?: SecondOpinionMenu;
@@ -38,6 +39,7 @@ export function ReviewSendBar({
   ready,
   query,
   feedback,
+  openQuestions,
   headerActions,
   actionsTrigger,
   opinions,
@@ -95,6 +97,7 @@ export function ReviewSendBar({
       revisionError={query.isError}
       unsentCount={feedback?.total ?? review.unsentCount}
       unsentAnswers={feedback?.answers}
+      openQuestions={openQuestions}
       approved={review.state === "approved"}
       agent={{
         agentWaiting: review.agentWaiting,

@@ -283,7 +283,7 @@ test("approved review limits include both bounds and reject invalid values", () 
   }
 });
 
-test("comment stepping defaults, enum order and documented commands agree", () => {
+test("tab and comment defaults, enum order and documented commands agree", () => {
   const commands = Object.keys(SHORTCUT_DEFAULTS);
   expect(commands.slice(commands.indexOf("file.toggleViewed") + 1, commands.indexOf("review.instructions"))).toEqual([
     "thread.next",
@@ -293,6 +293,8 @@ test("comment stepping defaults, enum order and documented commands agree", () =
   ]);
   expect(ShortcutCommand.options).toEqual(commands);
   expect(SHORTCUT_DEFAULTS).toMatchObject({
+    "tab.writeup": "1",
+    "tab.questions": "q",
     "thread.next": ".",
     "thread.previous": ",",
     "thread.comment": "c",

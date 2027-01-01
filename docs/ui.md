@@ -42,7 +42,7 @@ differs from a principle, that rule describes today's code and stays until an is
      height near 1.6. Light and dark both stay first-class.
    - Check: count characters per prose line at 1280, 1600 and 1920 px with the default width.
 5. **The accent is scarce.**
-   - Rule: ochre marks only Needs you, the reviewer's unsent work, Send and focus. Links are text
+   - Rule: ochre marks only Needs you, open questions, the reviewer's unsent work, Send and focus. Links are text
      colour with an underline. New in this revision uses the violet of "Changed in revision N".
      Red stays for errors and High risk.
    - Check: count accent elements on the opening screen.
@@ -96,7 +96,7 @@ known exceptions, not to copy.
 
 1. **Content first.** Writeup, docs and diff fill the page. Chrome is `--fg-2` and `--fg-3` text
    on `--border-1` hairlines. Fills appear only for a state.
-2. **One meaning per colour.** Ochre marks only Needs you, the reviewer's unsent work, Send and focus.
+2. **One meaning per colour.** Ochre marks only Needs you, open questions, the reviewer's unsent work, Send and focus.
    The Needs you inbox dot and card edge use `--needs-you`.
    Unsent counts, drafts and the composer use `--accent`, `--accent-text`, `--accent-tint` and `--thread-open`.
    Send uses the `send` button. Focus uses `--focus-color` and `--border-focus`.
@@ -135,8 +135,10 @@ known exceptions, not to copy.
      block approval, the reason reads "Send your answers under Needs you first. The agent has to act on them."
      Choosing **Follow** disables the button and shortcut and closes any approval dialog.
      The reason reads "Send the picks you follow first, or leave them open."
-     Open rows allow approval. The "Approve revision N?" dialog counts open rows and
-     accepted rows going out with the approval.
+     Open rows and unanswered questions allow approval. The "Approve revision N?" dialog
+     counts open rows and accepted rows going out with the approval. On a pub or review
+     it also says how many questions remain unanswered, if any. An unsent answer to a
+     question in the set blocks Approve.
    - On the phone a Send takes two taps: the bar's **Send** opens the "Send feedback" sheet, whose
      button names the count and the revision ("Send N … on revision N"). The full-screen Ask summary names the
      count on its button and sends answers and comments in one tap. Instructions stay in the
@@ -201,9 +203,10 @@ known exceptions, not to copy.
      If the note changes elsewhere, Comments keeps the reader's text.
      When an answer changes under unsaved text, the reader can check the change and
      try again. When two devices save at once, the last save wins.
-   - In Comments, **Answer on the card** opens the question. On a review with a writeup,
-     the card opens in a sheet. The address never selects a question. **Resume** opens a
-     question note on its card and a thread edit or reply in Comments.
+   - In Comments, **Answer on the card** and **View question** open the card in Questions.
+     For a Needs you row, **Answer on the card** opens the row in Writeup.
+     **Resume** opens a question note on its card and a thread edit or reply in Comments.
+     **Comment on review** from Questions opens the editor in Comments.
      If the comment was sent or deleted, Unsaved comments shows the full edit with
      **Copy text** and **Discard** in place of **Resume**. A reply whose thread is missing
      from the loaded, unfiltered thread list offers the same choices on every revision.
@@ -251,7 +254,11 @@ known exceptions, not to copy.
      apart from line totals; the passage chip and the phone tab leave the icon out. Only visible
      second opinions count.
    - A file's role is the one the agent set; the UI never infers it from the file type.
-   - An empty tab (Writeup, Files, Docs, Diff) is hidden. Comments always shows.
+   - Empty tabs stay hidden except Comments. A pub or review with a question set opens
+     on its usual content. Its Questions tab (`?tab=questions`) sits between Docs and Comments.
+     The address selects the tab only. A filled accent badge counts open questions.
+     At zero the badge disappears and the tab stays. An Ask keeps Questions first
+     (`?tab=writeup`) without a badge.
 
 ## 3. Layout and density
 
@@ -283,8 +290,8 @@ known exceptions, not to copy.
   as a share; the diff keeps at least 440 px. A diff pane under 760 px renders Unified, with Split
   disabled and titled "Widen the diff pane for Split". Resize handles: 8 px hit area, a 1 px
   `--border-1` line that turns 3 px `--border-strong` on hover, focus and drag; double-click or Enter
-  resets. On an Ask with diff files, Split shows Questions beside the diff when opened
-  from the Diff tab.
+  resets. In Split, Questions opens beside the diff. On an Ask with diff files,
+  switching from Diff to Split opens Questions.
 - In the diff, a line composer keeps its commented line in view, below the
   sticky headers.
 - Full-page views (inbox at `/`, Items at `/items`, Settings and its pages Integrations and the
@@ -348,7 +355,7 @@ Colour (`styles/colors.css`; Tailwind names in `styles/theme.css`: `--bg-surface
 | Text | `--fg-1`, `--fg-2`, `--fg-3`, `--fg-disabled`, `--fg-inverse`, `--fg-link`, `--fg-link-hover` | Primary; secondary; meta and placeholders |
 | Lines | `--border-1`, `--border-2`, `--border-strong`, `--border-focus`, `--focus-color`, `--focus-ring` | Hairlines; control edges; hovered controls; focus |
 | Reading | `--bg-reading`, `--bg-reading-card`, `--fg-reading`, `--fg-reading-muted`, `--fg-reading-strong` | Writeup, docs, comment bodies |
-| Accent | `--accent`, `-hover`, `-press`, `-fg`, `--accent-text`, `--accent-tint`, `--accent-tint-2`, `--needs-you` | Needs you, unsent work, Send and focus |
+| Accent | `--accent`, `-hover`, `-press`, `-fg`, `--accent-text`, `--accent-tint`, `--accent-tint-2`, `--needs-you` | Needs you, open questions, unsent work, Send and focus |
 | Comment marks | `--mark-bg`, `--mark-bg-active`, `--mark-line` | Neutral highlights and underlines on commented text |
 | Feedback | `--{success,info,warning,danger}-{fg,bg,solid}` | Results, errors, callouts |
 | Review | `--state-{open,approved,settled,snoozed}-{fg,bg}`, `--agent-{waiting,working,none,approved}`, `--thread-{open,sent,answered,resolved}`, `--outcome-{fixed,explained,held,declined}-{fg,bg}`, `--changed-{fg,bg,line}`, `--topic-{fg,bg,bg-2,solid,line,on-solid}`, `--origin-{1…8}-{bg,fg}` | Status words, badges, bars |
@@ -496,7 +503,9 @@ States. A part that can be in one of these states shows it:
 
 - The writeup runs in four layers: Decide, Frame, Topics, Trail. `DepthMarker` follows the
   scroll: in the reading tab row on desktop and tablet, compact in the header on the phone. A
-  layer without content shows at 0.4 opacity; the current one has `aria-current="step"`.
+  layer without content shows at 0.4 opacity; the current one has `aria-current="step"`. On an
+  item with a Questions tab, the tabs and the marker wrap onto further lines when they do not
+  fit, so no tab or count scrolls out of view.
 - On desktop and tablet the opening card ends with a full-width foot. A `--border-1` hairline
   separates the `--bg-sunken` well from the prose. The facts wrap in `--type-meta` and `--fg-2`
   without an accent. They show the machine, project and area, branch, commits, line totals, file
@@ -510,7 +519,8 @@ States. A part that can be in one of these states shows it:
   `--needs-you`, New `--changed-line`). New shows four lines, then "and N more" in a fold.
 - **Needs you · K of N answered** counts up to four rows. The status goes from "N decisions"
   to "K of N answered" to "All N answered". The inbox counts open rows. Rows stay in the
-  writeup, separate from Questions. Older rows without questions keep their text and topic link.
+  writeup. The Questions tab counts only questions from the file.
+  Older rows without questions keep their text and topic link.
   - Decide, Accept and Confirm drift offer **Accept** and **Decline** with thumbs, then
     **Comment** for a note with or without a choice. One press saves an unsent answer.
     Press the other thumb to switch or the same one to clear the choice. A saved note stays.
@@ -652,7 +662,8 @@ to the page and closes the sheet on a phone.
   `ShortcutProvider` is the only global command listener. The command then shows in the `?`
   dialog and in Settings → Keyboard shortcuts, where it can be changed or turned off.
 - `?` lists the bindings. Its Paragraphs group lists ↑, ↓, the current comment key and Esc.
-  Defaults include j/k next and previous review, 1–5 tabs, n/p file,
+  Defaults include j/k next and previous review, 1–5 tabs, q Questions on a pub, review or Ask
+  (also 1 on an Ask), n/p file,
   v viewed, `.`/`,` thread, c comment on the pick or selection, r resolve the focused card or open thread,
   s instructions, Shift+A approve, z snooze,
   Shift+P pin, Alt+1 to Alt+0 inbox rows, Ctrl or ⌘+Shift+P the palette.
@@ -701,10 +712,13 @@ Below 768 px; check at 390×844.
   bottom sheet. Closing it returns focus to the button that opened it.
 - On the inbox page the view button opens a bottom sheet titled "Switch view", with 44 px view
   choices and an Open items row. Closing returns focus to the view button.
-- Bottom tabs on a review only: Writeup, Files N/M, Docs, Comments, Diff, each hidden when empty
-  except Comments; 48 px tall (`--tab-touch`), an 18 px icon over an 11 px label. Comments shows
-  "unsent / not resolved / all", filled with accent while anything is unsent. The count sits 2 px
-  right of the icon, never over it, and the icon and the count centre together as one group.
+- Pubs and reviews keep the bottom tabs in view while answering. The order is Writeup,
+  Files N/M, Docs, Questions, Comments, Diff. Each tab is 48 px tall (`--tab-touch`),
+  with an 18 px icon over an 11 px label. Comments shows "unsent / not resolved / all",
+  filled with accent while anything is unsent. On Questions and Comments the badge sits
+  2 px right of the icon. The icon and badge centre together. The tabs share the width equally.
+  With a Questions tab in the row, each tab gets the room its label and badge need, at least
+  `--touch-min`.
 - The Send bar sits above the tabs: unsent count and revision, Approve and Send at `lg`. Send
   opens the bottom sheet "Send feedback": mode cards, instructions and a full-width button that
   names the count and the revision.

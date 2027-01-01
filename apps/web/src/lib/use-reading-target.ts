@@ -35,11 +35,7 @@ export function useReadingTarget(
         ? openDoc
           ? docTitle(openDoc)
           : "All docs"
-        : readingTab === "writeup"
-          ? "Writeup"
-          : readingTab === "comments"
-            ? "Comments"
-            : "Files",
+        : { writeup: "Writeup", questions: "Questions", comments: "Comments", files: "Files" }[readingTab],
     seq,
     // No own address yet means leaving: unmount without writing history; the trail only needs a history index.
     location ?? liveLocation,

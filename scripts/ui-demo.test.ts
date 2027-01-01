@@ -16,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pdfInfo } from "../apps/recense/src/server/publish/pdf-info.ts";
 import { PublishManifest } from "../packages/contract/src/manifest.ts";
 import { NEEDS_YOU_PATH } from "../packages/contract/src/needs-you.ts";
+import { parseQuestionSet } from "../packages/contract/src/questions.ts";
 import { ContributionBatch } from "../packages/contract/src/second-opinion.ts";
 import { AddCommentRequest, CreateThreadRequest } from "../packages/contract/src/thread.ts";
 import type { RevisionView } from "../packages/contract/src/views.ts";
@@ -29,6 +30,7 @@ import { seedAddressed } from "./ui-demo-addressed.ts";
 import { seedContributors } from "./ui-demo-contributors.ts";
 import { seedNeedsYou, seedNeedsYouAnswered } from "./ui-demo-needs-you.ts";
 import { seedPicks } from "./ui-demo-picks.ts";
+import { seedQuestionsPub, seedQuestionsReview } from "./ui-demo-questions.ts";
 import { seedShots } from "./ui-demo-shots.ts";
 
 const recense = join(import.meta.dirname, "..", "apps", "recense");
@@ -89,6 +91,7 @@ test("only start accepts the optional demo seeds, separately or together", () =>
   }
 });
 
+const askSeeds = ["asks", "questions-pub", "questions-review"] as const;
 for (const [
   agentTags, pdfs, asks, recordings, expectedCalls, shots = false, addressed = false, contributors = false,
   picks = false, needsYou = false,
@@ -97,31 +100,31 @@ for (const [
   [true, false, false, false, ["base", "reviewer", "tags", "issues"]],
   [false, true, false, false, ["base", "reviewer", "issues", "pdfs"]],
   [true, true, false, false, ["base", "reviewer", "tags", "issues", "pdfs"]],
-  [false, false, true, false, ["base", "reviewer", "issues", "asks"]],
-  [true, false, true, false, ["base", "reviewer", "tags", "issues", "asks"]],
-  [false, true, true, false, ["base", "reviewer", "issues", "asks", "pdfs"]],
-  [true, true, true, false, ["base", "reviewer", "tags", "issues", "asks", "pdfs"]],
+  [false, false, true, false, ["base", "reviewer", "issues", ...askSeeds]],
+  [true, false, true, false, ["base", "reviewer", "tags", "issues", ...askSeeds]],
+  [false, true, true, false, ["base", "reviewer", "issues", ...askSeeds, "pdfs"]],
+  [true, true, true, false, ["base", "reviewer", "tags", "issues", ...askSeeds, "pdfs"]],
   [false, false, false, true, ["base", "reviewer", "issues", "recordings"]],
   [true, false, false, true, ["base", "reviewer", "tags", "issues", "recordings"]],
   [false, true, false, true, ["base", "reviewer", "issues", "pdfs", "recordings"]],
   [true, true, false, true, ["base", "reviewer", "tags", "issues", "pdfs", "recordings"]],
-  [false, false, true, true, ["base", "reviewer", "issues", "asks", "recordings"]],
-  [true, false, true, true, ["base", "reviewer", "tags", "issues", "asks", "recordings"]],
-  [false, true, true, true, ["base", "reviewer", "issues", "asks", "pdfs", "recordings"]],
-  [true, true, true, true, ["base", "reviewer", "tags", "issues", "asks", "pdfs", "recordings"]],
+  [false, false, true, true, ["base", "reviewer", "issues", ...askSeeds, "recordings"]],
+  [true, false, true, true, ["base", "reviewer", "tags", "issues", ...askSeeds, "recordings"]],
+  [false, true, true, true, ["base", "reviewer", "issues", ...askSeeds, "pdfs", "recordings"]],
+  [true, true, true, true, ["base", "reviewer", "tags", "issues", ...askSeeds, "pdfs", "recordings"]],
   [false, false, false, false, ["base", "reviewer", "issues", "shots"], true],
-  [true, true, true, true, ["base", "reviewer", "tags", "issues", "asks", "pdfs", "recordings", "shots"], true],
+  [true, true, true, true, ["base", "reviewer", "tags", "issues", ...askSeeds, "pdfs", "recordings", "shots"], true],
   [false, false, false, false, ["base", "reviewer", "issues", "addressed"], false, true],
   [false, false, false, false, ["base", "reviewer", "issues", "contributors"], false, false, true],
-  [false, false, true, false, ["base", "reviewer", "issues", "asks", "picks"], false, false, false, true],
+  [false, false, true, false, ["base", "reviewer", "issues", ...askSeeds, "picks"], false, false, false, true],
   [false, false, false, false, [
     "base", "reviewer", "issues", "needs-you", "needs-you-answered",
   ], false, false, false, false, true],
   [true, true, true, true, [
-    "base", "reviewer", "tags", "issues", "asks", "pdfs", "recordings", "shots", "addressed", "contributors",
+    "base", "reviewer", "tags", "issues", ...askSeeds, "pdfs", "recordings", "shots", "addressed", "contributors",
   ], true, true, true],
   [true, true, true, true, [
-    "base", "reviewer", "tags", "issues", "asks", "picks", "pdfs", "recordings", "shots", "addressed", "contributors",
+    "base", "reviewer", "tags", "issues", ...askSeeds, "picks", "pdfs", "recordings", "shots", "addressed", "contributors",
     "needs-you", "needs-you-answered",
   ], true, true, true, true, true],
 ] as const) {
@@ -163,6 +166,18 @@ for (const [
         assert.equal(received, context);
         assert.equal(review, reviewer);
         return "ask-review";
+      },
+      async seedQuestionsPub(received, review) {
+        calls.push("questions-pub");
+        assert.equal(received, context);
+        assert.equal(review, reviewer);
+        return "questions-pub";
+      },
+      async seedQuestionsReview(received, review) {
+        calls.push("questions-review");
+        assert.equal(received, context);
+        assert.equal(review, reviewer);
+        return "questions-review";
       },
       async seedPicks(received, review, reviewId) {
         calls.push("picks");
@@ -215,6 +230,8 @@ for (const [
     assert.equal(result.reviewId, base.reviewId);
     assert.equal(result.issueReviewId, "issue-review");
     assert.equal(result.askReviewId, asks ? "ask-review" : undefined);
+    assert.equal(result.questionsPubId, asks ? "questions-pub" : undefined);
+    assert.equal(result.questionsReviewId, asks ? "questions-review" : undefined);
     assert.equal(result.agentTags, agentTags ? tags : undefined);
     assert.equal(result.pdfReviewId, pdfs ? "pdf-review" : undefined);
     assert.equal(result.recordings, recordings ? recordingReviews : undefined);
@@ -226,7 +243,7 @@ for (const [
   });
 }
 
-test("start prints the Ask link after issue cards and before the optional tag, PDF and recording links", () => {
+test("start prints the Ask, pub and review links after issue cards and before tags", () => {
   const demo = { origin: "http://127.0.0.1:40000", reviewId: "base", issueReviewId: "issues" };
   const lines = [
     "origin: http://127.0.0.1:40000",
@@ -236,6 +253,7 @@ test("start prints the Ask link after issue cards and before the optional tag, P
   assert.deepEqual(startLines(demo), lines);
   assert.deepEqual(startLines({
     ...demo, askReviewId: "ask", agentTags: { agentItem: "agent", sharedItem: "shared" }, pdfReviewId: "pdf",
+    questionsPubId: "watering", questionsReviewId: "reminders",
     recordings: { writeupReviewId: "gallery", docReviewId: "clip" },
     shots: { writeupReviewId: "shots", docReviewId: "views" },
     addressedReviewId: "uploads", contributorsReviewId: "loans", needsYouReviewId: "bulletin",
@@ -243,6 +261,8 @@ test("start prints the Ask link after issue cards and before the optional tag, P
   }), [
     ...lines,
     "ask: http://127.0.0.1:40000/r/ask",
+    "questions pub: http://127.0.0.1:40000/r/watering",
+    "questions review: http://127.0.0.1:40000/r/reminders",
     "agent tag: http://127.0.0.1:40000/r/agent",
     "shared tag: http://127.0.0.1:40000/r/shared",
     "pdf review: http://127.0.0.1:40000/r/pdf",
@@ -346,6 +366,57 @@ test("the addressed demo answers seven threads before publishing the rewritten u
     ["plan", false, "fixed"], ["plan", true, "fixed"], ["plan", false, "explained"],
     ["html", true, "fixed"], ["html", false, "fixed"], ["code", false, "fixed"], ["plan", true, "explained"],
   ]);
+});
+
+test("the doc and review seeds reject a closed question or a Needs you row without a question", async (t) => {
+  const sealedRoot = mkdtempSync(join(tmpdir(), "recense-questions-test-"));
+  t.after(() => rmSync(sealedRoot, { recursive: true, force: true }));
+  const base = "a".repeat(40);
+  const context = {
+    sealedRoot, env: {},
+    sealed: { git: () => base },
+    server: {
+      async cli(args: string[], cwd: string) {
+        const bytes = readFileSync(join(cwd, "questions.json"));
+        if (args[1] === "--manifest") {
+          const file = join(sealedRoot, "garden-reminders.json");
+          assert.deepEqual(args, ["publish", "--manifest", file]);
+          const manifest = PublishManifest.parse(JSON.parse(readFileSync(file, "utf8")));
+          assert.equal(manifest.base, base);
+          assert.equal(manifest.head, "worktree");
+          assert(manifest.writeup.overview && manifest.writeup.tldr);
+          assert.deepEqual(manifest.files.map(({ role }) => role), ["diff", "doc", "questions"]);
+          for (const { path } of manifest.files) assert(readFileSync(join(cwd, path), "utf8").trim());
+          const topics = new Set(manifest.topics.map(({ slug }) => slug));
+          assert.equal(parseQuestionSet(bytes, topics).questions.length, 2);
+          return JSON.stringify({ reviewId: "reminders" });
+        }
+        assert.deepEqual(args, [
+          "publish", "watering.md", "--questions", "questions.json", "--title",
+          "Weekend watering at the community garden", "--key", "watering-plan", "--json",
+        ]);
+        assert.match(readFileSync(join(cwd, "watering.md"), "utf8"), /^# /);
+        const set = parseQuestionSet(bytes, new Set(), "publish");
+        assert(set.intro && set.questions[0]?.context);
+        assert.deepEqual(set.questions.map(({ type }) => type), ["yes-no", "one"]);
+        assert.equal(set.questions[1]?.options?.filter(({ recommended }) => recommended).length, 1);
+        return JSON.stringify({ reviewId: "watering" });
+      },
+    },
+  } as unknown as Parameters<DemoRound>[0];
+  await assert.rejects(seedQuestionsPub(context, async (method, path) => {
+    assert.equal(method, "GET");
+    assert.equal(path, "/api/v1/reviews/watering/revisions/1");
+    return { questionSet: { questions: [{ open: true }, { open: false }] } };
+  }), /two open questions/);
+  await assert.rejects(seedQuestionsReview(context, async (method, path) => {
+    assert.equal(method, "GET");
+    assert.equal(path, "/api/v1/reviews/reminders/revisions/1");
+    return {
+      questionSet: { questions: [{ open: true }, { open: true }] },
+      writeup: { needsYou: [{ question: { open: true } }, {}] },
+    };
+  }), /two open Needs you rows/);
 });
 
 test("the Needs you demo publishes three proposals and an open question in one code revision", async (t) => {
@@ -1106,6 +1177,49 @@ test("the sealed Needs you demo keeps one answer and a draft on a removed row", 
   try {
     assert.equal(demo.needsYouReviewId, demo.reviewId);
     assert(demo.needsYouAnsweredReviewId);
+  } finally {
+    await demo.stop();
+  }
+});
+
+test("the sealed demo leaves two questions open alongside a doc and a review", { timeout: 60_000 }, async (t) => {
+  const demo = await startTestDemo(t, async (context) => {
+    const reviewer = await demoTestReviewer(context);
+    const questionsPubId = await seedQuestionsPub(context, reviewer);
+    const questionsReviewId = await seedQuestionsReview(context, reviewer);
+    assert.notEqual(questionsPubId, questionsReviewId);
+    for (const [id, kind] of [[questionsPubId, "publish"], [questionsReviewId, "review"]] as const) {
+      const path = `/api/v1/reviews/${id}`;
+      const item = await reviewer("GET", path);
+      assert.equal(item.kind, kind);
+      assert.equal(item.openQuestions, 2);
+      const view = await reviewer("GET", `${path}/revisions/1`) as RevisionView;
+      assert.deepEqual(view.questionSet?.questions.map(({ open }) => open), [true, true]);
+      assert.deepEqual(view.threads, []);
+      assert.deepEqual(view.docs.map(({ kind }) => kind), ["markdown"]);
+      if (kind === "publish") {
+        assert.equal(view.main, view.docs[0]?.path);
+        assert(view.questionSet?.intro?.length);
+        const [check, choice] = view.questionSet.questions;
+        assert.equal(check?.type, "yes-no");
+        assert(check.context?.length);
+        assert.equal(choice?.type, "one");
+        assert.equal(choice.options?.filter(({ recommended }) => recommended).length, 1);
+      } else {
+        assert.equal(item.needsYouCount, 2);
+        assert.equal(view.main, "writeup");
+        assert.equal(view.topics.length, 1);
+        assert.deepEqual(view.files.map(({ role }) => role).sort(), ["diff", "doc"]);
+        assert.deepEqual(view.writeup.needsYou?.map(({ kind, question }) => [kind, question?.open]), [
+          ["decide", true], ["accept", true],
+        ]);
+      }
+    }
+    return { reviewId: questionsPubId, questionsPubId, questionsReviewId };
+  });
+  try {
+    assert.equal(demo.questionsPubId, demo.reviewId);
+    assert(demo.questionsReviewId);
   } finally {
     await demo.stop();
   }

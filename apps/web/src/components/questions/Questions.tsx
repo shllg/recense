@@ -1,12 +1,21 @@
 import type { ReviewView, RevisionView } from "@recense/contract";
 import { type ReactNode, useId, useLayoutEffect, useMemo, useState } from "react";
-import { questionDeck } from "../../lib/question-deck.ts";
+import { latestSentAnswer, questionDeck } from "../../lib/question-deck.ts";
+import { answerTarget } from "../../lib/questions.ts";
 import { loadReadingPosition, readingPositionKey, saveReadingPosition } from "../../lib/reading-position.ts";
 import { olderRevisionReason } from "../../lib/use-review-send.ts";
 import { RevisionReady } from "../review/ReviewHeader.tsx";
 import { QuestionCard } from "./QuestionCard.tsx";
 import { QuestionSummary } from "./QuestionSummary.tsx";
 import "./questions.css";
+
+type Reopen = { seq: number; id: string; answerId?: string };
+const reopened = new Map<string, Reopen>();
+
+function sentAnswerId(threads: RevisionView["threads"], id: string) {
+  const thread = threads.findLast((t) => !t.needsYou && answerTarget(t)?.questionId === id);
+  return latestSentAnswer(thread)?.answer.id;
+}
 
 export default function Questions({
   review,
@@ -32,22 +41,28 @@ export default function Questions({
   onRevisionChange: (seq: number) => void;
 }) {
   const [initial] = useState(selection);
-  const questionId = initial?.id;
-  const set = revision.questionSet;
+  const { questionSet: set, threads, seq } = revision;
   const positionKey = readingPositionKey(review.id, "questions");
-  const summaryAnchor = `questions:summary:${revision.seq}`;
-  const [current, setCurrent] = useState<{ id?: string | null; noteKey?: string }>(() => {
-    if (questionId) {
-      return { id: set?.questions.some((q) => q.id === questionId) ? questionId : null, noteKey: initial?.key };
+  const summaryAnchor = `questions:summary:${seq}`;
+  const [current, setCurrent] = useState<{ id?: string | null; noteKey?: string; reopen?: Reopen }>(() => {
+    if (initial) {
+      const { id, key } = initial;
+      if (!set?.questions.some((q) => q.id === id)) return { id: null };
+      return { id, noteKey: key, reopen: { seq, id, answerId: sentAnswerId(threads, id) } };
     }
     const stored = loadReadingPosition(positionKey)?.id;
     if (stored === summaryAnchor) return { id: null };
-    if (stored?.startsWith("question:")) return { id: stored.slice("question:".length) };
+    if (stored?.startsWith("question:")) {
+      const id = stored.slice("question:".length);
+      const reopen = reopened.get(positionKey);
+      return { id, reopen: reopen?.seq === seq && reopen.id === id ? reopen : undefined };
+    }
     return {};
   });
-  // Comments can reopen a sent question. Leave it out of Later once the reader moves on.
-  const requested = current.id === questionId ? questionId : undefined;
-  const model = useMemo(() => questionDeck(set, revision.threads, requested), [set, revision.threads, requested]);
+  // A reopened card stays open across tabs only while the revision and latest sent answer match.
+  const { reopen } = current;
+  const requested = reopen?.seq === seq && sentAnswerId(threads, reopen.id) === reopen.answerId ? reopen.id : undefined;
+  const model = useMemo(() => questionDeck(set, threads, requested), [set, threads, requested]);
   const { deck } = model;
   const position =
     current.id === null
@@ -59,6 +74,10 @@ export default function Questions({
   const card = deck[position];
   const id = card?.question.id ?? null;
   if (current.id !== id) setCurrent({ id });
+  useLayoutEffect(() => {
+    if (reopen && requested) reopened.set(positionKey, reopen);
+    else reopened.delete(positionKey);
+  }, [positionKey, reopen, requested]);
   useLayoutEffect(() => {
     if (selection) onResumed?.();
   }, [selection, onResumed]);

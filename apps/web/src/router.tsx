@@ -1,4 +1,4 @@
-import { FilePath, ReviewLinkFrom, ReviewLinkSpan } from "@recense/contract";
+import { FilePath, ItemTab, ReviewLinkFrom, ReviewLinkSpan } from "@recense/contract";
 import {
   createRootRoute,
   createRoute,
@@ -25,7 +25,7 @@ import { ThemeSamplePage } from "./routes/theme-sample.tsx";
 
 export type ReviewSearch = {
   rev?: number;
-  tab?: "writeup" | "files" | "diff" | "docs" | "comments";
+  tab?: ItemTab;
   thread?: string;
   doc?: string;
   from?: number;
@@ -52,16 +52,8 @@ function parseWebSearch(query: string) {
 export function validateReviewSearch(input: Record<string, unknown>): ReviewSearch {
   const rev = typeof input.rev === "string" || typeof input.rev === "number" ? Number(input.rev) : NaN;
   const doc = FilePath.safeParse(input.doc).data;
-  const tab =
-    input.tab === "writeup" ||
-    input.tab === "files" ||
-    input.tab === "diff" ||
-    input.tab === "docs" ||
-    input.tab === "comments"
-      ? input.tab
-      : undefined;
   return {
-    tab,
+    tab: ItemTab.safeParse(input.tab).data,
     view: input.view === "reading" || input.view === "original" || input.view === "source" ? input.view : undefined,
     // Router merges validation over the raw search: explicitly clear rejected values.
     rev: Number.isSafeInteger(rev) && rev > 0 ? rev : undefined,
