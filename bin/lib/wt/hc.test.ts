@@ -178,7 +178,9 @@ test("hc uses absolute HC_BIN_PATH, ignores a relative override and always runs 
 test("union lists herdr only, hc only, both and neither regardless of caller environment", () =>
   toolsOnly((env) => {
     assert.equal(locatedAgents(), null);
+    assert.equal(agentInventory().complete, false);
     installFake(env, "herdr", [herdrList([{ name: "old", agent_status: "working", cwd: "/old" }])]);
+    assert.equal(agentInventory().complete, true);
     assert.deepEqual(
       locatedAgents()?.map((a) => [a.backend, a.name, a.address, a.location]),
       [["herdr", "old", null, "/old"]],
@@ -210,6 +212,7 @@ test("union lists herdr only, hc only, both and neither regardless of caller env
     assert.equal(locatedAgents(), null);
     setFakeRules(env, "hc", [hcList()]);
     assert.deepEqual(locatedAgents(), []);
+    assert.equal(agentInventory().complete, false);
   }));
 
 test("hc skips other-machine terminals even at registered folders but retains their name shadows", () =>

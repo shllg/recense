@@ -46,7 +46,7 @@ export function waitForPasses(repo: Repo, outcome: string): boolean {
     const passes = openPasses(readRegistry(repo));
     if (passes.length === 0) {
       if (seen.size === 0) return false;
-      assertNoLocalHooksPath(repo);
+      assertNoLocalHooksPath(repo, outcome);
       return true;
     }
     const own = passes.find(([, entry]) => entry.path === repo.callerTop);
@@ -115,10 +115,14 @@ function changePass(repo: Repo, action: "start" | "end"): string {
 
 function assertNoAgents(path: string): void {
   const real = realpathSync(path);
-  const { agents, unavailable } = agentInventory();
-  const end = `Run bin/wt pass end inside ${printable(path)} instead.`;
-  if (unavailable.length) {
-    throw new WtError(69, `The agent list from ${unavailable.join(", ")} is unavailable. ${end}`);
+  const { agents, complete, unavailable } = agentInventory();
+  const end = `Only the session in ${printable(path)} or the owner may end the pass by running bin/wt pass end there.`;
+  if (!complete) {
+    const reason = unavailable.length ? `The agent list from ${unavailable.join(", ")} is unavailable. ` : "";
+    throw new WtError(
+      69,
+      `${reason}bin/wt could not list every agent, so one may still be working in that worktree. ${end}`,
+    );
   }
   for (const agent of agents) {
     if (agent.idleShell) continue;

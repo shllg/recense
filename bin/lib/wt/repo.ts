@@ -352,11 +352,11 @@ export function assertNoGitlinksInRef(repo: Repo, ref: string): void {
 }
 
 /** Exit 69 when core.hooksPath is set for this repository or worktree: repository hooks would run. */
-export function assertNoLocalHooksPath(repo: Repo): void {
+export function assertNoLocalHooksPath(repo: Repo, outcome = "Nothing was changed."): void {
   for (const scope of ["--local", "--worktree"]) {
     const r = rawGit(["config", scope, "--get", "core.hooksPath"], repo.mainRoot);
     if (r.code === 0) {
-      throw new WtError(69, "core.hooksPath is set for this repository. Nothing was changed.");
+      throw new WtError(69, `core.hooksPath is set for this repository. ${outcome}`);
     }
   }
 }

@@ -108,28 +108,43 @@ test("only main can clear another worktree's fresh pass, a linked worktree can c
   assert.equal(pass(ui, "end"), "no pass was open");
 });
 
+const emptyHc = { match: ["ls", "--json"], stdout: '{"terminals":[]}' };
+
 test("clear from main keeps a pass while an agent is present or cannot be ruled out", async (t) => {
   const { env, main, repo, ui, wt, pass } = fixture(t);
   const start = threeHoursAgo();
   setStart(repo, start);
   const list = { match: ["ls", "--json"], stdout: JSON.stringify({ terminals: [{ address: "t2", state: "live" }] }) };
-  for (const [info, code, reason] of [
-    [{ foreground: { cwd: ui }, status: { state: "idle" } }, 1, /agent is still/],
-    [{ cwd: ui, foreground: { cwd: main } }, 1, /agent is still/],
-    [{}, 1, /location is unknown/],
-    [null, 69, /hc.*unavailable/],
+  const live = (info: object) => [
+    list,
+    { match: ["get", "t2", "--json"], stdout: JSON.stringify({ address: "t2", ...info }) },
+  ];
+  const incomplete = /could not list every agent.*may still be working/;
+  for (const [herdr, hc, code, reason] of [
+    [null, null, 69, incomplete],
+    [null, live({ foreground: { cwd: ui }, status: { state: "idle" } }), 1, /agent is still/],
+    [null, live({ cwd: ui, foreground: { cwd: main } }), 1, /agent is still/],
+    [null, live({}), 1, /location is unknown/],
+    [null, [{ code: 1 }], 69, /hc.*unavailable/],
+    [{ code: 1 }, [emptyHc], 69, incomplete],
+    [{ stdout: "{}" }, [emptyHc], 69, incomplete],
   ] as const) {
-    const get = { match: ["get", "t2", "--json"], stdout: JSON.stringify({ address: "t2", ...info }) };
-    installFake(env, "hc", info ? [list, get] : [{ code: 1 }]);
+    if (herdr) installFake(env, "herdr", [herdr]);
+    if (hc) installFake(env, "hc", [...hc]);
     const result = await runWt(wt, ["pass", "clear", "ui"], { cwd: main });
     assert.equal(result.code, code, result.stderr);
     assert.match(result.stderr, reason);
-    assert.ok(result.stderr.includes("bin/wt pass end") && result.stderr.includes(ui));
+    assert.ok(result.stderr.includes(`Only the session in ${ui} or the owner may end the pass`));
+    assert.match(result.stderr, /by running bin\/wt pass end there\./);
+    assert.doesNotMatch(result.stderr, /run bin\/wt pass end/i);
     assert.equal(readRegistry(repo).worktrees.ui?.passStartedAt, start);
   }
   assert.match(pass(ui, "clear", "ui"), /cleared pass/);
-  const shell = { address: "t2", pid: 3, argv: ["sh"], foreground: { pid: 3, name: "sh", cwd: ui } };
-  installFake(env, "hc", [list, { match: ["get", "t2", "--json"], stdout: JSON.stringify(shell) }]);
+  installFake(env, "herdr", [{ code: 1, stderr: '{"error":{"code":"server_not_running"}}' }]);
+  installFake(env, "hc", [emptyHc]);
+  setStart(repo, start);
+  assert.match(pass(main, "clear", "ui"), /cleared pass/);
+  installFake(env, "hc", live({ pid: 3, argv: ["sh"], foreground: { pid: 3, name: "sh", cwd: ui } }));
   setStart(repo, start);
   assert.match(pass(main, "clear", "ui"), /cleared pass/);
 });
@@ -277,6 +292,7 @@ for (const [command, outcome] of [
     assert.ok(stale.stderr.includes(`${wt} pass clear ui`));
     assert.ok(stale.stderr.trimEnd().endsWith(outcome));
     unchanged();
+    installFake(env, "hc", [emptyHc]);
     pass(main, "clear", "ui");
 
     pass(ui, "start");
@@ -368,8 +384,15 @@ test("sync-main refuses a local hooks path set during the wait before fetching",
   assert.equal(waitForPasses(repo, "Stopped."), false);
 });
 
-for (const command of ["sync-main", "land"]) {
-  test(`${command} checks again under the lock when a pass starts just before main can move`, (t) => {
+for (const [command, setHooksPath] of [
+  ["sync-main", false],
+  ["land", false],
+  ["land", true],
+] as const) {
+  const name = setHooksPath
+    ? "land reports the created commit when core.hooksPath is set during a late wait"
+    : `${command} checks again under the lock when a pass starts just before main can move`;
+  test(name, (t) => {
     const { env, main, origin, repo, ui, cwd, head, pass } = change(t);
     if (command === "sync-main") gitIn(cwd, "push", "--quiet", origin, "HEAD:refs/heads/main");
     const before = gitIn(main, "rev-parse", "main");
@@ -388,14 +411,17 @@ for (const command of ["sync-main", "land"]) {
       assert.equal(attempts, 1);
       assert.equal(gitIn(main, "rev-parse", "main"), before);
       pass(ui, "end");
+      if (setHooksPath) gitIn(main, "config", "--local", "core.hooksPath", "/dev/null");
       return "timed-out";
     });
     const run = command === "land" ? () => land(resolveRepo(cwd), cwd, "Add a file", "", head) : () => syncMain(repo);
     assert.throws(run, (error: unknown) => {
       assert.ok(error instanceof WtError);
       if (command === "land") {
-        assert.equal(error.code, 1);
-        assert.match(error.message, /stale.*The commit was created\. main did not move\. landedAs .*backup:/);
+        assert.equal(error.code, setHooksPath ? 69 : 1);
+        assert.match(error.message, setHooksPath ? /core\.hooksPath/ : /stale/);
+        assert.match(error.message, /The commit was created\. main did not move\. landedAs .*backup:/);
+        assert.doesNotMatch(error.message, /Nothing was changed\./);
         assert.equal(fakeCalls(env, "recense").length, 1);
       } else {
         assert.equal(error.code, 69);
