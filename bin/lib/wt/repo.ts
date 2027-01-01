@@ -131,6 +131,11 @@ function realpathOrNull(p: string): string | null {
   }
 }
 
+export function isSameDir(a: string, b: string): boolean {
+  const real = (p: string) => realpathOrNull(p) ?? resolve(p);
+  return real(a) === real(b);
+}
+
 function isRealDirectory(p: string): boolean {
   try {
     return lstatSync(p).isDirectory();

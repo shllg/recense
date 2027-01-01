@@ -1,9 +1,9 @@
 import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { agentInside, agentInventory } from "./agents.ts";
+import { agentInside, agentInventory, detectedBackend } from "./agents.ts";
 import type { CommandTable } from "./command.ts";
-import { type Registry, readRegistry, sleepSync, withRegistry } from "./registry.ts";
-import { assertNoLocalHooksPath, linkedTop, type Repo } from "./repo.ts";
+import { type Registry, readRegistry, sleepSync, type WorktreeEntry, withRegistry } from "./registry.ts";
+import { assertNoLocalHooksPath, isSameDir, linkedTop, type Repo } from "./repo.ts";
 import { printable, quote } from "./terminal.ts";
 import { WtError } from "./validate.ts";
 
@@ -49,7 +49,7 @@ export function waitForPasses(repo: Repo, outcome: string): boolean {
       assertNoLocalHooksPath(repo, outcome);
       return true;
     }
-    const own = passes.find(([, entry]) => entry.path === repo.callerTop);
+    const own = passes.find(([, entry]) => repo.callerTop !== null && isSameDir(entry.path, repo.callerTop));
     if (own) {
       const { age } = passAge(own[1].passStartedAt);
       throw new WtError(
@@ -98,24 +98,30 @@ export function whenNoPass<T>(repo: Repo, fn: () => T): { value: T } | null {
   return withRegistry(repo, (registry) => (openPasses(registry).length ? null : { value: fn() }));
 }
 
+function removePass(entry: WorktreeEntry): void {
+  delete entry.passStartedAt;
+  delete entry.passBackend;
+}
+
 function changePass(repo: Repo, action: "start" | "end"): string {
   const top = linkedTop(repo);
   return withRegistry(repo, ({ worktrees }) => {
-    const entry = Object.values(worktrees).find((worktree) => worktree.path === top);
+    const entry = Object.values(worktrees).find((worktree) => isSameDir(worktree.path, top));
     if (!entry) throw new WtError(1, "This worktree is not registered.");
-    if (action === "start") {
-      entry.passStartedAt = new Date(Date.now()).toISOString();
-      return "pass started";
-    }
-    if (entry.passStartedAt === undefined) return "no pass was open";
-    delete entry.passStartedAt;
-    return "pass ended";
+    const wasOpen = entry.passStartedAt !== undefined;
+    removePass(entry);
+    if (action === "end") return wasOpen ? "pass ended" : "no pass was open";
+    entry.passStartedAt = new Date(Date.now()).toISOString();
+    const backend = detectedBackend();
+    if (backend !== null) entry.passBackend = backend;
+    return "pass started";
   });
 }
 
-function assertNoAgents(path: string): void {
+function assertNoAgents(path: string, backend: unknown): void {
   const real = realpathSync(path);
-  const { agents, complete, unavailable } = agentInventory();
+  const required = backend === "herdr" || backend === "hc" || backend === "both" ? backend : null;
+  const { agents, complete, unavailable } = agentInventory(required);
   const end = `Only the session in ${printable(path)} or the owner may end the pass by running bin/wt pass end there.`;
   if (!complete) {
     const reason = unavailable.length ? `The agent list from ${unavailable.join(", ")} is unavailable. ` : "";
@@ -140,11 +146,11 @@ function clearPass(repo: Repo, branch: string): string {
   const { passStartedAt, path } = entry;
   if (passStartedAt === undefined) return "no pass was open";
   const { age, leftBehind } = passAge(passStartedAt);
-  if (repo.callerTop !== path) {
+  if (repo.callerTop === null || !isSameDir(path, repo.callerTop)) {
     if (repo.callerTop !== repo.mainRoot && !leftBehind) {
       throw new WtError(1, "Only the main checkout can clear another worktree's pass before it is left behind.");
     }
-    if (hasDirectory(path)) assertNoAgents(path);
+    if (hasDirectory(path)) assertNoAgents(path, entry.passBackend);
   }
   // Listing agents runs external programs. Only clear the pass we checked before taking the lock.
   return withRegistry(repo, (registry) => {
@@ -152,7 +158,7 @@ function clearPass(repo: Repo, branch: string): string {
     if (current?.passStartedAt !== passStartedAt || current.path !== path) {
       throw new WtError(1, "The pass changed meanwhile. Nothing was cleared.");
     }
-    delete current.passStartedAt;
+    removePass(current);
     return `cleared pass for ${printable(branch)} at ${printable(path)} (${age})`;
   });
 }

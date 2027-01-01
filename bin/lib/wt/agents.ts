@@ -364,7 +364,7 @@ export function hcLocatedListing(): AgentListing<LocatedAgent> {
   });
 }
 
-export function agentInventory(): {
+export function agentInventory(alsoRequired: ReturnType<typeof detectedBackend> = null): {
   agents: LocatedAgent[];
   answered: boolean;
   unavailable: string[];
@@ -375,10 +375,11 @@ export function agentInventory(): {
   const hc = hcLocatedListing();
   const answered = Array.isArray(herdr) || Array.isArray(hc);
   const backend = detectedBackend();
+  const required = (tool: LocatedAgent["backend"]) =>
+    backend === tool || backend === "both" || alsoRequired === tool || alsoRequired === "both";
   const unavailable: string[] = [];
-  if ((backend === "herdr" || backend === "both") && !Array.isArray(herdr)) unavailable.push("herdr");
-  if (hc === "failed" || ((backend === "hc" || backend === "both") && hc === "absent"))
-    unavailable.push("herdr desktop (hc)");
+  if (required("herdr") && !Array.isArray(herdr)) unavailable.push("herdr");
+  if (hc === "failed" || (required("hc") && hc === "absent")) unavailable.push("herdr desktop (hc)");
   return {
     agents: [...(Array.isArray(herdr) ? herdr : []), ...(Array.isArray(hc) ? hc : [])],
     answered,

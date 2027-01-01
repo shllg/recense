@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { prMerge } from "./github.ts";
@@ -26,12 +26,18 @@ import {
 } from "./test-support.ts";
 import { WtError } from "./validate.ts";
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, { linkWorktrees = false } = {}) {
   const env = makeTestEnv({ ports: false });
   t.after(env.cleanup);
   const fx = makeFixture(env, { withBin: true });
   const repo = resolveRepo(fx.main);
   const wt = join(fx.main, "bin", "wt");
+  if (linkWorktrees) {
+    const target = join(env.root, "elsewhere");
+    mkdirSync(target);
+    mkdirSync(join(fx.main, ".claude"), { recursive: true });
+    symlinkSync(target, repo.worktreesDir, "dir");
+  }
   const ui = setup(repo, { branch: "ui" }).path;
   const pass = (cwd: string, ...args: string[]) => sh(cwd, wt, ["pass", ...args]);
   return { ...fx, repo, wt, ui, pass };
@@ -68,6 +74,36 @@ test("a registered worktree can start, resume and end a pass without changing th
   assert.equal(pass(ui, "end"), "no pass was open");
   assert.equal(pass(main, "wait"), "no pass is open");
   check();
+});
+
+test("restarting outside both tools drops the previous backend and ending removes both pass fields", async (t) => {
+  const { repo, ui, wt, pass } = fixture(t);
+  const before = readRegistry(repo).worktrees.ui;
+  const startInBoth = async () => {
+    const result = await runWt(wt, ["pass", "start"], { cwd: ui, env: { HC_TERMINAL_ID: "t2", HERDR_ENV: "1" } });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(readRegistry(repo).worktrees.ui?.passBackend, "both");
+  };
+  await startInBoth();
+  pass(ui, "start");
+  const restarted = readRegistry(repo).worktrees.ui;
+  assert.ok(restarted?.passStartedAt);
+  assert.equal(restarted.passBackend, undefined);
+  await startInBoth();
+  assert.equal(pass(ui, "end"), "pass ended");
+  assert.deepEqual(readRegistry(repo).worktrees.ui, before);
+});
+
+test("pass recognises its own worktree through a symlinked .claude/worktrees", async (t) => {
+  const { repo, ui, wt, pass } = fixture(t, { linkWorktrees: true });
+  assert.equal(pass(ui, "start"), "pass started");
+  setStart(repo, threeHoursAgo()); // A missed match must fail immediately instead of waiting.
+  const result = await runWt(wt, ["pass", "wait"], { cwd: ui });
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stderr, /own UI finisher pass is still open/);
+  assert.match(pass(ui, "clear", "ui"), /cleared pass/);
+  pass(ui, "start");
+  assert.equal(pass(ui, "end"), "pass ended");
 });
 
 test("pass refuses invalid commands, unregistered callers and waiting for one's own pass", async (t) => {
@@ -109,6 +145,31 @@ test("only main can clear another worktree's fresh pass, a linked worktree can c
 });
 
 const emptyHc = { match: ["ls", "--json"], stdout: '{"terminals":[]}' };
+const emptyHerdr = { match: ["agent", "list"], stdout: "[]" };
+
+for (const [backend, startEnv, reason] of [
+  ["hc", { HC_TERMINAL_ID: "t2" }, /from herdr desktop \(hc\) is unavailable/],
+  ["herdr", { HERDR_ENV: "1" }, /from herdr is unavailable/],
+] as const) {
+  test(`clear from main requires ${backend} to list agents when the pass started there`, async (t) => {
+    const { env, main, repo, ui, wt, pass } = fixture(t);
+    const before = readRegistry(repo).worktrees.ui;
+    const started = await runWt(wt, ["pass", "start"], { cwd: ui, env: startEnv });
+    assert.equal(started.code, 0, started.stderr);
+    const open = readRegistry(repo).worktrees.ui;
+    assert.ok(open?.passStartedAt);
+    assert.equal(open.passBackend, backend);
+    if (backend === "hc") installFake(env, "herdr", [emptyHerdr]);
+    else installFake(env, "hc", [emptyHc]);
+    const refused = await runWt(wt, ["pass", "clear", "ui"], { cwd: main });
+    assert.equal(refused.code, 69, refused.stderr);
+    assert.match(refused.stderr, reason);
+    assert.deepEqual(readRegistry(repo).worktrees.ui, open);
+    installFake(env, backend, [backend === "hc" ? emptyHc : emptyHerdr]);
+    assert.match(pass(main, "clear", "ui"), /cleared pass/);
+    assert.deepEqual(readRegistry(repo).worktrees.ui, before);
+  });
+}
 
 test("clear from main keeps a pass while an agent is present or cannot be ruled out", async (t) => {
   const { env, main, repo, ui, wt, pass } = fixture(t);
@@ -152,7 +213,7 @@ test("clear from main keeps a pass while an agent is present or cannot be ruled 
 test("clear checks agents before locking and leaves a restarted pass alone", (t) => {
   const { env, repo } = fixture(t);
   setStart(repo, threeHoursAgo());
-  installFake(env, "herdr", [{ match: ["agent", "list"], stdout: "[]" }]);
+  installFake(env, "herdr", [emptyHerdr]);
   const restarted = new Date().toISOString();
   setAfterLockHookForTests(() => {
     assert.deepEqual(fakeCalls(env, "herdr"), [["agent", "list"]]);

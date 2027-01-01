@@ -175,6 +175,18 @@ test("hc uses absolute HC_BIN_PATH, ignores a relative override and always runs 
     assert.deepEqual(hcCall(["ls", "--json"]), { cwd: "/" });
   }));
 
+test("the inventory requires the caller's backend as well as the pass's backend", () =>
+  toolsOnly((env) => {
+    const both = ["herdr", "herdr desktop (hc)"];
+    assert.deepEqual(agentInventory("both").unavailable, both);
+    process.env.HERDR_ENV = "1";
+    assert.deepEqual(agentInventory("hc").unavailable, both);
+    installFake(env, "hc", [hcList()]);
+    assert.equal(agentInventory("hc").complete, false);
+    delete process.env.HERDR_ENV;
+    assert.equal(agentInventory("hc").complete, true);
+  }));
+
 test("union lists herdr only, hc only, both and neither regardless of caller environment", () =>
   toolsOnly((env) => {
     assert.equal(locatedAgents(), null);

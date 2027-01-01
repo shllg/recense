@@ -50,6 +50,8 @@ export interface WorktreeEntry {
   createdAt: string;
   /** Start of an open UI finisher pass. bin/wt keeps main still while this is set. */
   passStartedAt?: string;
+  /** Agent tools that must answer before another checkout can clear this pass. */
+  passBackend?: "herdr" | "hc" | "both";
   /** Commit that landed this branch on local main (set by `land`). */
   landedAs?: string;
   /** The terminal returned by this worktree's hc spawn. Older entries have no terminal ownership. */
