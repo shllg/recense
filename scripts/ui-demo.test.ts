@@ -16,7 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pdfInfo } from "../apps/recense/src/server/publish/pdf-info.ts";
 import { PublishManifest } from "../packages/contract/src/manifest.ts";
 import { NEEDS_YOU_PATH } from "../packages/contract/src/needs-you.ts";
-import { parseQuestionSet } from "../packages/contract/src/questions.ts";
+import { parseQuestionSet, Question } from "../packages/contract/src/questions.ts";
 import { ContributionBatch } from "../packages/contract/src/second-opinion.ts";
 import { AddCommentRequest, CreateThreadRequest } from "../packages/contract/src/thread.ts";
 import type { RevisionView } from "../packages/contract/src/views.ts";
@@ -28,7 +28,7 @@ import {
 } from "./ui-demo.ts";
 import { seedAddressed } from "./ui-demo-addressed.ts";
 import { seedContributors } from "./ui-demo-contributors.ts";
-import { seedNeedsYou, seedNeedsYouAnswered } from "./ui-demo-needs-you.ts";
+import { seedNeedsYou, seedNeedsYouAnswered, seedNeedsYouOptions } from "./ui-demo-needs-you.ts";
 import { seedPicks } from "./ui-demo-picks.ts";
 import { seedQuestionsPub, seedQuestionsReview } from "./ui-demo-questions.ts";
 import { seedShots } from "./ui-demo-shots.ts";
@@ -92,6 +92,7 @@ test("only start accepts the optional demo seeds, separately or together", () =>
 });
 
 const askSeeds = ["asks", "questions-pub", "questions-review"] as const;
+const needsYouSeeds = ["needs-you", "needs-you-answered", "needs-you-options"] as const;
 for (const [
   agentTags, pdfs, asks, recordings, expectedCalls, shots = false, addressed = false, contributors = false,
   picks = false, needsYou = false,
@@ -118,14 +119,14 @@ for (const [
   [false, false, false, false, ["base", "reviewer", "issues", "contributors"], false, false, true],
   [false, false, true, false, ["base", "reviewer", "issues", ...askSeeds, "picks"], false, false, false, true],
   [false, false, false, false, [
-    "base", "reviewer", "issues", "needs-you", "needs-you-answered",
+    "base", "reviewer", "issues", ...needsYouSeeds,
   ], false, false, false, false, true],
   [true, true, true, true, [
     "base", "reviewer", "tags", "issues", ...askSeeds, "pdfs", "recordings", "shots", "addressed", "contributors",
   ], true, true, true],
   [true, true, true, true, [
     "base", "reviewer", "tags", "issues", ...askSeeds, "picks", "pdfs", "recordings", "shots", "addressed", "contributors",
-    "needs-you", "needs-you-answered",
+    ...needsYouSeeds,
   ], true, true, true, true, true],
 ] as const) {
   const label = `agentTags=${agentTags}, pdfs=${pdfs}, asks=${asks}, recordings=${recordings}, ` +
@@ -224,6 +225,12 @@ for (const [
         assert.equal(review, reviewer);
         return "answered-review";
       },
+      async seedNeedsYouOptions(received, review) {
+        calls.push("needs-you-options");
+        assert.equal(received, context);
+        assert.equal(review, reviewer);
+        return "options-review";
+      },
     });
     const result = await round(context);
     assert.deepEqual(calls, expectedCalls);
@@ -240,6 +247,7 @@ for (const [
     assert.equal(result.contributorsReviewId, contributors ? "contributors-review" : undefined);
     assert.equal(result.needsYouReviewId, needsYou ? "needs-you-review" : undefined);
     assert.equal(result.needsYouAnsweredReviewId, needsYou ? "answered-review" : undefined);
+    assert.equal(result.needsYouOptionsReviewId, needsYou ? "options-review" : undefined);
   });
 }
 
@@ -257,7 +265,7 @@ test("start prints the Ask, pub and review links after issue cards and before ta
     recordings: { writeupReviewId: "gallery", docReviewId: "clip" },
     shots: { writeupReviewId: "shots", docReviewId: "views" },
     addressedReviewId: "uploads", contributorsReviewId: "loans", needsYouReviewId: "bulletin",
-    needsYouAnsweredReviewId: "transfers",
+    needsYouAnsweredReviewId: "transfers", needsYouOptionsReviewId: "bakery",
   }), [
     ...lines,
     "ask: http://127.0.0.1:40000/r/ask",
@@ -274,6 +282,7 @@ test("start prints the Ask, pub and review links after issue cards and before ta
     "contributors: http://127.0.0.1:40000/r/loans?tab=comments",
     "needs you: http://127.0.0.1:40000/r/bulletin?tab=writeup",
     "needs you answered: http://127.0.0.1:40000/r/transfers?rev=2&tab=writeup",
+    "needs you options: http://127.0.0.1:40000/r/bakery?tab=writeup",
   ]);
 });
 
@@ -557,6 +566,50 @@ test("the answered Needs you demo sends three answers and saves two more before 
   assert.equal(second?.length, 2);
   assert.deepEqual(second?.[0], first?.[1]);
   assert(!first?.some(({ text }) => text === second?.[1]?.text));
+});
+
+test("the Needs you options demo pairs short and long choices with two plain proposals", async (t) => {
+  const sealedRoot = mkdtempSync(join(tmpdir(), "recense-bakery-test-"));
+  t.after(() => rmSync(sealedRoot, { recursive: true, force: true }));
+  const manifests: PublishManifest[] = [];
+  const context = {
+    sealedRoot, env: {}, sealed: { git: () => "" },
+    server: {
+      async cli(args: string[], cwd: string) {
+        assert.equal(cwd, join(sealedRoot, "bakery"));
+        const file = join(sealedRoot, "bakery.json");
+        assert.deepEqual(args, ["publish", "--manifest", file, "--key", "bakery"]);
+        const input = JSON.parse(readFileSync(file, "utf8"));
+        manifests.push(PublishManifest.parse(input));
+
+        // Check the original rows because older manifest parsers drop options.
+        const rows: { options?: unknown }[] = input.writeup.needsYou;
+        const [short, proposal, long, accept] = rows.map(({ options }) => Question.shape.options.parse(options));
+        assert.equal(proposal, undefined);
+        assert.equal(accept, undefined);
+        assert(short && long);
+        assert.equal(short.length, 2);
+        assert.equal(long.length, 6);
+        for (const options of [short, long])
+          assert.equal(options.filter(({ recommended }) => recommended).length, 1);
+        assert(short.every(({ label }) => label.length <= 20));
+        assert(long.every(({ label }) => label.length >= 80 && label.length <= 120));
+        assert(long.some(({ label }) => label.length === 120));
+        return JSON.stringify({ reviewId: "bakery" });
+      },
+    },
+  } as unknown as Parameters<DemoRound>[0];
+  const id = await seedNeedsYouOptions(context, async (method, path) => {
+    assert.equal(method, "GET");
+    assert.equal(path, "/api/v1/reviews/bakery/revisions/1");
+    return { writeup: manifests[0]?.writeup };
+  });
+  assert.equal(id, "bakery");
+  assert.equal(manifests.length, 1);
+  assert.equal(manifests[0]?.main, "writeup");
+  const rows = manifests[0]?.writeup.needsYou;
+  assert.deepEqual(rows?.map(({ kind }) => kind), ["decide", "decide", "decide", "accept"]);
+  assert.deepEqual(rows?.map(({ text }) => text.endsWith("?")), [true, false, true, false]);
 });
 
 test("the shots demo publishes the same three viewports in a doc and writeup, plus two single pairs and a pinned shot", async (t) => {
@@ -1138,7 +1191,8 @@ test("the sealed Needs you demo keeps one answer and a draft on a removed row", 
     const reviewer = await demoTestReviewer(context);
     const needsYouReviewId = await seedNeedsYou(context, reviewer);
     const needsYouAnsweredReviewId = await seedNeedsYouAnswered(context, reviewer);
-    assert.notEqual(needsYouReviewId, needsYouAnsweredReviewId);
+    const needsYouOptionsReviewId = await seedNeedsYouOptions(context, reviewer);
+    assert.equal(new Set([needsYouReviewId, needsYouAnsweredReviewId, needsYouOptionsReviewId]).size, 3);
     const review = `/api/v1/reviews/${needsYouAnsweredReviewId}`;
     const first = await reviewer("GET", `${review}/revisions/1`) as RevisionView;
     const second = await reviewer("GET", `${review}/revisions/2`) as RevisionView;
@@ -1172,11 +1226,12 @@ test("the sealed Needs you demo keeps one answer and a draft on a removed row", 
     assert.equal(current?.[0]?.question?.id, rows[1]?.question?.id);
     assert(!rows.some(({ question }) => question?.id === current?.[1]?.question?.id));
     assert.equal((await reviewer("GET", review)).needsYouCount, 1);
-    return { reviewId: needsYouReviewId, needsYouReviewId, needsYouAnsweredReviewId };
+    return { reviewId: needsYouReviewId, needsYouReviewId, needsYouAnsweredReviewId, needsYouOptionsReviewId };
   });
   try {
     assert.equal(demo.needsYouReviewId, demo.reviewId);
     assert(demo.needsYouAnsweredReviewId);
+    assert(demo.needsYouOptionsReviewId);
   } finally {
     await demo.stop();
   }
