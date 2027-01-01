@@ -739,6 +739,7 @@ test("sorts matches within groups and groups by their best score, keeping ties s
     "Files tab2",
     "Writeup tab1",
     "Comments tab4",
+    "Questions tabq",
   ]);
 });
 
