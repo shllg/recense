@@ -103,7 +103,7 @@ export function ReviewTabs(
   const { tab } = search;
   const active = tab === "diff" || tab === "files" ? tabId(tab) : tab;
   const value = active ?? tabId("writeup") ?? tabId("docs") ?? "comments";
-  // With a Questions tab the depth marker moves to a second line rather than push the tab out of view.
+  // With a Questions tab the tabs and the depth marker wrap rather than push a tab or its count out of view.
   const questions = tabId("questions");
   const changeTab = (name: string) => {
     const tab = tabId(name);
@@ -133,7 +133,7 @@ export function ReviewTabs(
       <Tabs
         idBase={idBase}
         label="Reading tabs"
-        className="min-w-0 flex-[999_1_auto]"
+        className={cn("min-w-0 flex-[999_1_auto]", questions && "flex-wrap")}
         value={value}
         items={items.map((item) => ({
           ...item,

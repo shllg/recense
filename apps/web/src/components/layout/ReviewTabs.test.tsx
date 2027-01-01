@@ -72,4 +72,7 @@ test.each([
   );
   expect(view.container.querySelector(".em-review-tabs")?.classList.contains(wrap)).toBe(true);
   expect(view.container.querySelector(".em-depth-slot")?.classList.contains("grow")).toBe(wrap === "flex-wrap");
+  expect(screen.getByRole("tablist", { name: "Reading tabs" }).classList.contains("flex-wrap")).toBe(
+    wrap === "flex-wrap",
+  );
 });
