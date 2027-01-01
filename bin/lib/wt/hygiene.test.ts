@@ -303,12 +303,24 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.match(kindCheck, /In a fresh session, with no folder passed, go on only when the kind is `approve`\./);
   assert.match(kindCheck, /On `go` or `unknown`, take nothing, run\s+`<main>\/bin\/wt notify blocked`/);
   assert.match(kindCheck, /notify blocked`, say who can take the answer, and stop:/);
-  assert.match(kindCheck, /- `go`: the hand-off session, or `\/e-pr-finalize` in this worktree\./);
+  const go = kindCheck.slice(kindCheck.indexOf("- `go`:"), kindCheck.indexOf("- `unknown`:"));
+  assert.equal(
+    go.trim().replace(/\s+/g, " "),
+    "- `go`: the hand-off session. When the record comparison below finds the id in this worktree, " +
+      "also `/e-pr-finalize` here. When it does not, say that no hand-off in this worktree " +
+      "published that review, and leave the answer to the owner.",
+  );
+  assert.ok(beforeTake.indexOf(RECORD_MATCH) > beforeTake.indexOf(go));
   const unknown = kindCheck.slice(kindCheck.indexOf("- `unknown`:")).replace(/\s+/g, " ");
   assert.match(unknown, /^- `unknown`: the hand-off session while it still runs\. Say that a fresh /);
   const [, printed = "", missing = ""] = unknown.split(" - ");
   assert.match(printed, /^When bin\/wt printed `unknown`, say that recense did not report the kind\./);
-  assert.match(printed, /The owner updates recense and its service, then runs `\/e-pr-merge` again\./);
+  assert.ok(
+    printed.includes(
+      "The owner updates the hub first when this machine is attached to one, then recense and " +
+        "its service here, and runs `/e-pr-merge` again.",
+    ),
+  );
   assert.doesNotMatch(printed, /older|too old|main checkout/);
   assert.match(missing, /^When the kind line was missing, say that main's bin\/wt is older than this skill\./);
   assert.match(missing, /The owner updates the main checkout, then runs `\/e-pr-merge` again\./);

@@ -161,11 +161,14 @@ In a fresh session, with no folder passed, go on only when the kind is `approve`
 A Go carries the owner's feedback. On `go` or `unknown`, take nothing, run
 `<main>/bin/wt notify blocked`, say who can take the answer, and stop:
 
-- `go`: the hand-off session, or `/e-pr-finalize` in this worktree.
+- `go`: the hand-off session. When the record comparison below finds the id in this worktree, also
+  `/e-pr-finalize` here. When it does not, say that no hand-off in this worktree published that
+  review, and leave the answer to the owner.
 - `unknown`: the hand-off session while it still runs. Say that a fresh `/e-pr-finalize` publishes a
   new revision, which drops a waiting approval.
-  - When bin/wt printed `unknown`, say that recense did not report the kind. The owner updates
-    recense and its service, then runs `/e-pr-merge` again.
+  - When bin/wt printed `unknown`, say that recense did not report the kind. The owner updates the
+    hub first when this machine is attached to one, then recense and its service here, and runs
+    `/e-pr-merge` again.
   - When the kind line was missing, say that main's bin/wt is older than this skill. The owner
     updates the main checkout, then runs `/e-pr-merge` again.
 
