@@ -16,6 +16,7 @@ import { test } from "node:test";
 import { push } from "./github.ts";
 import { land, rebase, restack, syncMain } from "./history.ts";
 import { gitRuntime, run, runBytes } from "./proc.ts";
+import { portRange, registryPath } from "./registry.ts";
 import {
   assertNoGitlinks,
   assertNoGitlinksInRef,
@@ -289,6 +290,12 @@ test("assertNoGitlinks refuses a gitlink in the index and in HEAD", () =>
     });
   }));
 
+test("fixtures that skip socket probes stay off the worktree server ports", (t) => {
+  const env = makeTestEnv({ ports: false });
+  t.after(env.cleanup);
+  assert.deepEqual(portRange(), { min: 1, max: 20 });
+});
+
 test("the safety guard names a gitlink before any status runs", () =>
   scenario({}, ({ repo }) => {
     const w = setup(repo, { branch: "g-link", busy: new Set() });
@@ -481,13 +488,14 @@ for (const supported of [true, false])
   ]) {
     test(`R3.3/R4.11: ${failure} diagnostics use protected Git command sequences (lazy-fetch pin ${supported})`, (t) => {
       t.mock.method(gitRuntime, "supportsNoLazyFetch", () => supported);
-      const env = failure === "commit-tree" ? makeTestEnv({ ports: false }) : undefined;
+      const env = ["commit-tree", "merge", "fetch-local"].includes(failure) ? makeTestEnv({ ports: false }) : undefined;
       const mainRoot = env ? join(env.home, "repo") : "/synthetic-unused";
       if (env) mkdirSync(mainRoot, { recursive: true });
       const repo = { mainRoot, commonDir: join(mainRoot, ".git") } as Repo;
       const old = "a".repeat(40),
         target = "b".repeat(40);
-      if (env) installFakeRecense(env, old, [approvedReview("recense-fixture", old, scriptedAddition.diff)]);
+      if (env && failure === "commit-tree")
+        installFakeRecense(env, old, [approvedReview("recense-fixture", old, scriptedAddition.diff)]);
       const spawnSync = childProcess.spawnSync;
       const token = ["gh", "p_", "Ab01".repeat(9)].join("");
       const calls: { command: string; env: NodeJS.ProcessEnv; args: string[] }[] = [];
@@ -562,7 +570,10 @@ for (const supported of [true, false])
           return { status, stdout: encode(stdout), stderr: encode(stderr) };
         },
       );
-      const reader = t.mock.method(fs, "readFileSync", () => Buffer.from("fixture concealed phrase\n"));
+      const read = fs.readFileSync;
+      const reader = t.mock.method(fs, "readFileSync", (file: string) =>
+        file === registryPath(repo) ? read(file, "utf8") : Buffer.from("fixture concealed phrase\n"),
+      );
       const exists = t.mock.method(fs, "existsSync", () => false);
       syncBuiltinESMExports();
       try {

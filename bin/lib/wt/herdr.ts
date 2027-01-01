@@ -34,6 +34,7 @@ import { run } from "./proc.ts";
 import { allocatePort, busyPorts, readRegistry, withRegistry } from "./registry.ts";
 import { listGitWorktrees, type Repo, refExists } from "./repo.ts";
 import { originHasBranch, type SetupResult, setup, worktreeDirName, writeNew } from "./setup.ts";
+import { quote } from "./terminal.ts";
 import {
   BRANCH_PREFIX,
   branchName,
@@ -178,12 +179,6 @@ export function fixerAgentName(branch: string): string {
 export function spawnPrompt(task: string, mode: "github" | "local"): string {
   const answer = mode === "local" ? "Land locally after a recense review." : "Open a ready PR and finalize it.";
   return `/loop /e-work ${task} Closing answer from /e-spawn: ${answer}`;
-}
-
-/** Quotes a word for a shell command line shown to the owner; plain words stay as they are. */
-function quote(s: string): string {
-  if (/^[A-Za-z0-9_/.:@%+=,-]+$/.test(s)) return s;
-  return `'${s.replaceAll("'", "'\\''")}'`;
 }
 
 function nothingCreated(e: unknown, program: string): WtError {

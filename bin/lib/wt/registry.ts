@@ -48,6 +48,10 @@ export interface WorktreeEntry {
   findings?: string[];
   mode: "github" | "local";
   createdAt: string;
+  /** Start of an open UI finisher pass. bin/wt keeps main still while this is set. */
+  passStartedAt?: string;
+  /** Agent tools that must answer before another checkout can clear this pass. */
+  passBackend?: "herdr" | "hc" | "both";
   /** Commit that landed this branch on local main (set by `land`). */
   landedAs?: string;
   /** The terminal returned by this worktree's hc spawn. Older entries have no terminal ownership. */
@@ -101,7 +105,7 @@ export function lockPath(repo: Repo): string {
   return join(stateDir(repo), "lock");
 }
 
-function sleepSync(ms: number): void {
+export function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 

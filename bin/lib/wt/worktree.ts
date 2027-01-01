@@ -7,7 +7,7 @@ import { listFindings, releaseOrphanedClaim } from "./findings.ts";
 import { PrLookupPrivacyError, prForBranch } from "./pr-lookup.ts";
 import { run } from "./proc.ts";
 import { busyPorts, readRegistry, type WorktreeEntry, withRegistry } from "./registry.ts";
-import { assertNoGitlinks, git, gitTry, listGitWorktrees, type Repo } from "./repo.ts";
+import { assertNoGitlinks, git, gitTry, isSameDir, listGitWorktrees, type Repo } from "./repo.ts";
 import { reviewRoot, setup } from "./setup.ts";
 import { terminal } from "./terminal.ts";
 import { branchName, commitSha, issueNumber, parseFlags, requireIssueBranch, WtError } from "./validate.ts";
@@ -312,17 +312,6 @@ export function safetyGuard(repo: Repo, branch: string): GuardResult {
 /** True when the caller stands in a linked worktree rather than the main checkout (or outside any). */
 function fromLinkedWorktree(repo: Repo): boolean {
   return repo.callerTop !== null && repo.callerTop !== repo.mainRoot;
-}
-
-function isSameDir(a: string, b: string): boolean {
-  const real = (p: string): string => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return resolve(p);
-    }
-  };
-  return real(a) === real(b);
 }
 
 function resolveTarget(repo: Repo, target: string): string {

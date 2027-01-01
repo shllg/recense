@@ -247,7 +247,10 @@ export type AgentListing<T> = "absent" | "failed" | T[];
 function herdrListing(): AgentListing<AgentInfo> {
   const r = run(herdrBin(), ["agent", "list"], { cwd: "/", timeoutMs: 5000 });
   if (r.code === 127) return "absent";
-  if (r.code !== 0) return "failed";
+  if (r.code !== 0) {
+    const err = errorFrom(r.stderr) ?? errorFrom(r.stdout);
+    return err?.code === "server_not_running" ? "absent" : "failed";
+  }
   try {
     return parseAgents(JSON.parse(r.stdout)) ?? "failed";
   } catch {
@@ -361,18 +364,27 @@ export function hcLocatedListing(): AgentListing<LocatedAgent> {
   });
 }
 
-export function agentInventory(): { agents: LocatedAgent[]; answered: boolean; unavailable: string[] } {
+export function agentInventory(alsoRequired: ReturnType<typeof detectedBackend> = null): {
+  agents: LocatedAgent[];
+  answered: boolean;
+  unavailable: string[];
+  /** At least one backend listed its agents, none failed and all required backends answered. */
+  complete: boolean;
+} {
   const herdr = herdrLocatedListing();
   const hc = hcLocatedListing();
+  const answered = Array.isArray(herdr) || Array.isArray(hc);
   const backend = detectedBackend();
+  const required = (tool: LocatedAgent["backend"]) =>
+    backend === tool || backend === "both" || alsoRequired === tool || alsoRequired === "both";
   const unavailable: string[] = [];
-  if ((backend === "herdr" || backend === "both") && !Array.isArray(herdr)) unavailable.push("herdr");
-  if (hc === "failed" || ((backend === "hc" || backend === "both") && hc === "absent"))
-    unavailable.push("herdr desktop (hc)");
+  if (required("herdr") && !Array.isArray(herdr)) unavailable.push("herdr");
+  if (hc === "failed" || (required("hc") && hc === "absent")) unavailable.push("herdr desktop (hc)");
   return {
     agents: [...(Array.isArray(herdr) ? herdr : []), ...(Array.isArray(hc) ? hc : [])],
-    answered: Array.isArray(herdr) || Array.isArray(hc),
+    answered,
     unavailable,
+    complete: answered && herdr !== "failed" && hc !== "failed" && unavailable.length === 0,
   };
 }
 

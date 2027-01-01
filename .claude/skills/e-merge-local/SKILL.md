@@ -94,6 +94,10 @@ restate them here.
 
 ## 4. Land
 
+Landing waits while a UI finisher pass is open in any worktree. Run `<main>/bin/wt pass wait` first,
+so the checks below run after the wait. Run it and the landing command in step 3 as
+"Waiting for a finisher pass" in `.claude/skills/e-pr-merge/SKILL.md` says.
+
 1. Is the branch behind local `main`? Check with `git merge-base --is-ancestor main HEAD`. If not:
    1. Run `<main>/bin/wt digest --base main` and keep the printed value.
    2. Run `<main>/bin/wt rebase --onto main`. The first stdout line is `up-to-date`, `rebased` or
@@ -142,9 +146,10 @@ restate them here.
    last on stdout. It never pushes. If a `note:` line on stderr names the command to rebuild a stale
    local recense, never run it. `land` signs through git's configured signer with piped stdio, so a signer that
    needs a tty pinentry fails. When it refuses because an owner answer is waiting in the review
-   published in step 2, return to step 3, wait for that answer and act on it. If it refuses for
-   another reason, or says "git did not make the commit", report the reason, run
-   `<main>/bin/wt notify blocked` and stop.
+   published in step 2, return to step 3, wait for that answer and act on it. Handle a refusal that
+   names a finisher pass as the section named above says. When the pass is over, go back to step 4.1:
+   `main` may have moved during the wait. If it refuses for another reason, or says
+   "git did not make the commit", report the reason, run `<main>/bin/wt notify blocked` and stop.
 
 ## 5. Clean up and report
 

@@ -91,9 +91,11 @@ then for each id `gh api -X POST repos/<owner>/<name>/actions/runs/<id>/approve`
      says when `sync/` paths change), and `<dir>/approve.md` (one line of thanks). Check all three.
   4. `gh api -X POST repos/<owner>/<name>/pulls/<p>/reviews -f commit_id=<head> -f event=APPROVE -F body=@'<dir>/approve.md'`.
   5. `gh pr merge <p> --repo github.com/<owner>/<name> --squash --match-head-commit <head> --subject="$(cat '<dir>/merge-subject.txt')" --body-file '<dir>/merge-body.md'`.
-  6. `<main>/bin/wt sync-main`, passing any stale-build `note:` from stderr to the owner without
-     running its command, then record the approval's `deliveryId` in `handled.txt`. Until
-     then a rerun takes the saved approval to this step again.
+  6. `<main>/bin/wt sync-main`, run as "Waiting for a finisher pass" in
+     `.claude/skills/e-pr-merge/SKILL.md` says, passing any stale-build `note:` from stderr to the
+     owner without running its command. When it exits 69 for a pass that may still run, report that
+     main did not move and go on: a later sync moves it. Then record the approval's `deliveryId` in
+     `handled.txt`. Until then a rerun takes the saved approval to this step again.
 - `closed` or an error: report it and stop.
 
 ## 6. The issue

@@ -16,6 +16,7 @@ import { changeDigest } from "./digest.ts";
 import { resolveMergedFindings } from "./findings.ts";
 import { asObject, gh, ghFailure, ghTry, githubRepository, originRepository, parseJson } from "./gh.ts";
 import { checkIssue } from "./issues.ts";
+import { refuseAfterWait } from "./pass.ts";
 import {
   ClosingMismatchError,
   callerBranch,
@@ -363,6 +364,7 @@ export function prMerge(
 ): string {
   const sha = commitSha(o.matchHead);
   const subject = oneLine(o.subject, "subject");
+  refuseAfterWait(repo, "Nothing was merged.");
   assertNoHistoryOverrides(repo, "Nothing was merged.");
   requirePublicText(repo, { message: `${subject}\n\n${o.body}`, branch: repo.callerBranch ?? undefined });
   const identity = originRepository(repo);
@@ -419,7 +421,6 @@ export function prMerge(
   closingGuard(repo, branch, `${prText(pr, "title")}\n\n${closingBody}`, false);
 
   reportHashOnlySides(approval.hashOnlyNewPaths);
-  // Leave only the time to start gh after the final approval check.
   const recheck = recheckApproval(repo, branch, approved, approval);
   if (!recheck.ok) {
     throw new WtError(
@@ -427,6 +428,9 @@ export function prMerge(
       `recense shows no approval of ${approved} on ${branch}: ${recheck.reason}. Nothing was merged.`,
     );
   }
+  // Check again without holding the registry lock across the network call. The merge changes only
+  // GitHub, and sync-main checks again under the lock before moving the main checkout.
+  refuseAfterWait(repo, "Nothing was merged.");
   const merge = ghTry(
     repo,
     ["pr", "merge", String(n), "--squash", "--match-head-commit", sha, `--subject=${subject}`, "--body-file", "-"],

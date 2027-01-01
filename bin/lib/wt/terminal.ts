@@ -2,6 +2,22 @@ import { closeSync, openSync, readSync, writeSync } from "node:fs";
 import { isatty } from "node:tty";
 import { WtError } from "./validate.ts";
 
+/** Replaces C0 controls, DEL and C1 controls (U+0080 to U+009F): a path must not steer a terminal. */
+export function printable(path: string): string {
+  let out = "";
+  for (const ch of path) {
+    const c = ch.codePointAt(0) ?? 0;
+    out += c < 0x20 || (c >= 0x7f && c <= 0x9f) ? "?" : ch;
+  }
+  return out;
+}
+
+/** Quotes a word for a shell command line shown to the owner; plain words stay as they are. */
+export function quote(s: string): string {
+  if (/^[A-Za-z0-9_/.:@%+=,-]+$/.test(s)) return s;
+  return `'${s.replaceAll("'", "'\\''")}'`;
+}
+
 /** Open a fresh blocking descriptor; accessing process.stdin would make fd 0 non-blocking. */
 export const ttyDevice = {
   path: "/dev/tty",

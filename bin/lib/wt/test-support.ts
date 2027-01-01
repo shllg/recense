@@ -6,9 +6,8 @@
  * and patches process.env to match. makeFixture() builds a main repository with a bare origin. installFake()
  * puts a fake gh, herdr or fzf on that PATH: it records its argv and replays canned output.
  *
- * Ports: makeTestEnv() moves the port range to 20 ports that testPortRange() claims for this process, so no test depends on
- * the developer's worktree servers (ports 3637 to 3656) being absent. A spawned child keeps the real range;
- * tests of spawned commands assert that a port lies inside it.
+ * makeTestEnv() uses 20 ports that testPortRange() claims for this process. With ports: false it uses
+ * ports 1 to 20 without probing sockets. Only spawned children keep the real range, 3637 to 3656.
  *
  * A spawned bin/wt is the real launcher, with the same fake bin directory as its whole PATH.
  */
@@ -228,8 +227,8 @@ export function makeTestEnv(o: { ports?: boolean } = {}): TestEnv {
     process.env.HOME = home;
     process.env.PATH = fakeBin;
     process.env.TERM = "dumb";
-    // Tool-only tests need no listeners or repository and can run without probing sockets.
-    if (o.ports !== false) setPortRangeForTests(testPortRange());
+    // Even tests without listeners can run the safety guard, which probes the assigned port.
+    setPortRangeForTests(o.ports === false ? { min: 1, max: 20 } : testPortRange());
     current = { root, home, fakeBin, realPath, cleanup };
     return current;
   } catch (e) {
@@ -706,18 +705,7 @@ export interface WtRun {
 export function runWt(
   wtPath: string,
   args: string[],
-  o: { cwd: string; env?: Record<string, string>; timeoutMs?: number },
-): Promise<WtRun> {
-  return spawnWt(wtPath, args, o);
-}
-
-/** Same as runWt(); kept so a test can say it means the launcher itself. */
-export const runLauncher = runWt;
-
-function spawnWt(
-  wtPath: string,
-  args: string[],
-  o: { cwd: string; env?: Record<string, string>; timeoutMs?: number },
+  o: { cwd: string; env?: Record<string, string>; timeoutMs?: number; onStderr?: (stderr: string) => void },
 ): Promise<WtRun> {
   return new Promise((resolve, reject) => {
     const child: ChildProcess = spawn(wtPath, args, {
@@ -738,6 +726,7 @@ function spawnWt(
     });
     child.stderr?.on("data", (d) => {
       stderr += String(d);
+      o.onStderr?.(stderr);
     });
     const timer = setTimeout(() => child.kill("SIGKILL"), o.timeoutMs ?? 60_000);
     child.on("error", reject);
@@ -747,6 +736,9 @@ function spawnWt(
     });
   });
 }
+
+/** Same as runWt(); kept so a test can say it means the launcher itself. */
+export const runLauncher = runWt;
 
 /** Runs a node script file (with extra argv) as a child process. */
 export function runNode(script: string, args: string[], cwd: string): Promise<WtRun> {
