@@ -102,6 +102,8 @@ export function ReviewTabs(
   const { tab } = search;
   const active = tab === "diff" || tab === "files" ? tabId(tab) : tab;
   const value = active ?? tabId("writeup") ?? tabId("docs") ?? "comments";
+  // With a Questions tab the depth marker moves to a second line rather than push the tab out of view.
+  const questions = tabId("questions");
   const changeTab = (name: string) => {
     const tab = tabId(name);
     if (!tab) return false;
@@ -124,7 +126,7 @@ export function ReviewTabs(
     <div
       className={cn(
         "em-review-tabs sticky top-0 z-(--z-sticky) flex shrink-0 items-stretch bg-surface",
-        value === "writeup" && depthSlot ? "flex-nowrap" : "flex-wrap",
+        value === "writeup" && depthSlot && !questions ? "flex-nowrap" : "flex-wrap",
       )}
     >
       <Tabs
@@ -142,7 +144,9 @@ export function ReviewTabs(
         onChange={changeTab}
       />
       {value === "diff" && toolbarSlot && <div ref={toolbarSlot} className="em-tab-tools" />}
-      {value === "writeup" && depthSlot && <div ref={depthSlot} className="em-depth-slot" />}
+      {value === "writeup" && depthSlot && (
+        <div ref={depthSlot} className={cn("em-depth-slot", questions && "min-h-10 grow justify-end")} />
+      )}
     </div>
   );
 }

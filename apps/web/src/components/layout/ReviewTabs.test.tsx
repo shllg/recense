@@ -51,3 +51,25 @@ test.each([undefined, "writeup", "files", "docs", "comments", "diff"] as const)(
     }
   },
 );
+
+test.each([
+  [undefined, "flex-nowrap"],
+  [0, "flex-wrap"],
+  [2, "flex-wrap"],
+])("the writeup row may wrap only with a Questions tab (open=%s)", (openQuestions, wrap) => {
+  const view = render(
+    <ReviewTabs
+      id="review"
+      idBase="reading"
+      search={{} as ReviewSearch}
+      hasDocs
+      hasWriteup
+      hasDiff
+      docsCount={1}
+      openQuestions={openQuestions}
+      depthSlot={() => {}}
+    />,
+  );
+  expect(view.container.querySelector(".em-review-tabs")?.classList.contains(wrap)).toBe(true);
+  expect(view.container.querySelector(".em-depth-slot")?.classList.contains("grow")).toBe(wrap === "flex-wrap");
+});
