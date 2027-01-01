@@ -1,17 +1,22 @@
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { agentInside, agentInventory } from "./agents.ts";
 import type { CommandTable } from "./command.ts";
 import { type Registry, readRegistry, sleepSync, withRegistry } from "./registry.ts";
-import { linkedTop, type Repo } from "./repo.ts";
+import { assertNoLocalHooksPath, linkedTop, type Repo } from "./repo.ts";
 import { printable, quote } from "./terminal.ts";
 import { WtError } from "./validate.ts";
 
 const HOUR_MS = 60 * 60_000;
 export const LEFT_BEHIND_MS = 2 * HOUR_MS;
 
+function hasDirectory(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
 function openPasses(registry: Registry) {
   return Object.entries(registry.worktrees).filter(
-    ([, entry]) => entry.passStartedAt !== undefined && statSync(entry.path, { throwIfNoEntry: false })?.isDirectory(),
+    ([, entry]) => entry.passStartedAt !== undefined && hasDirectory(entry.path),
   );
 }
 
@@ -32,17 +37,24 @@ function passAge(start: string | undefined) {
 /**
  * The scope check compares the main checkout with the UI finisher pass's snapshot.
  * No process lives for the whole pass, so the lock uses its start time instead of a PID.
+ * Returns true if we had to wait.
  */
-export function waitForPasses(repo: Repo, outcome: string): void {
+export function waitForPasses(repo: Repo, outcome: string): boolean {
   const seen = new Set<string>();
   const wt = quote(printable(join(repo.mainRoot, "bin", "wt")));
   for (;;) {
     const passes = openPasses(readRegistry(repo));
-    if (passes.length === 0) return;
-    if (passes.some(([, entry]) => entry.path === repo.callerTop)) {
+    if (passes.length === 0) {
+      if (seen.size === 0) return false;
+      assertNoLocalHooksPath(repo);
+      return true;
+    }
+    const own = passes.find(([, entry]) => entry.path === repo.callerTop);
+    if (own) {
+      const { age } = passAge(own[1].passStartedAt);
       throw new WtError(
         1,
-        `This worktree's own UI finisher pass is still open. End it with ${wt} pass end first. ${outcome}`,
+        `This worktree's own UI finisher pass is still open (${age}). End it with ${wt} pass end first. ${outcome}`,
       );
     }
 
@@ -63,11 +75,21 @@ export function waitForPasses(repo: Repo, outcome: string): void {
       lines.push(
         `waiting: ${path} runs a UI finisher pass (${age}). ` +
           `It counts as left behind after ${LEFT_BEHIND_MS / HOUR_MS} hours. ` +
-          `To clear it sooner, run ${clear} from the main checkout.\n`,
+          `If no agent remains there, run ${clear} from the main checkout to clear it sooner.\n`,
       );
     }
     for (const line of lines) process.stderr.write(line);
     sleepSync(1000);
+  }
+}
+
+export function refuseAfterWait(repo: Repo, outcome: string): void {
+  if (waitForPasses(repo, outcome)) {
+    throw new WtError(
+      1,
+      "The UI finisher pass is over. Checks made before this call may be stale. " +
+        `Run those checks and then this command again. ${outcome}`,
+    );
   }
 }
 
@@ -91,17 +113,43 @@ function changePass(repo: Repo, action: "start" | "end"): string {
   });
 }
 
+function assertNoAgents(path: string): void {
+  const real = realpathSync(path);
+  const { agents, unavailable } = agentInventory();
+  const end = `Run bin/wt pass end inside ${printable(path)} instead.`;
+  if (unavailable.length) {
+    throw new WtError(69, `The agent list from ${unavailable.join(", ")} is unavailable. ${end}`);
+  }
+  for (const agent of agents) {
+    if (agent.idleShell) continue;
+    if (agent.location === null && agent.launchCwd === null) {
+      throw new WtError(1, `An agent's location is unknown. ${end}`);
+    }
+    if (agentInside(agent, real)) throw new WtError(1, `An agent is still in the target worktree. ${end}`);
+  }
+}
+
 function clearPass(repo: Repo, branch: string): string {
-  return withRegistry(repo, ({ worktrees }) => {
-    const entry = Object.hasOwn(worktrees, branch) ? worktrees[branch] : undefined;
-    if (!entry) throw new WtError(2, "No worktree is registered for that branch.");
-    if (entry.passStartedAt === undefined) return "no pass was open";
-    const { age, leftBehind } = passAge(entry.passStartedAt);
-    if (repo.callerTop !== repo.mainRoot && repo.callerTop !== entry.path && !leftBehind) {
+  const { worktrees } = readRegistry(repo);
+  const entry = Object.hasOwn(worktrees, branch) ? worktrees[branch] : undefined;
+  if (!entry) throw new WtError(2, "No worktree is registered for that branch.");
+  const { passStartedAt, path } = entry;
+  if (passStartedAt === undefined) return "no pass was open";
+  const { age, leftBehind } = passAge(passStartedAt);
+  if (repo.callerTop !== path) {
+    if (repo.callerTop !== repo.mainRoot && !leftBehind) {
       throw new WtError(1, "Only the main checkout can clear another worktree's pass before it is left behind.");
     }
-    delete entry.passStartedAt;
-    return `cleared pass for ${printable(branch)} at ${printable(entry.path)} (${age})`;
+    if (hasDirectory(path)) assertNoAgents(path);
+  }
+  // Listing agents runs external programs. Only clear the pass we checked before taking the lock.
+  return withRegistry(repo, (registry) => {
+    const current = registry.worktrees[branch];
+    if (current?.passStartedAt !== passStartedAt || current.path !== path) {
+      throw new WtError(1, "The pass changed meanwhile. Nothing was cleared.");
+    }
+    delete current.passStartedAt;
+    return `cleared pass for ${printable(branch)} at ${printable(path)} (${age})`;
   });
 }
 

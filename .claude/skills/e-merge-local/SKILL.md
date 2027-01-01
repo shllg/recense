@@ -147,7 +147,8 @@ so the checks below run after the wait. Run it and the landing command in step 3
    local recense, never run it. `land` signs through git's configured signer with piped stdio, so a signer that
    needs a tty pinentry fails. When it refuses because an owner answer is waiting in the review
    published in step 2, return to step 3, wait for that answer and act on it. Handle a refusal that
-   names a finisher pass as the section named above says. If it refuses for another reason, or says
+   names a finisher pass as the section named above says. When the pass is over, go back to step 4.1:
+   `main` may have moved during the wait. If it refuses for another reason, or says
    "git did not make the commit", report the reason, run `<main>/bin/wt notify blocked` and stop.
 
 ## 5. Clean up and report

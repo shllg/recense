@@ -556,6 +556,7 @@ test("the orchestrator snapshots and checks each finisher pass with the committe
   const steps = [
     "Run `mktemp -d` once",
     "git rev-parse --verify <build>^{commit}",
+    "Run `<main>/bin/wt pass start` right before the snapshot",
     "git --no-replace-objects show <full-id>:scripts/check-ui-scope.ts > <temp>/check-ui-scope.mts",
     "node <temp>/check-ui-scope.mts --snapshot <temp>/ignored.json",
     'Dispatch `recense-ui-finisher` (`model: "sonnet"`)',
@@ -581,6 +582,7 @@ test("the orchestrator snapshots and checks each finisher pass with the committe
     "Remove `node_modules/.vitest-cache`, `.tsbuild`, `apps/*/.tsbuild` and `packages/*/.tsbuild`",
     "Stage the finish and run the check once more right before the commit. " +
       "Continue only at exit 0.",
+    "This is the pass's last check: run `<main>/bin/wt pass end`",
     "Commit the finish separately, then remove the temp folder",
     "Then run `pnpm gate --quick --force` at that commit",
   ];

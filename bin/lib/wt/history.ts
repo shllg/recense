@@ -7,7 +7,7 @@ import type { CommandTable } from "./command.ts";
 import { gitLocalDiagnostic, repoDiagnostic } from "./diagnostics.ts";
 import { changeDigest } from "./digest.ts";
 import { localBuildNote } from "./local-build.ts";
-import { waitForPasses, whenNoPass } from "./pass.ts";
+import { refuseAfterWait, waitForPasses, whenNoPass } from "./pass.ts";
 import { requirePublic, requirePublicText } from "./public.ts";
 import { withRegistry } from "./registry.ts";
 import {
@@ -410,7 +410,7 @@ export function land(
 ): { commit: string; backups: string[] } {
   commitSha(matchHead);
   const message = checkMessage(subject, body);
-  waitForPasses(repo, "Nothing was changed.");
+  refuseAfterWait(repo, "Nothing was changed.");
   assertNoHistoryOverrides(repo, "Nothing was changed.");
   requireGlobalIdentity(repo, top);
   const branch = currentBranch(repo, top);
@@ -466,19 +466,23 @@ export function land(
   const unlanded = recorded
     ? `landedAs points at the unlanded commit ${commit}; the next land replaces it. backup: ${names}`
     : `backup: ${names}`;
-  // A pass can start during the approval check. Check the approval afresh after every wait.
   let moved: SyncResult;
   try {
-    for (;;) {
-      waitForPasses(repo, "The commit was created.");
+    const result = whenNoPass(repo, () => {
       const recheck = recheckApproval(repo, branch, approved, approval);
       if (!recheck.ok)
         throw new WtError(1, `recense shows no approval of ${approved} on ${branch}: ${recheck.reason}.`);
-      const result = whenNoPass(repo, () => moveMain(repo, commit));
-      if (!result) continue;
-      moved = result.value;
-      break;
+      return moveMain(repo, commit);
+    });
+    if (!result) {
+      refuseAfterWait(repo, "The commit was created.");
+      throw new WtError(
+        1,
+        "The UI finisher pass ended before we could wait. " +
+          "Run the checks and then this command again. The commit was created.",
+      );
     }
+    moved = result.value;
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
     throw new WtError(e instanceof WtError ? e.code : 1, `${why} main did not move. ${unlanded}`);

@@ -184,7 +184,8 @@ holds: a `started` line without `merged`, or a `spawn-failed` line the owner has
 2. **Base.** Run `<main>/bin/wt sync-main` so the worker starts from the current `main`. It waits
    while a finisher pass is open: run it as "Waiting for a finisher pass" in
    `.claude/skills/e-pr-merge/SKILL.md` says, and tend the workers meanwhile. On a
-   refusal, also for a pass that may still run, tell the owner its reason once and go on: the worker rebases before its PR merges.
+   refusal, also for a pass that may still run, tell the owner its reason once and go on: the worker
+   then starts from the older `main` and rebases only when its PR conflicts.
    If a `note:` line names the command to rebuild a stale local recense, tell the owner once and never run it.
 3. **Spawn.** Run `<main>/bin/wt spawn --issue <n>` with `run_in_background: true`. Wait for its
    completion notification, then read the output. Exit 0: journal `started` with the branch. Any

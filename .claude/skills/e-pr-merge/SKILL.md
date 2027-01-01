@@ -42,12 +42,18 @@ for a turn.
 
 - A pass can outlast a foreground command. Run these commands with `run_in_background: true`, wait
   for the completion notification, then read the output.
+- After a wait, `pass wait` and `sync-main` go on by themselves. `pr merge` and `land` exit 1 with
+  `The UI finisher pass is over`, because the checks made before them may be stale. Never just repeat
+  the command: redo its checks from step 1 here, or from step 4.1 in `/e-merge-local`.
 - Exit 69 with `left a UI finisher pass behind`: the pass is more than two hours old. Run
-  `<main>/bin/wt agents --json`. When it exits 0 and shows no `working` or `blocked` agent in the
-  named worktree, run `<main>/bin/wt pass clear <branch>` with the branch the message names, then
-  the same command again. Otherwise the pass may still run: run `<main>/bin/wt notify blocked`,
-  name the worktree and the age, and stop.
+  `<main>/bin/wt pass clear <branch>` with the branch the message names. On exit 0, or exit 1 with
+  `The pass changed meanwhile`, run `pass wait` or `sync-main` again; for `pr merge` and `land`, redo
+  the checks as above. Any other refusal means the pass may still run, for example because an agent
+  is still in that worktree: run `<main>/bin/wt notify blocked`, name the worktree, the age and the
+  reason, and stop.
 - Exit 1 with `own UI finisher pass is still open`: close that pass as `/e-work` step 2 says first.
+- Exit 2 with `Unknown subcommand` from `pass wait`: main's `bin/wt` is older than this lock. Report
+  that, skip the wait and go on.
 
 ## 1. Resolve the PR
 

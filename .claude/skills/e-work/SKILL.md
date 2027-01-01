@@ -144,8 +144,8 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      `undecodable name`, stop for the owner. While any stop-for-owner line is printed, run no
      cleanup at all. For any such line or any exit other than 0 or 1, run
      `<main>/bin/wt notify blocked`, name the line and wait for the owner. bin/wt moves main only
-     while no pass is open, so `main changed` names a change made another way. The owner decides how
-     to proceed.
+     while no pass is open, so `main changed` names a change made another way or a pass that was
+     cleared. The owner decides how to proceed.
      For other findings, delete then restore from the lists. Never put a printed path on a command
      line.
 

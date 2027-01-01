@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { prMerge } from "./github.ts";
 import { land, syncMain } from "./history.ts";
-import { waitForPasses, whenNoPass } from "./pass.ts";
+import { commands, waitForPasses, whenNoPass } from "./pass.ts";
 import { lockPath, readRegistry, registryPath, setAfterLockHookForTests, withRegistry } from "./registry.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
 import { setup } from "./setup.ts";
@@ -70,7 +71,7 @@ test("a registered worktree can start, resume and end a pass without changing th
 });
 
 test("pass refuses invalid commands, unregistered callers and waiting for one's own pass", async (t) => {
-  const { env, main, ui, wt, pass } = fixture(t);
+  const { env, main, repo, ui, wt, pass } = fixture(t);
   const other = join(env.root, "unregistered");
   gitIn(main, "worktree", "add", "--quiet", "-b", "other", other);
   for (const action of ["start", "end"]) {
@@ -84,18 +85,72 @@ test("pass refuses invalid commands, unregistered callers and waiting for one's 
   const result = await runWt(wt, ["pass", "wait"], { cwd: ui });
   assert.equal(result.code, 1);
   assert.ok(result.stderr.includes(`${wt} pass end`));
+  setStart(repo, threeHoursAgo());
+  const old = await runWt(wt, ["pass", "wait"], { cwd: ui });
+  assert.equal(old.code, 1);
+  assert.match(old.stderr, /3h .*pass end/);
 });
 
 test("only main can clear another worktree's fresh pass, a linked worktree can clear one left behind", async (t) => {
-  const { main, repo, ui, wt, pass } = fixture(t);
+  const { env, main, repo, ui, wt, pass } = fixture(t);
   const other = setup(repo, { branch: "other" }).path;
+  installFake(env, "herdr", [
+    { match: ["agent", "list"], stdout: JSON.stringify([{ cwd: other, status: "working" }]) },
+  ]);
   pass(ui, "start");
   assert.equal((await runWt(wt, ["pass", "clear", "ui"], { cwd: other })).code, 1);
+  assert.deepEqual(fakeCalls(env, "herdr"), []);
   assert.match(pass(main, "clear", "ui"), /ui.*\d/);
+  assert.deepEqual(fakeCalls(env, "herdr"), [["agent", "list"]]);
   assert.equal(pass(main, "clear", "ui"), "no pass was open");
   setStart(repo, threeHoursAgo());
   assert.match(pass(other, "clear", "ui"), /ui.*3h/);
   assert.equal(pass(ui, "end"), "no pass was open");
+});
+
+test("clear from main keeps a pass while an agent is present or cannot be ruled out", async (t) => {
+  const { env, main, repo, ui, wt, pass } = fixture(t);
+  const start = threeHoursAgo();
+  setStart(repo, start);
+  const list = { match: ["ls", "--json"], stdout: JSON.stringify({ terminals: [{ address: "t2", state: "live" }] }) };
+  for (const [info, code, reason] of [
+    [{ foreground: { cwd: ui }, status: { state: "idle" } }, 1, /agent is still/],
+    [{ cwd: ui, foreground: { cwd: main } }, 1, /agent is still/],
+    [{}, 1, /location is unknown/],
+    [null, 69, /hc.*unavailable/],
+  ] as const) {
+    const get = { match: ["get", "t2", "--json"], stdout: JSON.stringify({ address: "t2", ...info }) };
+    installFake(env, "hc", info ? [list, get] : [{ code: 1 }]);
+    const result = await runWt(wt, ["pass", "clear", "ui"], { cwd: main });
+    assert.equal(result.code, code, result.stderr);
+    assert.match(result.stderr, reason);
+    assert.ok(result.stderr.includes("bin/wt pass end") && result.stderr.includes(ui));
+    assert.equal(readRegistry(repo).worktrees.ui?.passStartedAt, start);
+  }
+  assert.match(pass(ui, "clear", "ui"), /cleared pass/);
+  const shell = { address: "t2", pid: 3, argv: ["sh"], foreground: { pid: 3, name: "sh", cwd: ui } };
+  installFake(env, "hc", [list, { match: ["get", "t2", "--json"], stdout: JSON.stringify(shell) }]);
+  setStart(repo, start);
+  assert.match(pass(main, "clear", "ui"), /cleared pass/);
+});
+
+test("clear checks agents before locking and leaves a restarted pass alone", (t) => {
+  const { env, repo } = fixture(t);
+  setStart(repo, threeHoursAgo());
+  installFake(env, "herdr", [{ match: ["agent", "list"], stdout: "[]" }]);
+  const restarted = new Date().toISOString();
+  setAfterLockHookForTests(() => {
+    assert.deepEqual(fakeCalls(env, "herdr"), [["agent", "list"]]);
+    const registry = readRegistry(repo);
+    assert.ok(registry.worktrees.ui);
+    registry.worktrees.ui.passStartedAt = restarted;
+    writeFileSync(registryPath(repo), JSON.stringify(registry));
+  });
+  t.after(() => setAfterLockHookForTests(null));
+  const pass = commands.pass;
+  assert.ok(pass);
+  assert.throws(() => pass({ repo, args: ["clear", "ui"] }), { code: 1, message: /pass changed.*Nothing was cleared/ });
+  assert.equal(readRegistry(repo).worktrees.ui?.passStartedAt, restarted);
 });
 
 test("an unreadable start time counts as left behind and registry data cannot steer the terminal", async (t) => {
@@ -115,7 +170,7 @@ test("an unreadable start time counts as left behind and registry data cannot st
 });
 
 test("a missing directory blocks neither the wait nor the move under the registry lock", (t) => {
-  const { repo, main, ui, pass } = fixture(t);
+  const { env, repo, main, ui, pass } = fixture(t);
   pass(ui, "start");
   assert.equal(
     whenNoPass(repo, () => assert.fail("moved during a pass")),
@@ -127,6 +182,9 @@ test("a missing directory blocks neither the wait nor the move under the registr
     whenNoPass(repo, () => readFileSync(lockPath(repo), "utf8").trim()),
     { value: String(process.pid) },
   );
+  installFake(env, "hc", [{ code: 1 }]);
+  assert.match(pass(main, "clear", "ui"), /cleared pass/);
+  assert.deepEqual(fakeCalls(env, "hc"), []);
 });
 
 test("waiting for two worktrees continues after one ends and reports each start once", (t) => {
@@ -144,7 +202,8 @@ test("waiting for two worktrees continues after one ends and reports each start 
     else assert.fail("wait continued with no open passes");
     return "timed-out";
   });
-  waitForPasses(repo, "Stopped.");
+  assert.equal(waitForPasses(repo, "Stopped."), true);
+  assert.equal(waitForPasses(repo, "Stopped."), false);
   assert.equal(polls, 3);
   const lines = stderr.mock.calls.map((call) => String(call.arguments[0]));
   assert.equal(lines.filter((line) => line.includes(ui)).length, 1);
@@ -186,8 +245,9 @@ function change(t: TestContext) {
   const fx = fixture(t);
   const cwd = setup(fx.repo, { branch: "feature" }).path;
   const head = commitFile(cwd, "feature.txt", "a change\n");
-  installFakeRecense(fx.env, head, [approvedReview("feature", head, fixtureReviewDiff(cwd, "main", head))]);
-  return { ...fx, cwd, head };
+  const review = approvedReview("feature", head, fixtureReviewDiff(cwd, "main", head));
+  installFakeRecense(fx.env, head, [review]);
+  return { ...fx, cwd, head, review };
 }
 
 for (const [command, outcome] of [
@@ -238,9 +298,16 @@ for (const [command, outcome] of [
     } finally {
       pass(ui, "end");
     }
-    const result = await done;
-    assert.equal(result.code, 0, result.stderr);
+    let result = await done;
     assert.equal(result.stderr.match(/^waiting: /gm)?.length, 1);
+    if (command !== "sync-main") {
+      assert.equal(result.code, 1, result.stderr);
+      assert.match(result.stderr, /pass is over.*checks .*may be stale.*run .*checks.*command again/i);
+      assert.ok(result.stderr.trimEnd().endsWith(outcome));
+      unchanged();
+      result = await runWt(wt, args, { cwd });
+    }
+    assert.equal(result.code, 0, result.stderr);
     if (command === "pr merge") {
       assert.equal(result.stdout.trim(), `MERGED ${head}`);
       assert.equal(gitIn(main, "show-ref"), before);
@@ -249,6 +316,57 @@ for (const [command, outcome] of [
     }
   });
 }
+
+test("pr merge waits for a pass started during the closing check and never calls gh pr merge", (t) => {
+  const fx = change(t);
+  const { env, cwd, head, ui, pass } = fx;
+  prepareMerge(fx, head);
+  const args = { pr: "7", matchHead: head, subject: "Add a file", body: "Body" };
+  const now = () => {
+    pass(ui, "start");
+    return Date.now();
+  };
+  t.mock.method(process.stderr, "write", () => true);
+  t.mock.method(Atomics, "wait", () => {
+    assert.equal(fakeCalls(env, "recense").length, 2);
+    pass(ui, "end");
+    return "timed-out";
+  });
+  assert.throws(() => prMerge(resolveRepo(cwd), args, now), { code: 1, message: /stale.*Nothing was merged/ });
+  assert.ok(!fakeCalls(env, "gh").some((args) => args.includes("merge")));
+});
+
+test("land refuses an approval withdrawn while waiting for the registry lock", (t) => {
+  const { env, repo, main, cwd, head, review } = change(t);
+  const before = gitIn(main, "rev-parse", "main");
+  setAfterLockHookForTests(() => {
+    if (readRegistry(repo).worktrees.feature?.landedAs) {
+      installFakeRecense(env, head, [{ ...review, state: "open", approved: null }]);
+    }
+  });
+  t.after(() => setAfterLockHookForTests(null));
+  assert.throws(() => land(resolveRepo(cwd), cwd, "Add a file", "", head), {
+    code: 1,
+    message: /published, not approved.*main did not move\. landedAs .*backup:/,
+  });
+  assert.equal(gitIn(main, "rev-parse", "main"), before);
+});
+
+test("sync-main refuses a local hooks path set during the wait before fetching", (t) => {
+  const { main, repo, origin, cwd, ui, pass } = change(t);
+  gitIn(cwd, "push", "--quiet", origin, "HEAD:refs/heads/main");
+  const before = gitIn(main, "show-ref");
+  pass(ui, "start");
+  t.mock.method(process.stderr, "write", () => true);
+  t.mock.method(Atomics, "wait", () => {
+    pass(ui, "end");
+    gitIn(main, "config", "--local", "core.hooksPath", "/dev/null");
+    return "timed-out";
+  });
+  assert.throws(() => syncMain(repo), { code: 69, message: /core\.hooksPath/ });
+  assert.equal(gitIn(main, "show-ref"), before);
+  assert.equal(waitForPasses(repo, "Stopped."), false);
+});
 
 for (const command of ["sync-main", "land"]) {
   test(`${command} checks again under the lock when a pass starts just before main can move`, (t) => {
@@ -274,15 +392,18 @@ for (const command of ["sync-main", "land"]) {
     });
     const run = command === "land" ? () => land(resolveRepo(cwd), cwd, "Add a file", "", head) : () => syncMain(repo);
     assert.throws(run, (error: unknown) => {
-      assert.ok(error instanceof WtError && error.code === 69);
-      assert.ok(error.message.includes(ui));
+      assert.ok(error instanceof WtError);
       if (command === "land") {
-        assert.match(error.message, /main did not move\. landedAs .*backup:/);
-        assert.equal(fakeCalls(env, "recense").length, 3);
+        assert.equal(error.code, 1);
+        assert.match(error.message, /stale.*The commit was created\. main did not move\. landedAs .*backup:/);
+        assert.equal(fakeCalls(env, "recense").length, 1);
+      } else {
+        assert.equal(error.code, 69);
+        assert.ok(error.message.includes(ui));
       }
       return true;
     });
-    assert.equal(attempts, 2);
+    assert.equal(attempts, command === "land" ? 1 : 2);
     assert.equal(gitIn(main, "rev-parse", "main"), before);
   });
 }
