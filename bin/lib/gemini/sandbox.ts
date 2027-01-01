@@ -13,8 +13,10 @@ export const tokenName = "antigravity-oauth-token";
 export const bundle = "/etc/ssl/certs/ca-certificates.crt";
 const REVIEW_LIMIT_MS = 9 * 60 * 1000;
 const PROBE_LIMIT_MS = 15 * 1000;
-// The sandbox is the boundary. The deny rules are a second line of defense.
-// The allow rule keeps a stray read from ending the run in print mode.
+// The sandbox keeps the program away from this machine. Its own sign-in lies inside, though, and only
+// the deny rule for the home folder keeps the model from reading it. Version 1.6.7 resolves `..`, links
+// and /proc paths before it applies the rules. The allow rule keeps a stray read from ending the run
+// in print mode.
 const deny = [
   "command(*)",
   "read_url(*)",

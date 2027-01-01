@@ -235,6 +235,8 @@ const preflight: [string, Parameters<typeof unavailable>[0], (f: Fixture) => voi
   ],
   ["missing sign-in", "login", (f) => rmSync(f.token)],
   ["empty sign-in", "login", (f) => writeFileSync(f.token, "")],
+  ["whitespace sign-in", "login", (f) => writeFileSync(f.token, " \t\n")],
+  ["sign-in without values", "login", (f) => writeFileSync(f.token, "{}")],
   ["public sign-in", "login", (f) => chmodSync(f.token, 0o640)],
   [
     "symlinked sign-in",
@@ -336,6 +338,7 @@ test("the reviewer has only read_file and finish and cannot start subagents", ()
 test("the review prompt uses absolute paths for the diff, file list and snapshot", () => {
   const prompt = reviewArgs[reviewArgs.indexOf("-p") + 1];
   assert(prompt);
+  assert(prompt.includes("When the diff only says that a file is binary, open that file and judge it yourself."));
   for (const path of ["change.diff", "files.txt", "files/AGENTS.md", "files/.claude/rules/"])
     assert(prompt.includes(`/review/${path}`), path);
   assert.doesNotMatch(prompt, /(?<!\/review\/)(?:change\.diff|files\.txt|files\/)/);
@@ -380,11 +383,12 @@ for (const source of ["branch", "worktree", "info/attributes", "core.attributesF
   });
 }
 
-test("the snapshot preserves bytes, writes links as text and omits gitlinks", async (t) => {
+test("the snapshot preserves bytes and writes links as text, with ignored gitlinks only in the diff", async (t) => {
   const f = fixture(t);
   const { head } = f.repository();
   mkdirSync(join(f.cwd, "sub"));
   const files = {
+    ".gitmodules": Buffer.from('[submodule "module"]\n\tpath = module\n\turl = ./module\n\tignore = all\n'),
     executable: Buffer.from("#!/bin/sh\nexit 0\n"),
     "sub/empty": Buffer.alloc(0),
     binary: Buffer.from([0, 10, 255, 13, 0, 128]),
@@ -399,8 +403,9 @@ test("the snapshot preserves bytes, writes links as text and omits gitlinks", as
   f.plan({ output: success, inspect: [...Object.keys(files), "shortcut"] });
   assert.equal((await f.review()).status, "REVIEWED", f.diagnostics());
   const [run] = f.runs();
+  assert(run.diff.includes(`+Subproject commit ${head}`));
   assert(!run.files.includes("module"));
-  assert.equal(run.list, "binary\ncafé notes\nexecutable\nnote\nshortcut\nsub/empty\n");
+  assert.equal(run.list, ".gitmodules\nbinary\ncafé notes\nexecutable\nnote\nshortcut\nsub/empty\n");
   assert.deepEqual(
     run.contents,
     [...Object.values(files), Buffer.from(linkTarget)].map((bytes) => bytes.toString("hex")),
@@ -505,9 +510,12 @@ for (const [name, key, plan] of failures) {
     if (key === "failed") assert.equal(f.diagnostics(), "private");
     if (name === "wrong shape") assert.equal(f.diagnostics(), malformed);
     assert.deepEqual(JSON.parse(readFileSync(join(f.rounds, "1.json"), "utf8")), { ...ids, answer: result });
+    const runs = f.runs().length;
+    if (key === "timeout") assert(runs === 0 || runs === 1);
+    else assert.equal(runs, 1);
     f.plan({ output: success });
     assert.deepEqual(await f.review(), result);
-    assert.equal(f.runs().length, 1);
+    assert.equal(f.runs().length, runs);
   });
 }
 
@@ -643,6 +651,26 @@ test("findings are checked, cleaned and bounded", async (t) => {
   ]);
 });
 
+test("only fresh findings with unusable paths are dropped, with just their count reported", (t) => {
+  const path = join(scratch(t), "1.json");
+  const stderr = t.mock.method(console, "error", () => {});
+  const head = "a".repeat(40);
+  const base = "b".repeat(40);
+  const check = (findings: unknown[]) =>
+    answer(head, base, JSON.stringify({ status: "SUCCESS", structured_output: { findings } }));
+  const bad = { ...finding, file: "../private" };
+  const good = { status: "REVIEWED", model: "gemini-4-neon-high", head, base, findings: [finding] };
+  assert.deepEqual(check([bad, finding]), good);
+  assert.deepEqual(check([bad, bad]), unavailable("shape"));
+  assert.deepEqual(check([]), { ...good, findings: [] });
+  assert.deepEqual(
+    stderr.mock.calls.map((call) => call.arguments),
+    [["1 Gemini finding had no usable file path."], ["2 Gemini findings had no usable file path."]],
+  );
+  writeFileSync(path, JSON.stringify({ head, base, answer: { ...good, findings: [finding, bad] } }));
+  assert.deepEqual(stored(path, head, base), unavailable("started"));
+});
+
 test("finding shape and count are checked again before returning or replaying an answer", (t) => {
   const path = join(scratch(t), "1.json");
   const stderr = t.mock.method(console, "error", () => {});
@@ -672,7 +700,6 @@ test("finding shape and count are checked again before returning or replaying an
   );
   assert.deepEqual(answer(head, base, "{"), unavailable("shape"));
   assert.deepEqual(answer(head, base, '{"status":"ERROR","error":"private"}'), unavailable("failed"));
-  assert.equal(check([]).status, "REVIEWED");
   for (const [file, expected] of [
     ["note", "note"],
     ["./note", "note"],
@@ -697,8 +724,17 @@ test("finding shape and count are checked again before returning or replaying an
   }
   assert.equal(check(Array(50).fill(finding)).status, "REVIEWED");
   assert.deepEqual(check(Array(51).fill(finding)), unavailable("shape"));
-  for (const bad of [{ line: 0 }, { line: 1.5 }, { class: "style" }, { inChange: 1 }, { claim: null }, { evidence: 4 }])
-    assert.deepEqual(check([{ ...finding, ...bad }]), unavailable("shape"));
+  for (const bad of [
+    { file: 1 },
+    { file: undefined },
+    { line: 0 },
+    { line: 1.5 },
+    { class: "style" },
+    { inChange: 1 },
+    { claim: null },
+    { evidence: 4 },
+  ])
+    assert.deepEqual(check([finding, { ...finding, file: "../private", ...bad }]), unavailable("shape"));
 });
 
 test("the launcher explains usage and refuses invalid commands", (t) => {
@@ -758,7 +794,7 @@ test("only a successful fake sign-in replaces the private file and discards the 
   assert(!existsSync(home));
   assert.equal(statSync(dirname(f.token)).mode & 0o777, 0o700);
   assert.equal(statSync(f.token).mode & 0o777, 0o600);
-  for (const plan of [{ login: "discard", code: 1 }, { login: "" }]) {
+  for (const plan of [{ login: "discard", code: 1 }, { login: "" }, { login: " \t\n" }, { login: "{}" }]) {
     f.plan(plan);
     assert.equal(await main(["sign-in"], f.options), 1);
     assert.equal(readFileSync(f.token, "utf8"), "replacement");

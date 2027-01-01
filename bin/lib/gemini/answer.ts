@@ -3,6 +3,7 @@ import { readTextFile } from "../wt/validate.ts";
 
 const model = "gemini-4-neon-high";
 const prompt = `/review/change.diff is the whole change. Read it to its end, in parts when it is long.
+When the diff only says that a file is binary, open that file and judge it yourself.
 /review/files/ holds every tracked file after the change, and /review/files.txt lists their paths.
 read_file is your only way to read: it takes the absolute path of a file. There is no search and no
 folder listing, so find callers and tests through the list and the imports.
@@ -130,7 +131,7 @@ function relativeFile(file: string) {
 
 function checkedFindings(values: unknown, cached: boolean) {
   if (!Array.isArray(values) || values.length > 50) throw new Error("Invalid findings.");
-  return values.map((value) => {
+  const findings = values.flatMap((value) => {
     const { file, line, class: kind, inChange } = value;
     const claim = clean(value.claim, 1000);
     const evidence = clean(value.evidence, 2000);
@@ -144,14 +145,25 @@ function checkedFindings(values: unknown, cached: boolean) {
     )
       throw new Error("Invalid finding.");
     const path = clean(cached ? file : relativeFile(file));
-    if (path.split("/").some((part) => !part || part === "." || part === "..")) throw new Error("Invalid file.");
+    if (path.split("/").some((part) => !part || part === "." || part === "..")) {
+      if (cached) throw new Error("Invalid file.");
+      return [];
+    }
     return { file: path, line, class: kind, claim, evidence, inChange };
   });
+  const skipped = values.length - findings.length;
+  if (skipped) {
+    console.error(`${skipped} Gemini ${skipped === 1 ? "finding" : "findings"} had no usable file path.`);
+    if (!findings.length) return;
+  }
+  return findings;
 }
 
 function reviewed(head: string, base: string, values: unknown, cached = false) {
   try {
-    return { status: "REVIEWED" as const, model, head, base, findings: checkedFindings(values, cached) };
+    const findings = checkedFindings(values, cached);
+    if (!findings) return unavailable("shape");
+    return { status: "REVIEWED" as const, model, head, base, findings };
   } catch {
     console.error("The Gemini findings have the wrong shape.");
     return unavailable(cached ? "started" : "shape");

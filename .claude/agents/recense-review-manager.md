@@ -319,9 +319,10 @@ other vendor, using the same fresh confirm dispatches and explicit models as abo
 confirmed candidate as above with `source` `{"kind": "groom", "pass": "<pass>"}`.
 
 Return one count line, such as "3 recorded, 2 dropped", and one fenced JSON block with `mode`
-(`"confirm"`), `pass`, `head`, `ran`, `recorded` (registry ids), `dropped`, `unavailable` and
-`private` (the arrays defined below). End the count line with "<name> unavailable" for each missing
-reviewer in `unavailable`. Nothing else.
+(`"confirm"`), `pass`, `head`, `ran`, `recorded`, `dropped`, `unavailable` and `private`. Here
+`recorded` is a plain array of registry ids, without reviewers; the other arrays are defined below.
+End the count line with "<name> unavailable" for each missing reviewer in `unavailable`. Nothing
+else.
 
 ## Round and dispute output
 

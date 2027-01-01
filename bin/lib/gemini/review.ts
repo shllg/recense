@@ -35,7 +35,7 @@ function replace(path: string, write: (tmp: string) => void) {
 function saveLogin(home: string, token: string) {
   const source = join(home, config, tokenName);
   const info = fs.lstatSync(source);
-  if (!info.isFile() || !info.size || fs.realpathSync(source) !== join(fs.realpathSync(home), config, tokenName))
+  if (!info.isFile() || fs.realpathSync(source) !== join(fs.realpathSync(home), config, tokenName))
     throw new Error("No usable sign-in file.");
   const dir = dirname(token);
   directory(dir);
@@ -43,6 +43,12 @@ function saveLogin(home: string, token: string) {
   replace(token, (tmp) => {
     fs.copyFileSync(source, tmp, constants.COPYFILE_EXCL);
     fs.chmodSync(tmp, 0o600);
+    const fd = fs.openSync(tmp, readOnly);
+    try {
+      if (!signInValues(fd).length) throw new Error("No usable sign-in file.");
+    } finally {
+      fs.closeSync(fd);
+    }
   });
 }
 
@@ -86,12 +92,11 @@ export function snapshot(root: string, tree: Buffer, batch: (input: Buffer) => B
   return files.map(({ name }) => name);
 }
 
-async function review(box: Box, round: Round, token: number) {
+async function review(box: Box, round: Round, token: number, secrets: string[]) {
   const git = (...args: string[]) => command(box.cwd, args).toString().replace(/\n$/, "");
   const top = git("rev-parse", "--show-toplevel");
   const head = objectId(git("rev-parse", "HEAD"));
   const base = objectId(git("merge-base", "origin/main", head));
-  const secrets = signInValues(token);
   const dir = join(top, ".wt", "gemini");
   directory(dirname(dir));
   directory(dir);
@@ -111,7 +116,16 @@ async function review(box: Box, round: Round, token: number) {
       const names = snapshot(join(root, "files"), tree, (input) => command(box.cwd, ["cat-file", "--batch"], input));
       fs.writeFileSync(join(root, "files.txt"), names.map((name) => `${name}\n`).join(""));
       const empty = objectId(git("hash-object", "-t", "tree", "/dev/null"));
-      const diff = [`--attr-source=${empty}`, "diff-tree", "-p", "-M", "--no-color", "--no-ext-diff", "--no-textconv"];
+      const diff = [
+        `--attr-source=${empty}`,
+        "diff-tree",
+        "-p",
+        "-M",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+      ];
       // info/attributes takes precedence even with --attr-source. Override its binary classification.
       if (fs.existsSync(git("rev-parse", "--path-format=absolute", "--git-path", "info/attributes")))
         diff.push("--text");
@@ -164,14 +178,17 @@ async function execute(round?: Round, injected?: Options) {
     step = "login";
     const token = join(options.home, state, tokenName);
     await using file = round ? await open(token, readOnly) : null;
+    let secrets: string[] = [];
     if (file) {
       const info = await file.stat();
-      if (!info.isFile() || !info.size || info.uid !== uid || info.mode & 0o077) return unavailable(step);
+      if (!info.isFile() || info.uid !== uid || info.mode & 0o077) return unavailable(step);
+      secrets = signInValues(file.fd);
+      if (!secrets.length) return unavailable(step);
     }
     step = "probe";
     if ((await sandbox(box)).failure) return unavailable(step);
     step = "error";
-    if (round && file) return await review(box, round, file.fd);
+    if (round && file) return await review(box, round, file.fd, secrets);
     return await temporary(async (dir, signal) => {
       const home = join(dir, "home");
       directory(home);
