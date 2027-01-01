@@ -278,6 +278,12 @@ export async function buildWriteupDownload(
               ctx,
             )),
           );
+          if (item.options) {
+            const options = item.options.map(({ label, recommended }) =>
+              element("li", [element("bdi", [text(label)]), ...(recommended ? [text(" (recommended)")] : [])]),
+            );
+            content.push(element("ul", options));
+          }
         }
         groups.push({ key: section.key, node: element("section", content) });
         continue;

@@ -144,6 +144,117 @@ async function answerRow(id: string, row: NeedsYouItem, choices = ["yes"], body 
 }
 const approve = (id: string, revision = 1) => f.request(`/reviews/${id}/sends`, "POST", { kind: "approve", revision });
 
+const small = { id: "small", label: "Small trays" };
+const large = { id: "yes", label: "Large trays" };
+const bySize = { ...decide, options: [{ ...small, recommended: true as const }, large] };
+
+test("a decision stores and renders its options and sends the chosen id and label", async () => {
+  const id = await publishRows([bySize, accept]);
+  const stored = await f.db.read((q) =>
+    q
+      .select()
+      .from(revisionQuestions)
+      .where(
+        and(
+          eq(revisionQuestions.ownerId, f.ownerId),
+          eq(revisionQuestions.reviewId, id),
+          eq(revisionQuestions.questionId, rowId(bySize)),
+        ),
+      )
+      .get(),
+  );
+  expect(stored).toMatchObject({
+    type: "one",
+    options: bySize.options,
+    fingerprint: await questionFingerprint({
+      id: rowId(bySize),
+      prompt: bySize.text,
+      type: "one",
+      options: bySize.options,
+    }),
+  });
+  expect((await view(id, 1)).writeup.needsYou?.[0]?.options).toEqual(bySize.options);
+  await answerRow(id, bySize, [large.id]);
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
+  expect(await takeClosed(f, id)).toMatchObject({
+    kind: "go",
+    comments: [{ answer: { needsYou: "decide", type: "one", choices: [large] } }],
+  });
+});
+
+test("approval takes the recommendation and import checks it on the approval revision", async () => {
+  const id = await publishRows([{ ...decide, options: [small, { ...large, recommended: true }] }]);
+  await answerRow(id, bySize, [small.id]);
+  await publishRows([bySize]);
+  expect((await approve(id, 2)).status).toBe(201);
+  const { hub, data } = await bundleForHub(id);
+  const comment = required(data.comments[0]);
+  const changed = { ...comment, answer: { ...required(comment.answer), choices: [large] } };
+  await error(await hub.importRequest("/import", { ...data, comments: [changed] }), 400, "invalid_request");
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+  const copy = RevisionView.parse(await (await hub.request(`/reviews/${id}/revisions/2`, "GET")).json());
+  expect(copy.writeup.needsYou?.[0]?.options).toEqual(bySize.options);
+  const approval = { kind: "approve", answers: [{ needsYou: "decide", type: "one", choices: [small] }] };
+  expect(await (await hub.importRequest(`/reviews/${id}/take`, {})).json()).toMatchObject(approval);
+});
+
+test.each([
+  {
+    reason: "another pick",
+    row: { ...decide, options: [...bySize.options, { id: "both", label: "Both" }] },
+    pick: "both",
+  },
+  { reason: "an option named yes", row: bySize, pick: large.id },
+  { reason: "no recommendation", row: { ...decide, options: [small, large] }, pick: large.id },
+  { reason: "a note", row: bySize, pick: small.id, note: "Count first." },
+])("approval refuses a decision with $reason", async ({ row, pick, note }) => {
+  const id = await publishRows([row]);
+  await answerRow(id, row, [pick], note);
+  await expectApprovalRefused(id, 1, 1);
+});
+
+test("a removed option leaves the note and a changed thread that blocks approval", async () => {
+  const id = await publishRows([bySize]);
+  await answerRow(id, bySize, [small.id], "Count first.");
+  await publishRows([{ ...decide, options }]);
+  expect((await view(id, 2)).threads).toMatchObject([
+    {
+      questionChanged: true,
+      comments: [{ body: "Count first.", answer: { choices: [], dropped: [small] } }],
+    },
+  ]);
+  await expectApprovalRefused(id, 2, 1);
+});
+
+test("a decision switching between thumbs and options keeps its id and restores only offered choices", async () => {
+  const id = await publishRows([decide]);
+  const { commentId } = await answerRow(id, decide);
+  await publishRows([{ ...decide, options }]);
+  expect((await view(id, 2)).threads).toMatchObject([
+    {
+      questionChanged: true,
+      comments: [{ answer: { choices: [], dropped: [NEEDS_YOU_OPTIONS[0]] } }],
+    },
+  ]);
+  expect(await inbox(id)).toMatchObject({ needsYouCount: 1 });
+  expect((await view(id, 1)).writeup.needsYou?.[0]?.question?.open).toBe(false);
+  await publishRows([decide]);
+  expect(await inbox(id)).toMatchObject({ needsYouCount: 0 });
+  const fingerprint = await questionFingerprint(
+    { id: rowId(decide), prompt: decide.text, type: "yes-no" },
+    NEEDS_YOU_OPTIONS,
+  );
+  // A matching draft can also carry set-aside options from a different version.
+  await f.db.query((q) =>
+    q
+      .update(comments)
+      .set({ answer: { choices: [], dropped: [small], fingerprint } })
+      .where(and(eq(comments.ownerId, f.ownerId), eq(comments.id, commentId))),
+  );
+  expect(await inbox(id)).toMatchObject({ needsYouCount: 1 });
+  expect((await view(id, 3)).writeup.needsYou?.[0]?.question?.open).toBe(true);
+});
+
 test("publishing the four Needs you kinds creates row questions without a question set", async () => {
   const id = await publishRows();
   const revision = await view(id, 1);
@@ -1479,6 +1590,7 @@ const copy = (id: string, supported: boolean, needsYou = true) =>
       true,
       true,
       needsYou,
+      true,
     ),
   );
 

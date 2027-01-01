@@ -8,6 +8,7 @@ import {
   importRowCount,
   indexImportBundle,
   isPdfPath,
+  isPlainAccept,
   LIMITS,
   NEEDS_YOU_PATH,
   needsYouCount,
@@ -491,7 +492,10 @@ export async function prepareImport(
             .get(send.revisionId)
             ?.questions.some(
               (row) =>
-                "needsYou" in row && row.questionId === target.questionId && row.fingerprint === answer.fingerprint,
+                "needsYou" in row &&
+                row.questionId === target.questionId &&
+                row.fingerprint === answer.fingerprint &&
+                isPlainAccept(comment, row.type === "yes-no" ? undefined : row.options),
             )
         )
           throw new ApiError("invalid_request");

@@ -375,7 +375,21 @@ test("rendered needsYou preserves valid and empty lists and drops invalid stored
 test("a revision can include each row's question id and open state without changing the writeup input", () => {
   const question = { id: "needs-you-0123456789abcdef", open: false };
   const row = { kind: "decide", blockIds: ["needsYou-0123abcd"] };
-  const writeup = { sections: [], needsYou: [{ ...row, question }] };
+  const options = [
+    { id: "keep", label: "Keep", recommended: true },
+    { id: "drop", label: "Drop" },
+  ];
+  const writeup = { sections: [], needsYou: [{ ...row, options, question }] };
+  for (const invalid of [
+    { ...row, options: options.slice(1) },
+    { ...row, kind: "accept", options },
+  ]) {
+    expect(contract.RenderedWriteup.parse({ sections: [], needsYou: [invalid] }).needsYou).toBeUndefined();
+  }
+  const extended = options.map((option) => ({ ...option, future: true }));
+  expect(contract.RenderedWriteup.parse({ sections: [], needsYou: [{ ...row, options: extended }] }).needsYou).toEqual([
+    { ...row, options },
+  ]);
   expect(contract.RevisionView.shape.writeup.parse(writeup)).toEqual(writeup);
   const input = { kind: row.kind, text: "Keep one sample." };
   expect(contract.NeedsYouItem.parse({ ...input, question })).toEqual(input);

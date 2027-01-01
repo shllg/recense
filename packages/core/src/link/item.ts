@@ -5,6 +5,7 @@ import {
   type ItemRead,
   itemKind,
   LIMITS,
+  type QuestionOption,
   type QuestionSetView,
   type RenderedBlock,
   type RenderedWriteup,
@@ -21,11 +22,21 @@ const label = (value: string) => literal(singleLine(value));
 const pathValue = (path: string) =>
   JSON.stringify(path).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 
-function blocks(values: RenderedBlock[], kinds?: ReadonlyMap<string, string>) {
+function optionLine(option: QuestionOption) {
+  return `- ${inlineCode(option.id)}: ${label(option.label)}${option.recommended ? " (recommended)" : ""}`;
+}
+
+function blocks(
+  values: RenderedBlock[],
+  kinds?: ReadonlyMap<string, string>,
+  options?: ReadonlyMap<string, QuestionOption[]>,
+) {
   return values.map((block) => {
     const kind = kinds?.get(block.id);
     const lead = `[block ${block.id}]${kind ? ` (${kind})` : ""}`;
-    return { lead, body: blockquote(blocksToMarkdown([block])) };
+    const body = blockquote(blocksToMarkdown([block]));
+    const choices = options?.get(block.id);
+    return { lead, body: choices ? `${body}\n\n${choices.map(optionLine).join("\n")}` : body };
   });
 }
 
@@ -49,13 +60,18 @@ export function itemWriteup(writeup: RenderedWriteup, seq: number) {
   const sections = writeup.sections.filter(({ key, blocks }) => shownWriteupSection(key, seq) && blocks.length);
   if (!sections.length) return [];
   const kinds = new Map<string, string>();
+  const options = new Map<string, QuestionOption[]>();
+  for (const row of writeup.needsYou ?? []) {
+    const last = row.blockIds.at(-1);
+    if (last && row.options) options.set(last, row.options);
+  }
   for (const item of [...(writeup.checked ?? []), ...(writeup.needsYou ?? [])])
     for (const id of item.blockIds) kinds.set(id, item.kind);
   return [
     "## Writeup\nComment on a block: `writeup-span` with `blockId`.",
     ...sections.flatMap((section) => {
       const topic = section.topic ? `\nTopic: ${inlineCode(section.topic)}` : "";
-      return [`### ${label(section.label)}${topic}`, ...blocks(section.blocks, kinds)];
+      return [`### ${label(section.label)}${topic}`, ...blocks(section.blocks, kinds, options)];
     }),
   ];
 }
@@ -224,8 +240,7 @@ export function itemQuestions(set: QuestionSetView) {
     const lead = `### ${inlineCode(question.id)}: ${label(question.prompt)}`;
     const lines = [`Type: ${question.type}.`];
     if (question.topic) lines.push(`Topic: ${inlineCode(question.topic)}`);
-    for (const option of effectiveQuestionOptions(question))
-      lines.push(`- ${inlineCode(option.id)}: ${label(option.label)}${option.recommended ? " (recommended)" : ""}`);
+    lines.push(...effectiveQuestionOptions(question).map(optionLine));
     units.push({ lead, body: lines.join("\n") });
     for (const block of blocks(question.context ?? [])) units.push(block);
   }

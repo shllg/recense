@@ -7,10 +7,18 @@ import { InboxListGroup } from "./groups.ts";
 import { SHOWN_WRITEUP_SECTION_KEYS } from "./hidden-writeup.ts";
 import { LIMITS } from "./limits.ts";
 import { IssueRefs, PublishLinks, RepoUrl } from "./links.ts";
-import { CheckedKind, NeedsYouItem, NeedsYouKind, NewInRevisionSection, WriteupArea } from "./manifest.ts";
+import {
+  CheckedKind,
+  NeedsYouKind,
+  NeedsYouPrompt,
+  NewInRevisionSection,
+  validateNeedsYouOptions,
+  WriteupArea,
+} from "./manifest.ts";
 import { NEEDS_YOU_PATH } from "./needs-you.ts";
 import { Placement } from "./placement.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
+import { QuestionOptionsView } from "./question-options.ts";
 import { AnswerView, PickChoices, QuestionFields, QuestionSet, QuestionSlug, questionList } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { Contributor } from "./second-opinion.ts";
@@ -316,13 +324,16 @@ export const RenderedWriteup = z
       .catch(undefined),
     needsYou: z
       .array(
-        z.object({
-          kind: NeedsYouKind,
-          topic: TopicSlug.optional(),
-          blockIds: z.array(BlockId.refine((id) => id.startsWith("needsYou-"))).max(LIMITS.blocksPerRevision),
-          // Added when reading a revision, never part of the stored rendering.
-          question: z.object({ id: QuestionSlug, open: z.boolean() }).optional(),
-        }),
+        z
+          .object({
+            kind: NeedsYouKind,
+            options: QuestionOptionsView,
+            topic: TopicSlug.optional(),
+            blockIds: z.array(BlockId.refine((id) => id.startsWith("needsYou-"))).max(LIMITS.blocksPerRevision),
+            // Added when reading a revision, never part of the stored rendering.
+            question: z.object({ id: QuestionSlug, open: z.boolean() }).optional(),
+          })
+          .superRefine(validateNeedsYouOptions),
       )
       .max(LIMITS.needsYouItems)
       .optional()
@@ -403,7 +414,7 @@ export const ThreadView = z
     createdOn: z.int().positive(),
     addressedIn: z.int().positive().optional(),
     questionChanged: z.literal(true).optional(),
-    needsYou: NeedsYouItem.pick({ kind: true, text: true }).optional(),
+    needsYou: NeedsYouPrompt.optional(),
     comments: z.array(
       z
         .object({

@@ -6,7 +6,6 @@ import {
   type InboxItem,
   LIMITS,
   NEEDS_YOU_OPTIONS,
-  type NeedsYouKind,
   type RenderedBlock,
   type RevisionView,
   type Target,
@@ -9583,7 +9582,7 @@ test("HTML opinion highlights and document counts omit hidden and dismissed thre
 });
 
 async function openRows(
-  kinds: NeedsYouKind[],
+  kinds: Parameters<typeof needsYouFixture>[0],
   prepare?: (rows: Awaited<ReturnType<typeof needsYouFixture>>) => void,
   tab = "writeup",
   questionSet?: RevisionView["questionSet"],
@@ -9616,6 +9615,90 @@ async function pressChoice(button: HTMLElement, pressed: boolean) {
     expect(button.getAttribute("aria-disabled")).not.toBe("true");
   });
 }
+
+const platformDecision = {
+  kind: "decide" as const,
+  options: [
+    { id: "both", label: "Both platforms", recommended: true as const },
+    { id: "yes", label: "East only" },
+  ],
+};
+
+test("a decision replaces and clears a single pick, keeping a saved note", async () => {
+  const { writes, threads } = await openRows([platformDecision, "accept"]);
+  const both = await screen.findByRole("button", { name: /Both platforms Recommended/ });
+  const east = askButton("East only");
+  const row = within(both.parentElement as HTMLElement);
+  expect(row.getAllByRole("button", { pressed: false })).toEqual([both, east]);
+  expect(row.getByRole("button", { name: "Comment" })).toBeTruthy();
+  expect(askButton("Accept")).toBeTruthy();
+  expect(askButton("Decline")).toBeTruthy();
+  await pressChoice(both, true);
+  await pressChoice(east, true);
+  expect(both.getAttribute("aria-pressed")).toBe("false");
+  await pressChoice(east, false);
+  expect(writes.map((write) => write.method)).toEqual(["POST", "PATCH", "DELETE"]);
+  expect(threads).toHaveLength(0);
+  fireEvent.click(row.getByRole("button", { name: "Comment" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Try the west platform." } });
+  fireEvent.click(askButton("Save note"));
+  await row.findByRole("button", { name: "Edit note" });
+  expect(writes.at(-1)?.payload.answer.choices).toEqual([]);
+  await pressChoice(both, true);
+  await pressChoice(both, false);
+  expect(threads[0]?.comments).toMatchObject([{ body: "Try the west platform.", answer: { choices: [] } }]);
+  expect(askButton("Approve revision 1").disabled).toBe(true);
+});
+
+test("a pick named yes needs Send and shows its label afterwards", async () => {
+  const { threads } = await openRows([platformDecision]);
+  await pressChoice(await screen.findByRole("button", { name: "East only" }), true);
+  const approve = askButton("Approve revision 1");
+  expect(approve.disabled).toBe(true);
+  expect(document.getElementById(approve.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "Send your answers under Needs you first. The agent has to act on them.",
+  );
+  fireEvent.click(askButton("Send 1 answer"));
+  await screen.findByRole("button", { name: "Change answer" });
+  expect(threads[0]?.comments[0]?.sentOn).toBe(1);
+  expect(screen.getByText("East only").tagName).toBe("BDI");
+  expect(screen.queryByText("Accepted")).toBeNull();
+});
+
+test("approval includes a recommended decision without a note", async () => {
+  const { writes } = await openRows([platformDecision]);
+  await pressChoice(await screen.findByRole("button", { name: /Both platforms Recommended/ }), true);
+  fireEvent.click(askButton("Approve revision 1"));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  expect(dialog.getByText("Your answer to 1 row goes out with the approval.")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Approve" }));
+  await screen.findByRole("button", { name: "Change answer" });
+  expect(screen.getByText("Both platforms")).toBeTruthy();
+  expect(writes.at(-1)?.payload).toEqual({ revision: 1, kind: "approve" });
+});
+
+test("a previous Accept stays Accepted when the decision gains options", async () => {
+  await openRows([platformDecision], ({ add }) => {
+    const comment = add("decide", true).comments[0];
+    if (comment) comment.answer = { choices: [NEEDS_YOU_OPTIONS[0]] };
+  });
+  await screen.findByText("Accepted");
+  fireEvent.click(askButton("Change answer"));
+  expect(askButton("East only").getAttribute("aria-pressed")).toBe("false");
+});
+
+test("phone decision buttons isolate six full labels as plain text", async () => {
+  width = 390;
+  const labels = ["<script>", "<img onerror>", "[x](javascript:run())", "`code`", "East", "West"];
+  const options = labels.map((label, index) => ({ id: String(index), label: label.padEnd(120, "x") }));
+  await openRows([{ kind: "decide", options }]);
+  const first = await screen.findByRole("button", { name: options[0]?.label });
+  const row = first.closest("dd");
+  expect(Array.from(row?.querySelectorAll("button bdi") ?? [], (node) => node.textContent)).toEqual(
+    options.map((o) => o.label),
+  );
+  expect(row?.querySelector("button :is(img, script, a, code)")).toBeNull();
+});
 
 test("Needs you row updates a single draft and keeps its note when the choice clears", async () => {
   const { threads, writes } = await openRows(["decide"]);
@@ -9948,7 +10031,7 @@ test("Needs you row approval names the open and accepted rows and explains a blo
   fireEvent.click(approve);
   const dialog = await screen.findByRole("alertdialog");
   expect(dialog.textContent).toContain("2 of 4 Needs you rows are still open.");
-  expect(dialog.textContent).toContain("Your 2 accepted rows go out with the approval.");
+  expect(dialog.textContent).toContain("Your answers to 2 rows go out with the approval.");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await pressChoice(screen.getByRole("button", { name: "Accept", description: "Keep the new departure time?" }), true);
   expect(screen.getByRole("heading", { name: "Needs you · 3 of 4 answered" })).toBeTruthy();
@@ -9956,7 +10039,7 @@ test("Needs you row approval names the open and accepted rows and explains a blo
   fireEvent.click(approve);
   const updated = await screen.findByRole("alertdialog");
   expect(updated.textContent).toContain("1 of 4 Needs you rows is still open.");
-  expect(updated.textContent).toContain("Your 3 accepted rows go out with the approval.");
+  expect(updated.textContent).toContain("Your answers to 3 rows go out with the approval.");
   fireEvent.click(within(updated).getByRole("button", { name: "Cancel" }));
   await pressChoice(screen.getByRole("button", { name: "Decline", description: "Accept the longer journey." }), true);
   expect(approve.disabled).toBe(true);
@@ -9995,7 +10078,7 @@ test("Needs you row approval sends a single Accept and leaves the other row open
   fireEvent.click(askButton("Approve revision 1"));
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText("1 of 2 Needs you rows is still open.")).toBeTruthy();
-  expect(dialog.getByText("Your 1 accepted row goes out with the approval.")).toBeTruthy();
+  expect(dialog.getByText("Your answer to 1 row goes out with the approval.")).toBeTruthy();
   fireEvent.click(dialog.getByRole("button", { name: "Approve" }));
   await screen.findByText("Accepted");
   expect(writes.at(-1)?.payload).toEqual({ revision: 1, kind: "approve" });

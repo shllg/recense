@@ -200,6 +200,33 @@ test("writeup block markers distinguish kinds even when the text is identical", 
   expect(markdown).toContain("[block needsYou-00000001] (decide)");
 });
 
+test("decision options follow the last block once, escaping labels like question options", () => {
+  const first = { ...block, id: "needsYou-00000001" };
+  const last = { ...block, id: "needsYou-00000002" };
+  const markdown = itemWriteup(
+    {
+      sections: [{ key: "needsYou", label: "Needs you", topic: null, blocks: [first, last] }],
+      needsYou: [
+        {
+          kind: "decide",
+          blockIds: [first.id, last.id],
+          options: [
+            { id: "a", label: "<script><img onerror>", recommended: true },
+            { id: "b", label: "[x](javascript:run()) `code`" },
+          ],
+        },
+      ],
+    },
+    1,
+  )
+    .map(itemUnitMarkdown)
+    .join("\n\n");
+  expect(markdown.indexOf("- `a`")).toBeGreaterThan(markdown.indexOf(last.id));
+  expect(markdown).toContain(
+    "- `a`: \\<script\\>\\<img onerror\\> (recommended)\n- `b`: \\[x\\](javascript:run()) \\`code\\`",
+  );
+});
+
 test("renames preserve exact JSON paths even when headings trim them", () => {
   const file = { ...textFile, path: " care.txt ", oldPath: " seed.txt ", status: "renamed" } as const;
   expect(itemDiff(file, "old", "new")[0]).toContain('Path: " care.txt "\nOld path: " seed.txt "');

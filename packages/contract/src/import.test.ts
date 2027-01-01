@@ -148,7 +148,7 @@ test("an import revision marks Needs you questions with true or omits the flag",
     expect(ImportBundle.safeParse({ ...input, revisions: [{ ...revision, needsYouQuestions }] }).success).toBe(false);
 });
 
-test("only plain Accepts on flagged row threads can travel on an approval", () => {
+test("an approval requires one choice without a note or dropped choices on a flagged row", () => {
   const input = bundle();
   const revision = input.revisions[0];
   if (!revision) throw new Error("Missing revision");
@@ -174,6 +174,8 @@ test("only plain Accepts on flagged row threads can travel on an approval", () =
     sends: [approval],
   };
   expect(ImportBundle.parse(row).comments).toEqual([comment]);
+  const option = { ...comment, answer: { ...answer, choices: [{ id: "two", label: "Two" }] } };
+  expect(ImportBundle.parse({ ...row, comments: [option] }).comments).toEqual([option]);
   const file = {
     id: randomUUID(),
     revisionId: revision.id,
@@ -197,7 +199,7 @@ test("only plain Accepts on flagged row threads can travel on an approval", () =
     { revisions: input.revisions },
     { revisions: input.revisions, comments: [{ ...comment, sendId: null }] },
     { comments: [{ ...comment, body: "Check first." }] },
-    { comments: [{ ...comment, answer: { ...answer, choices: [NEEDS_YOU_OPTIONS[1]] } }] },
+    { comments: [{ ...comment, answer: { ...answer, choices: NEEDS_YOU_OPTIONS } }] },
     { comments: [{ ...comment, answer: { ...answer, dropped: [NEEDS_YOU_OPTIONS[1]] } }] },
     { threads: input.threads, comments: [{ ...input.comments[0], sendId: approval.id }] },
     { sends: [] },

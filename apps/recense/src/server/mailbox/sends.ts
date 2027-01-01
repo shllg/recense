@@ -43,6 +43,8 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
           answer: comments.answer,
           target: threads.target,
           fingerprint: revisionQuestions.fingerprint,
+          type: revisionQuestions.type,
+          options: revisionQuestions.options,
         })
         .from(comments)
         .innerJoin(threads, commentThread)
@@ -64,7 +66,7 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
             row.target.kind === "question" &&
             row.target.path === NEEDS_YOU_PATH &&
             row.answer?.fingerprint === row.fingerprint &&
-            isPlainAccept(row),
+            isPlainAccept(row, row.type === "yes-no" ? undefined : row.options),
         )
       )
         throw new ApiError("unsent_comments");

@@ -1,9 +1,8 @@
 import {
   type Contributor,
   effectiveQuestionOptions,
-  NEEDS_YOU_OPTIONS,
   NEEDS_YOU_PATH,
-  needsYouQuestionType,
+  needsYouOptions,
   type QuestionTarget,
   type RevisionView,
   type TakePicksRequest,
@@ -137,10 +136,8 @@ function currentAnswer(view: RevisionView, { target, threadId, comment, source }
 function acceptsChoices(view: RevisionView, { path, questionId }: QuestionTarget, choices: string[]) {
   if (path === NEEDS_YOU_PATH) {
     const row = view.writeup.needsYou?.find((item) => item.question?.id === questionId);
-    if (!row) return false;
-    if (needsYouQuestionType(row.kind) === "text") return choices.length === 0;
     return (
-      choices.length === 0 || (choices.length === 1 && NEEDS_YOU_OPTIONS.some((option) => option.id === choices[0]))
+      !!row && choices.length <= 1 && choices.every((id) => needsYouOptions(row).some((option) => option.id === id))
     );
   }
   // A questions file can be renamed between revisions.

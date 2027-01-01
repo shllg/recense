@@ -1,4 +1,12 @@
-import type { CheckedKind, NeedsYouKind, RenderedBlock, RevisionView, Target, TopicMeta } from "@recense/contract";
+import type {
+  CheckedKind,
+  NeedsYouKind,
+  QuestionOption,
+  RenderedBlock,
+  RevisionView,
+  Target,
+  TopicMeta,
+} from "@recense/contract";
 import {
   Fragment,
   type ReactNode,
@@ -104,7 +112,7 @@ export type ReaderGroup = {
     label: string;
     blocks: RenderedBlock[];
     jump?: ReactNode;
-    question?: { id: string; open: boolean; thread?: RevisionView["threads"][number] };
+    question?: { id: string; open: boolean; options?: QuestionOption[]; thread?: RevisionView["threads"][number] };
   }[];
   removedAnswers?: ReactNode;
   action?: ReactNode;

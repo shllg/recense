@@ -272,9 +272,14 @@ Write the opening fields below. The app groups them for the reviewer.
   It shows inside the TL;DR card.
 - `newInRevision`: leave it out on a first publish; recense-feedback writes it for each later revision.
 - `needsYou`: at most four items `{ "kind": "decide" | "accept" | "confirm-drift" | "answer", "text": "<one line>", "topic": "<slug>" }`.
-  The topic is optional. The card sits under the TL;DR; the reviewer accepts or declines each item
-  there, or writes the text an `answer` asks for, and the status line counts the answers.
-  Write a `decide`, `accept` or `confirm-drift` item as one proposal, never as a choice between two.
+  The topic is optional. The card under the TL;DR counts answers. An `answer` asks for text.
+  A single proposal gets Accept and Decline. For “this or that”, use `decide` with `options`,
+  2 to 6 buttons in order. Each has a unique `id` (1 to 64 lowercase letters, digits or hyphens,
+  starting with a letter or digit) and a nonblank one-line plain text `label` of at most 120 characters.
+  Mark at most one with `"recommended": true`. Mark the outcome to use if the reviewer approves
+  without answering. For a step the reviewer must take, list outcomes such as “I ran it” and
+  “Merge without it”. Recommend none. Approval cannot tell you whether they ran it.
+  Keep each open row's text and options unchanged in the next revision.
   `[]` says nothing needs a decision. Write it only when you write `decisions` from first-hand intent.
   With `decisions: null`, leave `needsYou` out. See "Needs you" in the writing reference.
 - `area`: one to three words naming the part of the project, such as `cli › serve`.

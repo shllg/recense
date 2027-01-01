@@ -22,7 +22,9 @@ import {
   MODE_LABELS,
   NEEDS_YOU_FEATURE,
   NEEDS_YOU_OPTIONS,
+  NEEDS_YOU_OPTIONS_FEATURE,
   NEEDS_YOU_PATH,
+  needsYouOptions,
   needsYouQuestionType,
   PublishFile,
   PublishManifest,
@@ -142,22 +144,30 @@ test("yes-no and text omit options and have fixed effective choices", () => {
     for (const options of [[], [csv, json]]) expect(Question.safeParse({ ...question, options }).success).toBe(false);
 });
 
-test("Needs you rows offer Accept and Decline unless they ask for a written answer", () => {
+test("Needs you rows offer their own options, Accept and Decline or a written answer", () => {
   expect(NEEDS_YOU_FEATURE).toBe("needs-you-answers");
   expect(NEEDS_YOU_OPTIONS).toEqual([
     { id: "yes", label: "Accept" },
     { id: "no", label: "Decline" },
   ]);
-  for (const kind of ["decide", "accept", "confirm-drift"] as const) expect(needsYouQuestionType(kind)).toBe("yes-no");
-  expect(needsYouQuestionType("answer")).toBe("text");
+  for (const kind of ["decide", "accept", "confirm-drift"] as const) {
+    expect(needsYouQuestionType({ kind })).toBe("yes-no");
+    expect(needsYouOptions({ kind })).toEqual(NEEDS_YOU_OPTIONS);
+  }
+  expect(NEEDS_YOU_OPTIONS_FEATURE).toBe("needs-you-options");
+  const row = { kind: "decide", options: [csv, json] } as const;
+  expect(needsYouQuestionType(row)).toBe("one");
+  expect(needsYouOptions(row)).toEqual(row.options);
+  expect(needsYouQuestionType({ kind: "answer" })).toBe("text");
+  expect(needsYouOptions({ kind: "answer" })).toEqual([]);
 });
 
 test("only a single yes without a note or dropped choices is a plain Accept", () => {
   const [yes, no] = NEEDS_YOU_OPTIONS;
   const answer = { choices: [yes] };
-  expect(isPlainAccept({ body: "", answer })).toBe(true);
-  expect(isPlainAccept({ body: "", answer: { ...answer, dropped: [] } })).toBe(true);
-  for (const body of [" ", "Keep both columns."]) expect(isPlainAccept({ body, answer })).toBe(false);
+  expect(isPlainAccept({ body: "", answer }, undefined)).toBe(true);
+  expect(isPlainAccept({ body: "", answer: { ...answer, dropped: [] } }, undefined)).toBe(true);
+  for (const body of [" ", "Keep both columns."]) expect(isPlainAccept({ body, answer }, undefined)).toBe(false);
   for (const other of [
     undefined,
     null,
@@ -166,7 +176,20 @@ test("only a single yes without a note or dropped choices is a plain Accept", ()
     { choices: [yes, no] },
     { ...answer, dropped: [no] },
   ])
-    expect(isPlainAccept({ body: "", answer: other })).toBe(false);
+    expect(isPlainAccept({ body: "", answer: other }, undefined)).toBe(false);
+});
+
+test("only the recommendation on an option row can accompany approval, even with an option named yes", () => {
+  const yes = { id: "yes", label: "Keep both" };
+  const options = [yes, { ...csv, recommended: true as const }];
+  const comment = { body: "", answer: { choices: [csv] } };
+  expect(isPlainAccept(comment, options)).toBe(true);
+  expect(isPlainAccept({ ...comment, body: "Wait." }, options)).toBe(false);
+  expect(isPlainAccept({ ...comment, answer: { choices: [csv], dropped: [yes] } }, options)).toBe(false);
+  expect(isPlainAccept(comment, [yes, csv])).toBe(false);
+  const other = { body: "", answer: { choices: [yes] } };
+  expect(isPlainAccept(other, options)).toBe(false);
+  expect(isPlainAccept(other, [yes, csv])).toBe(false);
 });
 
 test("intro and context each use the UTF-8 writeup section limit", () => {
@@ -483,6 +506,8 @@ test("client answer lines preserve labels and dropped choices and bound the one-
   expect(line({ note: "Use XML." })).toBe("None of the options. Note: Use XML.");
   const row = { needsYou: "decide", type: "yes-no", note: "Keep it." };
   expect(line(row)).toBe("Keep it.");
+  expect(line({ ...row, type: "one" })).toBe("None of the options. Note: Keep it.");
+  expect(line({ ...row, type: "text", needsYou: "answer" })).toBe("Keep it.");
   expect(line({ ...row, choices: [NEEDS_YOU_OPTIONS[0]] })).toBe("Accept. Note: Keep it.");
   expect(line({ ...row, dropped: [NEEDS_YOU_OPTIONS[0]] })).toBe(
     "Set aside after the question changed: Accept. Note: Keep it.",

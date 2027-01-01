@@ -129,14 +129,15 @@ known exceptions, not to copy.
      switches revision by itself.
    - Send and Approve are disabled on an older revision ("Revision N is newer. Switch to it to
      send or approve."). On desktop the header's button reads "Approve revision N"; on the phone it
-     reads "Approve". A plain **Accept** on an unchanged Needs you row in the newest revision
-     goes out with approval. It has no note and no choice set aside. Every other unsent comment
-     blocks Approve. A Decline, a note or a written answer needs Send. When only row answers
-     block approval, the reason reads "Send your answers under Needs you first. The agent has to act on them."
+     reads "Approve". On an unchanged Needs you row in the newest revision, a plain
+     **Accept** or the **Recommended** choice goes out with approval. It has no note and
+     no choice set aside. Every other unsent comment blocks Approve. A different pick,
+     a pick on a row without a recommendation, a Decline, a note or a written answer needs Send.
+     When only row answers block approval, the reason reads "Send your answers under Needs you first. The agent has to act on them."
      Choosing **Follow** disables the button and shortcut and closes any approval dialog.
      The reason reads "Send the picks you follow first, or leave them open."
      Open rows and unanswered questions allow approval. The "Approve revision N?" dialog
-     counts open rows and accepted rows going out with the approval. On a pub or review
+     counts open rows and rows whose answers go out with the approval. On a pub or review
      it also says how many questions remain unanswered, if any. An unsent answer to a
      question in the set blocks Approve.
    - On the phone a Send takes two taps: the bar's **Send** opens the "Send feedback" sheet, whose
@@ -404,8 +405,7 @@ included, needs the owner's approval.
   `aria-hidden` unless it carries meaning. An icon-only control is an IconButton whose `label` is
   its accessible name and tooltip (350 ms).
 - The `primary` button is the neutral main action, at most one per bar, card, dialog or sheet.
-  A pressed Accept or Decline in a Needs you row uses the same fill to show the selected
-  choice. It does not count as a main action.
+  A pressed choice in a Needs you row uses the same fill. It does not count as a main action.
   Only Send uses the accent-filled `send` button. The default is `secondary`.
   Quiet actions and Cancel use `ghost`. Approve uses `approve`. Delete, retire and revoke use `danger`.
   A destructive action confirms in a Dialog whose least destructive button has `data-autofocus`.
@@ -521,12 +521,15 @@ States. A part that can be in one of these states shows it:
   to "K of N answered" to "All N answered". The inbox counts open rows. Rows stay in the
   writeup. The Questions tab counts only questions from the file.
   Older rows without questions keep their text and topic link.
-  - Decide, Accept and Confirm drift offer **Accept** and **Decline** with thumbs, then
-    **Comment** for a note with or without a choice. One press saves an unsent answer.
-    Press the other thumb to switch or the same one to clear the choice. A saved note stays.
+  - A Decide row with options shows two to six buttons in order. The recommended button
+    says **Recommended**. Other Decide rows, Accept and Confirm drift offer **Accept** and
+    **Decline** with thumbs. **Comment** adds a note with or without a choice.
+    One press saves an unsent answer. Press another button to switch or the same one
+    to clear the choice. A saved note stays.
     Answer rows offer **Write an answer** and require text. Mark the row's text to leave
     an ordinary comment.
-  - After Send the row shows the answer, the agent's replies and **Change answer**.
+  - After Send the row shows the picked label, **Accepted** or **Declined** for the thumbs,
+    any saved text, the agent's replies and **Change answer**.
     An unchanged row keeps its draft. A changed row shows **Question changed** and lists
     any choices set aside. Drafts on removed rows follow under **No longer asked** with
     **Delete**, even when no rows remain.
@@ -708,8 +711,9 @@ Below 768 px; check at 390×844.
   **Open comments** on the summary reaches the thread actions, including **Delete**.
   Resuming a local note for a removed question opens its **No longer asked** row in the
   summary, where the only action for the note is **Discard**.
-- The Needs you buttons stay in each row at touch size. Notes and written answers open in a
-  bottom sheet. Closing it returns focus to the button that opened it.
+- The Needs you buttons stay in each row at touch size. Short options can share a line.
+  Long labels wrap inside the button and stay visible in full. Notes and written answers open
+  in a bottom sheet. Closing it returns focus to the button that opened it.
 - On the inbox page the view button opens a bottom sheet titled "Switch view", with 44 px view
   choices and an Open items row. Closing returns focus to the view button.
 - Pubs and reviews keep the bottom tabs in view while answering. The order is Writeup,

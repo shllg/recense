@@ -1,4 +1,4 @@
-import { NewInRevisionSection, type PublishManifest } from "@recense/contract";
+import { LIMITS, NewInRevisionSection, type PublishManifest } from "@recense/contract";
 import { escapeReference } from "../escape.ts";
 
 type ManifestIssue = NonNullable<ReturnType<typeof PublishManifest.safeParse>["error"]>["issues"][number];
@@ -19,6 +19,13 @@ function expectedForm(issue: ManifestIssue): string {
     return `${sections.slice(0, -1).join(", ")} or ${sections.at(-1)}`;
   }
   const needsYou = issue.path[0] === "writeup" && issue.path[1] === "needsYou";
+  if (needsYou && issue.path[3] === "options") {
+    if (field === "options") return `2 to ${LIMITS.questionOptions} options`;
+    if (field === "id") return "lowercase letters, digits and -, at most 64";
+    if (field === "label" && issue.code !== "too_big") return "a nonblank one-line label";
+    if (field === "recommended") return "true or omitted";
+    if (typeof field === "number") return "an id, a label and optionally recommended";
+  }
   if (needsYou && typeof issue.path[2] === "number" && field === "kind")
     return "decide, accept, confirm-drift or answer";
   const checked = issue.path[0] === "writeup" && issue.path[1] === "checked";

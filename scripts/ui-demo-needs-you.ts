@@ -2,7 +2,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NeedsYouItem, PublishManifest } from "../packages/contract/src/manifest.ts";
 import { NEEDS_YOU_PATH } from "../packages/contract/src/needs-you.ts";
-import type { QuestionOption } from "../packages/contract/src/questions.ts";
 import type { RevisionView } from "../packages/contract/src/views.ts";
 import type { WaitResult } from "../packages/contract/src/wait.ts";
 import { publishedId } from "./perf/seed.ts";
@@ -170,7 +169,7 @@ export async function seedNeedsYouOptions(
   const folder = join(sealedRoot, "bakery");
   mkdirSync(folder, { mode: 0o700 });
   sealed.git(folder, env, "init", "-q");
-  const needsYou: (NeedsYouItem & { options?: QuestionOption[] })[] = [
+  const needsYou: NeedsYouItem[] = [
     {
       kind: "decide", text: "Should we hold bread for one hour or two?",
       options: [

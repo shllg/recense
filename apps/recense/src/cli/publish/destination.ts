@@ -6,6 +6,7 @@ import {
   isPdfPath,
   KEEP_RETIRED_FEATURE,
   MEDIA_PINS_FEATURE,
+  NEEDS_YOU_OPTIONS_FEATURE,
   NEWS_TARGETS_FEATURE,
   type PublishRequest,
   plural,
@@ -83,6 +84,12 @@ export function publishForDestination(
     const { mediaPins, ...withoutPins } = request;
     destination = withoutPins;
     if (mediaPins.length) warn("pins left out: the recense server needs an update\n");
+  }
+  const rows = request.writeup.needsYou;
+  if (!features.includes(NEEDS_YOU_OPTIONS_FEATURE) && rows?.some((row) => row.options)) {
+    const needsYou = rows.map(({ options: _options, ...row }) => row);
+    destination = { ...destination, writeup: { ...destination.writeup, needsYou } };
+    warn("options on Needs you rows left out: the recense server needs an update\n");
   }
   if (files === request.files) return { request: destination, blobs };
   const referenced = new Set(files.flatMap((file) => [file.oldBlob, file.newBlob, ...diffImageBlobs(file.image)]));

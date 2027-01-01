@@ -183,7 +183,18 @@ publish keeps the same lines, the one exception to writing them fresh. If the li
 `needsYou` is an optional list of `{ "kind": "decide" | "accept" | "confirm-drift" | "answer", "text": "<one line>", "topic": "<slug>" }`.
 Each text is nonblank Markdown, at most 300 characters on one line. The topic is optional and must be declared.
 Use at most 4 items; publish refuses a fifth. `[]` says nothing needs a decision.
-recense turns each item into a question the reviewer answers in the row: Accept or Decline, or text for `answer`.
+A single proposal gets Accept and Decline. An `answer` asks for text.
+For “this or that”, add `options` to a `decide` item. No other kind takes options.
+Give 2 to 6 entries in button order, each with only these fields.
+
+- `id` must be unique in the row and match `^[a-z0-9][a-z0-9-]{0,63}$`.
+- `label` is nonblank plain text on one line, at most 120 characters.
+- Set `"recommended": true` on the outcome to use if the reviewer approves without answering.
+  Omit the field elsewhere. At most one option can have it.
+
+For a reviewer step, list outcomes such as “I ran it” and “Merge without it”. Recommend none.
+Approval alone cannot confirm the step. Keep an open row's text and options unchanged next time.
+
 Use visible text, emphasis, code spans and bare web or mail addresses, and give each item its own text.
 Publish refuses links with a label of their own, lists and raw HTML, among others; put details in the topic.
 Put `<tags>` in backticks, and escape the period after a leading number: `2026\. Keep …`.

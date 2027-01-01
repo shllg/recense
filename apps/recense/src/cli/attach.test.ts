@@ -11,10 +11,12 @@ import {
   FLAGGED_TEXT_SIDE_FEATURE,
   GrantIssued,
   HISTORICAL_ANSWER_CHOICES_FEATURE,
+  ImportBundle,
   InboxList,
   LIMITS,
   NEEDS_YOU_FEATURE,
   NEEDS_YOU_OPTIONS,
+  NEEDS_YOU_OPTIONS_FEATURE,
   NEEDS_YOU_PATH,
   PairingCreated,
   PublishResponse,
@@ -383,7 +385,7 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     const notices = attached.stderr.filter((line) => line.includes("Needs you"));
     expect(notices).toHaveLength(supported ? 0 : 1);
     if (!supported)
-      expect(notices[0]).toContain("5 threads copied as whole-review comments, 2 Accepts on approvals left out.");
+      expect(notices[0]).toContain("5 threads copied as whole-review comments, 2 answers on approvals left out.");
     const copies = requests.mock.calls.filter(([url]) => String(url).endsWith("/import"));
     expect(copies).toHaveLength(2);
     for (const [, init] of copies) {
@@ -472,7 +474,93 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     });
   });
 
-  test("attach reports converted notes and omitted Accepts once when the hub loses its import reply", async () => {
+  test("attach converts only threads that ever offered options on an answers-only hub", async () => {
+    const f = await fixture();
+    const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+    const options = [
+      { id: "two", label: "Two", recommended: true },
+      { id: "yes", label: "Four" },
+    ];
+    manifest.writeup.needsYou = [
+      { kind: "decide", text: "How many trays?", options },
+      { kind: "accept", text: "Keep both shelves?" },
+    ];
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    const { reviewId } = (await f.publish()).result;
+    const local = await f.reviewer();
+    const path = `/reviews/${reviewId}/revisions/1`;
+    const view = RevisionView.parse(await (await local.request(path)).json());
+    const ids = [];
+    for (const row of view.writeup.needsYou ?? []) {
+      const response = await local.request(`/reviews/${reviewId}/threads`, {
+        revision: 1,
+        target: { kind: "question", path: NEEDS_YOU_PATH, questionId: row.question?.id },
+        answer: { choices: [row.options ? "two" : "yes"] },
+        body: "",
+      });
+      expect(response.status).toBe(201);
+      ids.push(ThreadCreated.parse(await response.json()).threadId);
+    }
+    expect((await local.request(`/reviews/${reviewId}/sends`, { revision: 1, kind: "approve" })).status).toBe(201);
+    const wait = await f.command(["wait", reviewId, "--timeout", "1"]);
+    expect(wait.code, wait.text).toBe(0);
+    expect(WaitResult.parse(JSON.parse(wait.stdout.join("")))).toMatchObject({
+      kind: "approve",
+      answers: [
+        { type: "one", choices: [{ id: "two", label: "Two" }], line: "Two." },
+        { type: "yes-no", choices: [NEEDS_YOU_OPTIONS[0]] },
+      ],
+    });
+    expect(
+      (
+        await local.request(`/threads/${ids[0]}/comments`, {
+          revision: 1,
+          body: "Count again.",
+          answer: { choices: ["yes"] },
+        })
+      ).status,
+    ).toBe(201);
+    expect((await local.request(`/reviews/${reviewId}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
+    const sent = await f.command(["wait", reviewId, "--timeout", "1"]);
+    expect(sent.code, sent.text).toBe(0);
+    expect(WaitResult.parse(JSON.parse(sent.stdout.join("")))).toMatchObject({
+      kind: "go",
+      comments: [
+        {
+          answer: { type: "one", choices: [{ id: "yes", label: "Four" }], line: "Four. Note: Count again." },
+        },
+      ],
+    });
+    delete manifest.writeup.needsYou[0].options;
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    expect((await f.publish()).result.revision).toBe(2);
+
+    const fetcher = globalThis.fetch;
+    const requests = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetcher(input, init);
+      if (String(input) !== `${f.hub.url}/api/v1/capabilities`) return response;
+      const caps = Capabilities.parse(await response.json());
+      return Response.json({ ...caps, features: caps.features.filter((name) => name !== NEEDS_YOU_OPTIONS_FEATURE) });
+    });
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    expect(attached.stderr.filter((line) => line.includes("Needs you"))).toEqual([
+      "recense: this hub does not support options on Needs you rows. 1 thread copied as whole-review comments, 1 answer on approvals left out.\n",
+    ]);
+    const imported = requests.mock.calls.find(([url]) => String(url).endsWith("/import"));
+    const bundle = ImportBundle.parse(JSON.parse(String(imported?.[1]?.body)));
+    expect(bundle.revisions).toMatchObject([{ needsYouQuestions: true }, { needsYouQuestions: true }]);
+    expect(bundle.threads).toMatchObject([
+      { target: { kind: "review" } },
+      { target: { kind: "question", path: NEEDS_YOU_PATH } },
+    ]);
+    expect(bundle.comments).toHaveLength(2);
+    expect(bundle.comments[0]).toMatchObject({ answer: { choices: [NEEDS_YOU_OPTIONS[0]] } });
+    expect(bundle.comments[1]?.body).toContain("Reviewer's choice: Four");
+    expect(bundle.comments[1]?.body).toContain("Count again.");
+  });
+
+  test("attach reports converted notes and omitted answers once when the hub loses its import reply", async () => {
     const f = await fixture();
     const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
     manifest.writeup.needsYou = [
@@ -514,7 +602,7 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     expect(imports).toEqual([201, 200]);
     expect(attached.text).toContain("copied 0 reviews, skipped 1.");
     expect(attached.stderr.filter((line) => line.includes("Needs you"))).toEqual([
-      "recense: this hub does not support Needs you answers. 1 thread copied as whole-review comments, 1 Accept on approvals left out.\n",
+      "recense: this hub does not support Needs you answers. 1 thread copied as whole-review comments, 1 answer on approvals left out.\n",
     ]);
     const headers = await hubReviewerHeaders(f);
     const copy = RevisionView.parse(await (await fetch(`${f.hub.url}/api/v1${path}`, { headers })).json());

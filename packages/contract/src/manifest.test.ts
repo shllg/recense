@@ -679,6 +679,36 @@ describe("needsYou", () => {
     expect(WriteupInput.safeParse(full).success).toBe(false);
   });
 
+  const first = { id: "two", label: "Two", recommended: true };
+  const second = { id: "five", label: "Five" };
+  const options = [first, second];
+  test("only a decision accepts a list of options", () => {
+    const row = { ...items[0], options };
+    const publish = (kind: string) =>
+      PublishManifest.safeParse({
+        ...manifest,
+        writeup: { ...manifest.writeup, needsYou: [items[1], { ...row, kind }] },
+      });
+    expect(publish("decide").data?.writeup.needsYou?.[1]).toEqual(row);
+    for (const kind of ["accept", "answer", "confirm-drift"])
+      expect(publish(kind).error?.issues[0]?.path).toEqual(["writeup", "needsYou", 1, "options"]);
+  });
+
+  test("decisions require two to six strict options with distinct ids and at most one recommendation", () => {
+    const six = Array.from({ length: 6 }, (_, i) => ({ id: String(i), label: "x".repeat(120) }));
+    expect(NeedsYouItem.parse({ ...items[0], options: six }).options).toEqual(six);
+    for (const invalid of [
+      [first],
+      [...six, first],
+      [first, { ...second, recommended: true }],
+      [first, { ...second, id: first.id }],
+      [first, { ...second, extra: true }],
+      [first, { ...second, recommended: false }],
+      ...[" ", "Two\nlines", "\ud800", "x".repeat(121)].map((label) => [first, { ...second, label }]),
+    ])
+      expect(NeedsYouItem.safeParse({ ...items[0], options: invalid }).success).toBe(false);
+  });
+
   test("refuses a fifth item with the limit message", () => {
     const result = PublishManifest.safeParse({
       ...manifest,
@@ -697,7 +727,7 @@ describe("needsYou", () => {
     const result = NeedsYouItem.safeParse({ ...items[0], text: `First${breakChar}second` });
     expect(result.success).toBe(false);
     expect(result.error?.issues).toContainEqual(
-      expect.objectContaining({ path: ["text"], message: "needsYou text must be one line" }),
+      expect.objectContaining({ path: ["text"], message: "must be one line" }),
     );
   });
 

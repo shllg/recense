@@ -4309,6 +4309,39 @@ test("a synthetic review of a UI change downloads its browser check as a Ran ite
   expect(images?.map((img) => img.properties.alt)).toEqual(["Before", "After"]);
 });
 
+test("downloads decision options as text after the row", async () => {
+  const block = {
+    id: "needsYou-0123abc0",
+    section: "needsYou",
+    kind: "paragraph" as const,
+    html: "<p>Choose.</p>",
+    text: "Choose.",
+  };
+  const labels = ["<script>alert(1)</script>", "<img onerror=run()>", "[x](javascript:run())", "`code`"];
+  const options = labels.map((label, index) => ({
+    id: String(index),
+    label,
+    ...(index === 0 && { recommended: true as const }),
+  }));
+  const html = await buildWriteupDownload({
+    title: "Tray layout",
+    details,
+    resolveMedia: async () => null,
+    topics: [],
+    writeup: {
+      sections: [{ key: "needsYou", label: "Needs you", topic: null, blocks: [block] }],
+      needsYou: [{ kind: "decide", blockIds: [block.id], options }],
+    },
+  });
+  const nodes = parsed(html);
+  expect(nodes.filter((node) => node.tagName === "li").map((node) => hastText(node))).toEqual([
+    `${labels[0]} (recommended)`,
+    ...labels.slice(1),
+  ]);
+  expect(html.indexOf("Choose.")).toBeLessThan(html.indexOf(" (recommended)"));
+  expect(html).not.toMatch(/<script>|<img onerror|href="javascript:|<code>code/);
+});
+
 test("downloads Needs you with each kind before its blocks and supports missing metadata", async () => {
   const blocks: RenderedBlock[] = [
     "Choose the limit.",

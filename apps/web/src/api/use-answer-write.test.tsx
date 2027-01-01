@@ -138,6 +138,17 @@ test("a row rejects unavailable choices, empty answers and a file target with it
       expect((await result.current.write({ target: rowTarget }, { choices, body: "" })).error).toBeTruthy();
     }
     expect((await result.current.write({ target }, answer)).error).toBeTruthy();
+    const decision = rowView("decide");
+    const row = decision.writeup.needsYou?.[0];
+    if (!row) throw new Error("Missing row");
+    row.options = [
+      { id: "two", label: "Two" },
+      { id: "four", label: "Four" },
+    ];
+    client.setQueryData(key, decision);
+    for (const choices of [["yes"], ["two", "four"]]) {
+      expect((await result.current.write({ target: rowTarget }, { choices, body: "" })).error).toBeTruthy();
+    }
   });
   expect(fetch).not.toHaveBeenCalled();
   client.clear();

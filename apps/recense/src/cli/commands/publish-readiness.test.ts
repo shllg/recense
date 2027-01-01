@@ -521,6 +521,43 @@ test.each([
   expect(f.stderr.join("")).not.toContain("private text");
 });
 
+const ten = { id: "ten", label: "Ten", recommended: true };
+const five = { id: "five", label: "Five" };
+const decision = { kind: "decide", text: "How many trays?", options: [ten, five] };
+test.each([
+  [{ options: [ten] }, "options (2 to 6 options)"],
+  [{ options: Array.from({ length: 7 }, (_, i) => ({ ...five, id: String(i) })) }, "options (2 to 6 options)"],
+  [{ options: [ten, { ...five, recommended: true }] }, "options (at most one recommended option)"],
+  [{ kind: "accept" }, "options (only decide rows take options)"],
+  [{ options: [five, five] }, "options.1.id (duplicate id)"],
+  [{ options: [ten, { ...five, label: "x".repeat(121) }] }, "options.1.label (at most 120 characters)"],
+  [{ options: [ten, { ...five, label: "Two\nlines" }] }, "options.1.label (must be one line)"],
+] as const)("publish names the invalid decision field for %s", async (patch, expected) => {
+  const f = await fixture(false);
+  const input = manifest();
+  const needsYou = [
+    { kind: "answer", text: "Which shelf?" },
+    { ...decision, ...patch },
+  ];
+  await writeFile(f.path, JSON.stringify({ ...input, writeup: { ...input.writeup, needsYou } }));
+  expect(await f.publish()).toBe(1);
+  expect(f.stdout).toEqual([]);
+  expect(f.stderr).toEqual([`recense: invalid publish manifest: writeup.needsYou.1.${expected}\n`]);
+});
+
+test("publish strips options from all decisions once for an older server", async () => {
+  const f = await projectFixture(false);
+  const input = manifest();
+  const needsYou = [decision, { kind: "accept", text: "Use both shelves." }, { ...decision, text: "How many labels?" }];
+  await writeFile(f.path, JSON.stringify({ ...input, writeup: { ...input.writeup, needsYou } }));
+  const request = await f.publish("--manifest", f.path, "--key", "trays");
+  expect(request.writeup.needsYou).toEqual(needsYou.map(({ kind, text }) => ({ kind, text })));
+  expect(f.stderr.filter((line) => line.includes("Needs you"))).toEqual([
+    "options on Needs you rows left out: the recense server needs an update\n",
+  ]);
+  expect(JSON.parse(f.stdout.join(""))).toMatchObject({ revision: 1 });
+});
+
 test("invalid manifest reports three issues and counts the fourth", async () => {
   const f = await fixture();
   await writeFile(

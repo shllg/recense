@@ -82,6 +82,7 @@ const surfaces = [
     self: [
       "packages/contract/src/wait.ts",
       "packages/contract/src/questions.ts",
+      "packages/contract/src/question-options.ts",
       "packages/contract/src/needs-you.ts",
       "apps/recense/src/cli/commands/wait.ts",
       "apps/recense/src/cli/commands/feedback.ts",
@@ -484,14 +485,15 @@ test("the feedback skill handles question answers in the requested mode", () => 
     "Name followed picks in the next writeup or Ask intro.",
     "Act on the reviewer's `note` (the comment body) and the options they selected, read by the labels they saw.",
     "If an option's id and label disagree, confirm the selection in the next round before acting.",
-    "For `one`, `many` or `yes-no`, a note with no choices means none of the options only if `dropped` is empty or absent.",
+    "For file questions (`one`, `many`, `yes-no`), a note with no choices means none of the options only if `dropped` is empty or absent.",
     "With `questionChanged: true`, the question changed or went away after the reviewer answered.",
     "If the question changed or a choice was dropped, confirm the answer in the next round before acting on it.",
-    "`yes` (Accept): go ahead as proposed. `no` (Decline): do not, and follow the `note`.",
-    "On a row, a note alone is a comment, not a decision. An `answer` row has only the `note`.",
-    "An `approve` may list `answers`: rows accepted with the approval. They take no reply.",
+    "On `one`, the pick decides and a note alone means none of the options if nothing was set aside.",
+    "On `yes-no` rows, `yes` accepts the proposal, `no` declines it (follow the note) and a note alone is a comment.",
+    "An `answer` row has only a note.",
+    "`approve` may list `answers`. Send no reply. For open rows with options, use the recommendation if any.",
     "drop settled rows from `needsYou` and put each outcome in `decisions`.",
-    "Keep an open row's text word for word, or its unsent answer is set aside.",
+    "Keep open rows' text and options unchanged to preserve drafts.",
     "Each `go` sent before retirement arrives first, then the wait returns `closed` with reason `retired`.",
     "Publish follow-up rounds with `--keep-retired` and handle its refusals as asks.md shows.",
     "Never drop the flag unless the user asks.",
@@ -1244,9 +1246,14 @@ test("review guidance writes a decision brief with no verdict", () => {
     "Decide (`decide`)",
     "Accept (`accept`)",
     "Confirm drift (`confirm-drift`)",
-    "Answer (`answer`): a question the work waits on that accept or decline cannot settle.",
-    "make each of the three one proposal that stands alone",
-    "carry a row that is still open over word for word",
+    "Answer (`answer`): a question the reviewer needs to answer in writing.",
+    "Write a single proposal as a sentence the reviewer can Accept or Decline.",
+    "write a `decide` question and list its `options`",
+    "Give 2 to 6 options",
+    "at most 120 characters",
+    "Mark at most one.",
+    "Recommend neither. Approval alone cannot tell you that someone ran a command.",
+    "Keep each open row's text and options unchanged",
     "Name the topic slug",
     "Use `[]`",
     "with `decisions: null`, leave it out",
@@ -1254,7 +1261,7 @@ test("review guidance writes a decision brief with no verdict", () => {
     expect(needsYou).toContain(rule);
   expect(text.replace(/\s+/g, " ")).toContain("With `decisions: null`, leave `needsYou` out.");
   expect(text.replace(/\s+/g, " ")).toContain(
-    "Write a `decide`, `accept` or `confirm-drift` item as one proposal, never as a choice between two.",
+    "For “this or that”, use `decide` with `options`, 2 to 6 buttons in order.",
   );
   expect(decisions).toContain('"Chose X over Y because Z. Would change if W."');
   expect(decisions).toContain("**Trail:**");

@@ -9,8 +9,9 @@ import {
   IMAGE_EXTENSIONS,
   isPdfPath,
   MEDIA_EXTENSIONS,
+  manifestFields,
   mediaExtension,
-  PublishManifest,
+  validateNeedsYouTopics,
   validateNewInRevisionTargets,
   validateQuestionFileCount,
   validateQuestionFilePath,
@@ -84,16 +85,16 @@ export const PublishFile = z
 export type PublishFile = z.infer<typeof PublishFile>;
 export const PublishRequest = z
   .object({
-    tags: PublishManifest.shape.tags,
+    tags: manifestFields.tags,
     reviewId: z.uuid().optional(),
     keepRetired: z.literal(true).optional(),
     reviewKey: Sha256,
     repo: z.object({ key: Sha256, name: z.string().min(1).max(LIMITS.titleChars) }).nullable(),
     branch: z.string().min(1).max(LIMITS.pathChars).nullable(),
-    title: PublishManifest.shape.title,
-    base: PublishManifest.shape.base.unwrap().nullable(),
-    head: PublishManifest.shape.head.unwrap().nullable(),
-    main: PublishManifest.shape.main,
+    title: manifestFields.title,
+    base: manifestFields.base.unwrap().nullable(),
+    head: manifestFields.head.unwrap().nullable(),
+    main: manifestFields.main,
     topics: z.array(TopicMeta).max(LIMITS.topicsPerReview + 1),
     writeup: WriteupInput,
     mediaPins: z.array(MediaPinsEntry).max(LIMITS.mediaPerRevision).optional(),
@@ -239,12 +240,6 @@ export const PublishRequest = z
     for (const slug of Object.keys(request.writeup.topics))
       if (!topics.has(slug)) issue("writeup topic is not declared");
     validateNewInRevisionTargets(request.writeup.newInRevision, request.files, topics, ctx);
-    for (const [index, item] of (request.writeup.needsYou ?? []).entries())
-      if (item.topic !== undefined && !topics.has(item.topic))
-        ctx.addIssue({
-          code: "custom",
-          path: ["writeup", "needsYou", index, "topic"],
-          message: "needsYou topic is not declared",
-        });
+    validateNeedsYouTopics(request.writeup.needsYou, topics, ctx);
   });
 export type PublishRequest = z.infer<typeof PublishRequest>;

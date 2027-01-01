@@ -678,8 +678,8 @@ export function SendBar({
             )}
             {acceptedRows > 0 && (
               <span className="mt-2 block">
-                Your {acceptedRows} accepted {plural(acceptedRows, "row")} {acceptedRows === 1 ? "goes" : "go"} out with
-                the approval.
+                Your {plural(acceptedRows, "answer")} to {acceptedRows} {plural(acceptedRows, "row")}{" "}
+                {acceptedRows === 1 ? "goes" : "go"} out with the approval.
               </span>
             )}
           </>

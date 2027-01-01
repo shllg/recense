@@ -2,7 +2,6 @@ import {
   ImportBundle,
   importRowCount,
   isPdfPath,
-  isPlainAccept,
   LIMITS,
   MEDIA_PINS_FEATURE,
   NEEDS_YOU_PATH,
@@ -318,6 +317,7 @@ export async function snapshot(
   hubHasSecondOpinion = false,
   hubHasPicks = false,
   hubHasNeedsYou = false,
+  hubHasNeedsYouOptions = false,
   checkWriteups?: (bundle: ImportBundle) => ReturnType<typeof checkBundleWriteups>,
 ) {
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
@@ -463,12 +463,15 @@ export async function snapshot(
   // Only the copy changes. An old hub cannot represent row answers or comments bound to approvals.
   const convert = new Map<string, string>();
   const writtenAnswers = new Set<string>();
-  if (!hubHasNeedsYou) {
+  if (!hubHasNeedsYou || !hubHasNeedsYouOptions) {
+    // A thread spans revisions. Even one option list makes that row incompatible with a yes-no hub.
+    const optionRows = new Set(rowQuestions.filter((row) => row.type === "one").map((row) => row.id));
     // The same thread can switch between a choice and a written answer across revisions.
     for (const row of rowQuestions) if (row.type === "text") writtenAnswers.add(row.fingerprint);
     const prompts = new Map(rowQuestions.map((row) => [`${row.revisionId}:${row.id}`, row.text]));
     for (const thread of threadRows) {
       if (thread.target.kind !== "question" || thread.target.path !== NEEDS_YOU_PATH) continue;
+      if (hubHasNeedsYou && !optionRows.has(thread.target.questionId)) continue;
       const text = prompts.get(`${thread.createdRevisionId}:${thread.target.questionId}`);
       if (!text) throw new CliError("Missing question for stored answer");
       convert.set(thread.id, text);
@@ -476,12 +479,13 @@ export async function snapshot(
   }
   const approvals = new Set(sendRows.filter((send) => send.kind === "approve").map((send) => send.id));
   const kept = new Set<string>();
-  let omittedAccepts = 0;
+  let omittedAnswers = 0;
   const copiedComments: ImportBundle["comments"] = [];
   for (const row of commentRows) {
     const prompt = convert.get(row.threadId);
-    if (prompt && row.sendId && approvals.has(row.sendId) && isPlainAccept(row)) {
-      omittedAccepts++;
+    // Approve has already checked the choice against that revision's recommendation.
+    if (prompt && row.sendId && approvals.has(row.sendId)) {
+      omittedAnswers++;
       continue;
     }
     if (prompt) kept.add(row.threadId);
@@ -583,5 +587,5 @@ export async function snapshot(
   const unsupported = await checkWriteups?.(prepared.bundle);
   if (unsupported) return unsupported;
   if (!resend) await q.update(reviews).set({ movedToUrl }).where(where);
-  return { kind: "bundle" as const, resend, convertedThreads: kept.size, omittedAccepts, ...prepared };
+  return { kind: "bundle" as const, resend, convertedThreads: kept.size, omittedAnswers, ...prepared };
 }
