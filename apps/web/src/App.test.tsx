@@ -5256,6 +5256,7 @@ function openAsk(
   tab = "",
   prepare?: (fixture: ReturnType<typeof askFixture>) => void,
   kind: "ask" | "review" | "publish" = "ask",
+  resources?: RevisionView["resources"],
 ) {
   width = size;
   vi.stubGlobal("innerWidth", size);
@@ -5270,6 +5271,7 @@ function openAsk(
   const doc = planDoc();
   openingRevision((seq) => ({
     ...fixture.view(seq),
+    resources,
     ...(kind === "review" ? { writeupEmpty: false } : { writeup: { sections: [] } }),
     ...(kind !== "ask" && { docs: revision.docs, files: kind === "publish" ? [doc] : [doc, ...revision.files] }),
   }));
@@ -6683,6 +6685,24 @@ test.each([
   expect(history.location.search).toContain("tab=questions");
 });
 
+test("Show keeps the current question in Split at tab=diff when a doc is added", async () => {
+  layoutStore.update({ pane: { desktop: "split", tablet: "tabs" } });
+  newest = 2;
+  review = { ...item, kind: "review", unsentCount: 0, openQuestions: 5 };
+  const ask = { questionSet: askFixture().set, writeup: { sections: [] }, files: revision.files };
+  openingRevision({ ...ask, base: "a".repeat(40), docs: revision.docs, files: [planDoc(), ...ask.files] }, ask);
+  const { history } = mount(`/r/${id}?rev=1&tab=diff`);
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  expect(screen.getByTestId("reading-pane").contains(await askCard(2))).toBe(true);
+  expect(history.location.search).toContain("tab=diff");
+  fireEvent.click(askButton("Show"));
+  await screen.findByRole("button", { name: "Revision 2 of 2" });
+  await screen.findByRole("tab", { name: /^Docs/ });
+  expect(itemTabs().current().textContent).toContain("Questions");
+  expect((await askCard(2)).textContent).toContain("What comes first?");
+  expect(history.location.search).toContain("tab=questions");
+});
+
 test("Show keeps Diff open on an Ask", async () => {
   newest = 2;
   review = { ...item, kind: "ask", unsentCount: 0 };
@@ -6769,6 +6789,81 @@ test.each(["publish", "ask"] as const)(
     expect(within(remaining).getByRole("heading").textContent).toBe("Water now?");
   },
 );
+
+async function questionHeading() {
+  const region = await screen.findByRole("region", { name: /^Question (\d+ of \d+|summary)$/ });
+  return within(region).getByRole("heading", { level: 2 }).textContent;
+}
+
+async function sendCardAnswer(from: "Docs" | "Comments" | "Questions") {
+  await waitFor(() => expect(askButton("Send 1 answer").disabled).toBe(false));
+  if (from !== "Questions") {
+    const name = new RegExp(`^${from}`);
+    fireEvent.click(itemTabs().get(name));
+    await screen.findByRole("tab", { name, selected: true });
+  }
+  fireEvent.click(askButton("Send 1 answer"));
+  await sentToast();
+  await waitFor(() => {
+    expect(cachedAsk()?.threads[0]?.comments.at(-1)?.sent).toBe(true);
+    expect(client.isFetching({ queryKey: askRevisionKey })).toBe(0);
+  });
+  if (from !== "Questions") fireEvent.click(itemTabs().get(/^Questions/));
+}
+
+for (const kind of ["ask", "publish"] as const) {
+  const openQuestions = (prepare: (fixture: ReturnType<typeof askFixture>) => void) =>
+    openAsk(1280, "?tab=questions", prepare, kind, kind === "ask" ? askResources : undefined);
+
+  test(`Questions skips a many answer sent from Docs (${kind})`, async () => {
+    openQuestions(({ set }) => {
+      set.questions = set.questions.filter((q) => q.type === "many" || q.id === "water");
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Soil" }));
+    await sendCardAnswer("Docs");
+    expect(await questionHeading()).toBe("Water now?");
+  });
+
+  test(`Questions skips a text answer sent from Comments (${kind})`, async () => {
+    openQuestions(({ set }) => {
+      set.questions = set.questions.filter((q) => q.type === "text");
+    });
+    const note = await screen.findByRole("textbox", { name: "Note" });
+    fireEvent.change(note, { target: { value: "After rain" } });
+    fireEvent.click(askButton("Save note"));
+    await sendCardAnswer("Comments");
+    expect(await questionHeading()).toBe("No open questions.");
+  });
+
+  test.each(["Docs", "Questions"] as const)(
+    `Questions skips a reopened answer sent from %s (${kind})`,
+    async (from) => {
+      openQuestions(onlyManyWithAnswer);
+      await sendCardAnswer("Questions");
+      fireEvent.click(itemTabs().get(/^Comments/));
+      fireEvent.click(await screen.findByRole("button", { name: "Answer on the card" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Soil" }));
+      await sendCardAnswer(from);
+      expect(await questionHeading()).toBe("No open questions.");
+    },
+  );
+
+  test(`Questions skips a remembered card already answered on an older revision (${kind})`, async () => {
+    newest = 2;
+    openQuestions((fixture) => {
+      twoQuestions(fixture);
+      const previous = structuredClone(fixture.set);
+      for (const q of previous.questions) if (q.id === "start") q.open = false;
+      fixture.older.set(1, previous);
+      fixture.threads.push(questionThread("start", true));
+      for (const q of fixture.set.questions) if (q.id === "start") q.prompt = "Start planting today?";
+    });
+    await screen.findByRole("heading", { name: "Start planting today?" });
+    await chooseRevision(1);
+    await screen.findByRole("button", { name: "Revision 1, 2 is newer" });
+    expect(await questionHeading()).toBe("Water now?");
+  });
+}
 
 test("resuming a local note for a dropped question offers only Discard in the summary", async () => {
   const key = draftKey(id, { kind: "question", path: "round.json", questionId: "removed" });

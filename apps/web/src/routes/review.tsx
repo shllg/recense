@@ -170,6 +170,8 @@ function LoadedReview({
   const requested = selection?.seq === seq ? selection : undefined;
   const tabs = useReviewTab(revision, draft.resumed, search, diffFiles, layout, paneMode, !!requested);
   const { tab, hasDiff, hasDocs, hasWriteup, readingTab, ask, questionsTab, openQuestions } = tabs;
+  const showQuestions = (ask || openQuestions !== undefined) && readingTab === questionsTab;
+  const questionsVisible = showQuestions && (paneMode === "split" || tab !== "diff");
   // Keep the request through the jump, but Back must not revive a discarded note's tab.
   if (selection && selection.from !== from && (!requested || tab !== questionsTab)) select(undefined);
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
@@ -182,7 +184,7 @@ function LoadedReview({
   const setRevision = (rev: number) => {
     void navigate({
       state: keepItemsOrigin,
-      search: { ...leaveReviewSpot(search), tab: ask && tab === "writeup" ? "questions" : tab, rev },
+      search: { ...leaveReviewSpot(search), tab: questionsVisible ? "questions" : tab, rev },
     });
   };
   const navigation = useReadingIntent({
@@ -305,7 +307,6 @@ function LoadedReview({
   const reviewProps = { review, revision, layout } as const;
   const paneProps = { ...reviewProps, revision: visible, address, tabs, paneMode, readingId, draft, onViewed };
   const closeQuestions = useRef<HTMLAnchorElement>(null);
-  const showQuestions = (ask || openQuestions !== undefined) && readingTab === questionsTab;
   const { resumed } = draft;
   const removedRowNote =
     resumed?.target?.kind === "question" && resumed.target.path === NEEDS_YOU_PATH
@@ -349,7 +350,7 @@ function LoadedReview({
         close,
         selection: requested,
         onResumed: revision.questionSet ? () => select(undefined) : undefined,
-        visible: paneMode === "split" || tab !== "diff" || !hasDiff,
+        visible: questionsVisible,
         onRevisionChange: setRevision,
         onShowDrafts: showDrafts,
       }}
