@@ -32,6 +32,8 @@
       "Read(~/.config/rclone/**)",
       "Read(~/.local/share/keyrings/**)",
       "Read(~/.config/op/**)",
+      "Read(~/.local/state/recense-gemini/**)",
+      "Read(~/.gemini/**)",
       "mcp__github" 
     ]
   },

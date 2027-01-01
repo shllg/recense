@@ -259,8 +259,8 @@ test("the run scope identifies a host and known pid namespace", () => {
   assert.match(runScope("test-host", null) ?? "", /^[0-9a-f]{12}$/);
 });
 
-test("the harness contains every test directly under scripts and bin/lib/wt exactly once", () => {
-  const all = ["scripts", "bin/lib/wt"].flatMap((dir) =>
+test("the harness contains every test directly under scripts, bin/lib/wt and bin/lib/gemini exactly once", () => {
+  const all = ["scripts", "bin/lib/wt", "bin/lib/gemini"].flatMap((dir) =>
     readdirSync(new URL(`../${dir}/`, import.meta.url), { withFileTypes: true })
       .filter((entry) => entry.isFile() && entry.name.endsWith(".test.ts")).map(({ name }) => `${dir}/${name}`));
   assert.deepEqual([...harnessFiles].sort(), all.sort());

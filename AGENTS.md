@@ -34,10 +34,10 @@ the plan; do not invent work.
   bridge imports contract values only from the zod-free entry, `@recense/contract/rules`.
 - `packages/core`: pure logic (Markdown to safe blocks, block ids, placing comments, topics). No
   Node-only and no browser-only API; WebCrypto is fine.
-- `bin/`: `bin/wt`, the worktree and pull-request lifecycle CLI (node only, no dependencies, tests
-  in `bin/lib/wt/`), and `.claude/skills/e-*`, its skills. `bin/findings` records, lists and settles
-  local findings, runs the groom walk and spawns a fixer. Tests may borrow packages/core's installed
-  Markdown parser; bin/wt and bin/findings stay dependency-free.
+- `bin/`: `bin/wt`, the worktree and pull-request lifecycle CLI (tests in `bin/lib/wt/`), and
+  `.claude/skills/e-*`, its skills. `bin/findings` records, lists and settles local findings, runs
+  the groom walk and spawns a fixer. `bin/gemini-review` runs a sandboxed Gemini review. `bin/` has
+  no dependencies; tests may borrow packages/core's Markdown parser.
 - `plugin/`: the Claude Code plugin. `plugin/skills/` holds the review skills, their only copy;
   `plugin/` holds nothing else but `.claude-plugin/plugin.json`. `docs/api.md`: the v1 contract.
   `sync/`: surfaces shared with hunk-review-skill, and synthetic fixtures.
@@ -56,9 +56,9 @@ the plan; do not invent work.
 - `pnpm test`: Vitest (Node for packages and CLI, happy-dom for the web app), with temporary state.
   Local Vitest and harness runs use a quarter of the CPU cores, so three gates fit at once;
   `RECENSE_TEST_WORKERS` (`3` or `40%`) changes it. CI (the CI variable set) keeps the defaults.
-- `pnpm bench`: non-gating measurements with temporary state; prints JSON lines, with no timing assertions.
+- `pnpm bench`: measurements with temporary state, as JSON lines; never gates.
 - `pnpm perf`: sealed browser measurements and a history report in `.wt/perf/`; timings never gate.
-- `pnpm test:media-seek` builds, then presses a recording's time bar in a sealed headless browser (writeup, pub, phone touch). It needs ffmpeg. No gate or CI runs it.
+- `pnpm test:media-seek` builds, then presses a recording's time bar in a sealed headless browser (writeup, pub, phone touch). Needs ffmpeg; no gate or CI runs it.
 - `pnpm build`: builds the web app, then bundles the CLI and copies the web build into its dist.
 
 ## Non-negotiables
@@ -160,14 +160,15 @@ Each line prevents a real failure. "Before you touch" names the rule file with t
   Report that the fallback ran and why.
 - **Before "done":** `recense-review-manager` (Opus) runs every review and picks: `recense-reviewer`
   (Sonnet) and a fresh read-only Codex review through `codex-agent` always; for a whole change
-  `recense-opus-reviewer` (Opus), and `recense-performance-reviewer` (Opus) when it touches the
-  database, server, core, web app or CLI code that reads diffs; `recense-security-reviewer` (Opus)
-  when the change touches auth, tokens, pairing or attach, owner isolation, rendering of agent
-  content, the content frames, hand-off, wait, take or claim, the MCP endpoint, CLI file or git
-  access, a hook or rule (`.claude/hooks/`, `.codex/`, CI, `.box.conf`, `bin/box`), a skill an agent
-  follows from a link (`docs/skills/`), the review guide (`.recense/review.md`) or dependencies;
-  `recense-react-reviewer` (Sonnet) when `apps/web/src` changed; `recense-architecture-reviewer`
-  (Opus) when the structure moves. Rounds: `.claude/rules/review-rounds.md`.
+  `recense-opus-reviewer` (Opus), `bin/gemini-review` where set up, and
+  `recense-performance-reviewer` (Opus) when it touches the database, server, core, web app or CLI
+  code that reads diffs; `recense-security-reviewer` (Opus) when the change touches auth, tokens,
+  pairing or attach, owner isolation, rendering of agent content, the content frames, hand-off,
+  wait, take or claim, the MCP endpoint, CLI file or git access, a hook or rule (`.claude/hooks/`,
+  `.codex/`, CI, `.box.conf`, `bin/box`), a skill an agent follows from a link (`docs/skills/`), the
+  review guide (`.recense/review.md`) or dependencies; `recense-react-reviewer` (Sonnet) when
+  `apps/web/src` changed; `recense-architecture-reviewer` (Opus) when the structure moves. Rounds:
+  `.claude/rules/review-rounds.md`.
 - Every sub-agent dispatch names its model. `.claude/hooks/enforce-subagent-model.sh` blocks a
   mismatch.
 - The owner approves each new dependency.
