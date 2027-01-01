@@ -316,7 +316,7 @@ function stageFile(directory: string, id: string, content: string | Buffer, temp
   return temp;
 }
 
-export function replaceFile(directory: string, name: string, content: string | Buffer): void {
+function replaceFile(directory: string, name: string, content: string): void {
   const temps = new Set<string>();
   try {
     const temp = stageFile(directory, name, content, temps);

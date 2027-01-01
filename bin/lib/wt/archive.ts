@@ -1,8 +1,6 @@
-import { lstatSync, mkdirSync, renameSync } from "node:fs";
-import { join, parse } from "node:path";
-import { replaceFile } from "./findings.ts";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Repo } from "./repo.ts";
-import { worktreeDirName } from "./setup.ts";
 import { branchName, readFileBytes, WtError } from "./validate.ts";
 
 const FILES = ["issue.md", "bundle.json", "review-log.md", "review-findings.json", "decisions.md", "bundle-reason.md"];
@@ -27,7 +25,7 @@ function archiveFolder(repo: Repo, branch: string): string {
     failed("the review folder", "invalid branch name");
   }
   let folder = repo.mainRoot;
-  for (const part of [".wt", "ledger", "archive", worktreeDirName(branch)]) {
+  for (const part of [".wt", "ledger", "archive", branch.replaceAll("/", "%2F")]) {
     folder = join(folder, part);
     try {
       mkdirSync(folder, { mode: 0o700 });
@@ -40,22 +38,57 @@ function archiveFolder(repo: Repo, branch: string): string {
   return folder;
 }
 
-function save(folder: string, file: string, bytes: Buffer): void {
-  const target = join(folder, file);
-  const entry = lstatSync(target, { throwIfNoEntry: false });
-  if (entry) {
-    if (!entry.isFile()) failed(file, "archive target is not a regular file");
-    if (entry.size === bytes.length && readFileBytes(target, MAX_BYTES).equals(bytes)) return;
-    // A branch name can be reused. Keep every earlier version, even across a cleanup retry.
-    const { name, ext } = parse(file);
-    for (let n = 1; ; n++) {
-      const previous = join(folder, `${name}.${n}${ext}`);
-      if (lstatSync(previous, { throwIfNoEntry: false })) continue;
-      renameSync(target, previous);
-      break;
-    }
+function highestRun(folder: string): bigint {
+  let highest = 0n;
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (!/^run-[1-9]\d*$/.test(entry.name)) continue;
+    if (!entry.isDirectory()) failed(entry.name, "not a real folder");
+    const number = BigInt(entry.name.slice(4));
+    if (number > highest) highest = number;
   }
-  replaceFile(folder, file, bytes);
+  return highest;
+}
+
+function sameRun(run: string, files: Map<string, Buffer>): boolean {
+  const names = readdirSync(run);
+  let same = names.length === files.size;
+  for (const name of names) {
+    const path = join(run, name);
+    const entry = lstatSync(path);
+    const bytes = files.get(name);
+    // Check every entry even after a mismatch. Only report names from the allowlist.
+    if (!entry.isFile()) failed(bytes ? name : "an archived entry", "not a regular file");
+    same &&= bytes !== undefined && entry.size === bytes.length && readFileBytes(path, bytes.length).equals(bytes);
+  }
+  return same;
+}
+
+function saveRun(folder: string, files: Map<string, Buffer>): string {
+  const highest = highestRun(folder);
+  if (highest > 0n) {
+    const latest = join(folder, `run-${highest}`);
+    if (sameRun(latest, files)) return latest;
+  }
+
+  const run = join(folder, `run-${highest + 1n}`);
+  const temp = mkdtempSync(join(folder, ".run-"));
+  let writing: string | undefined;
+  try {
+    for (const [name, bytes] of files) {
+      writing = name;
+      writeFileSync(join(temp, name), bytes, { flag: "wx", mode: 0o600, flush: true });
+    }
+    writing = undefined;
+    renameSync(temp, run);
+    return run;
+  } catch (e) {
+    try {
+      rmSync(temp, { recursive: true, force: true });
+    } catch {
+      // Keep the original write or rename failure.
+    }
+    failed(writing ?? "the review record", (e as NodeJS.ErrnoException).code ?? "could not save run");
+  }
 }
 
 /** Only the named files can leave a worktree. An empty record needs no archive at all. */
@@ -67,7 +100,7 @@ export function archiveReview(repo: Repo, worktree: string, branch: string): str
     process.stderr.write("note: skipped the worktree's .wt because it is not a real folder.\n");
     return null;
   }
-  let folder: string | null = null;
+  const files = new Map<string, Buffer>();
   for (const name of FILES) {
     const path = join(source, name);
     const entry = inspect(path, name);
@@ -77,19 +110,18 @@ export function archiveReview(repo: Repo, worktree: string, branch: string): str
       continue;
     }
     if (entry.size > MAX_BYTES) failed(name, "larger than 16 MiB");
-    let bytes: Buffer;
     try {
-      bytes = readFileBytes(path, MAX_BYTES);
+      // readFileBytes allocates its limit. Keep only the space needed by each source file.
+      files.set(name, readFileBytes(path, entry.size));
     } catch (e) {
       failed(name, (e as NodeJS.ErrnoException).code ?? "expected a regular file of at most 16 MiB");
     }
-    folder ??= archiveFolder(repo, branch);
-    try {
-      save(folder, name, bytes);
-    } catch (e) {
-      if (e instanceof WtError) throw e;
-      failed(name, (e as NodeJS.ErrnoException).code ?? "could not save file");
-    }
   }
-  return folder;
+  if (files.size === 0) return null;
+  try {
+    return saveRun(archiveFolder(repo, branch), files);
+  } catch (e) {
+    if (e instanceof WtError) throw e;
+    failed("the review record", (e as NodeJS.ErrnoException).code ?? "could not save run");
+  }
 }
