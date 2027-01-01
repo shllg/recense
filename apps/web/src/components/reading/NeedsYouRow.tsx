@@ -5,8 +5,8 @@ import {
   type QuestionOption,
   type ThreadView,
 } from "@recense/contract";
-import { MessageSquare, Pencil, ThumbsDown, ThumbsUp } from "lucide-react";
-import { use, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Check, MessageSquare, Pencil, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Fragment, use, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AnswerControls, type AnswerEdit, useAnswerProblem, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
 import { clearDraft, draftKey, hasDraft, loadDraft, subscribeDrafts } from "../../lib/drafts.ts";
@@ -21,6 +21,7 @@ import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { ThreadStateBadge } from "../status/ThreadStateBadge.tsx";
 import { Composer, canRestoreInlineFocus } from "../threads/Composer.tsx";
 import { Button } from "../ui/Button.tsx";
+import { Icon } from "../ui/Icon.tsx";
 import { cn } from "../ui/utils.ts";
 
 type RowProps = {
@@ -61,7 +62,17 @@ function AnswerWords({ comment }: { comment: ThreadView["comments"][number] }) {
 
 function SetAside({ comment }: { comment: ThreadView["comments"][number] }) {
   const dropped = comment.answer?.dropped;
-  return dropped?.length ? <p className="m-0 text-fg-2">Set aside: {dropped.map((c) => c.label).join(", ")}</p> : null;
+  return dropped?.length ? (
+    <p className="m-0 text-fg-2">
+      Set aside:{" "}
+      {dropped.map((c, i) => (
+        <Fragment key={c.id}>
+          {i > 0 && ", "}
+          <bdi>{c.label}</bdi>
+        </Fragment>
+      ))}
+    </p>
+  ) : null;
 }
 
 export function NeedsYouRow({ reviewId, revision, id, open, kind, options, blockIds, thread }: RowProps) {
@@ -155,7 +166,8 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, options, block
                 variant={pressed ? "primary" : "secondary"}
                 className={cn(
                   inLine,
-                  options && "h-auto min-h-8 max-w-full min-w-(--touch-min) flex-wrap gap-y-1 py-1.5 whitespace-normal",
+                  options &&
+                    "relative h-auto min-h-8 max-w-full min-w-(--touch-min) flex-wrap justify-start gap-y-1 py-1.5 text-start whitespace-normal",
                 )}
                 aria-pressed={pressed}
                 aria-describedby={describedBy}
@@ -168,7 +180,15 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, options, block
                 }}
               >
                 {options ? <bdi className="min-w-0 wrap-anywhere">{label}</bdi> : label}
-                {recommended && <small className="text-12">Recommended</small>}
+                {recommended && (
+                  <small className={cn("text-12 font-normal", !pressed && "text-fg-2")}>Recommended</small>
+                )}
+                {/* On the corner, so that a pick moves no button to another line. */}
+                {options && pressed && (
+                  <span className="absolute -top-1.5 -right-1.5 flex rounded-full border border-surface bg-inverse p-px text-fg-inverse">
+                    <Icon icon={Check} size={12} />
+                  </span>
+                )}
               </Button>
             );
           })}
