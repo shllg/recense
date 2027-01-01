@@ -329,6 +329,24 @@ test("moving a line three lines down dedupes and leaves the original record unch
   assert.deepEqual(readFileSync(stored(id)), before);
 });
 
+test("a different bug on a fixed bug's line needs a rule to get a new open item", async () => {
+  const { id } = addFinding(repo, input());
+  resolveFinding(repo, id, { fixed: gitIn(fx.main, "rev-parse", "HEAD") });
+  assert.equal(showFinding(repo, id).state, "fixed");
+  const before = readFileSync(stored(id));
+  const other = input({ title: "Keep keyboard focus", detail: "Switching documents loses focus." });
+  const duplicate = await cli("add", "--file", inputFile(other));
+  assert.deepEqual(duplicate, { code: 3, stdout: `${id}\n`, stderr: "" });
+  assert.deepEqual(readFileSync(stored(id)), before);
+  assert.deepEqual(readdirSync(findingsDir(repo)), [`${id}.json`]);
+
+  const added = await cli("add", "--file", inputFile({ ...other, rule: "keyboard-focus" }));
+  assert.equal(added.code, 0, added.stderr);
+  const next = added.stdout.trim();
+  assert.notEqual(next, id);
+  assert.equal(showFinding(repo, next).state, "open");
+});
+
 test("simultaneous child-process adds leave one record and return 0 and 3", async () => {
   const file = inputFile();
   const results = await Promise.all([cli("add", "--file", file), cli("add", "--file", file)]);

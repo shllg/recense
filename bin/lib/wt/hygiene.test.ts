@@ -202,10 +202,11 @@ function skillStep(name: string, step: number): string {
   return skill.slice(start, end).replace(/\s+/g, " ");
 }
 
-test("e-work records follow-ups in the ledger before closing and counts duplicate adds", () => {
+test("e-work records follow-ups in the ledger and checks duplicate adds before repeating", () => {
   const step = skillStep("e-work", 4);
   assert.match(step, /Record every follow-up in the ledger/);
-  assert.match(step, /`set -o pipefail; [^`]*bin\/findings list --kind follow-up\b[^`]*\| jq\b/);
+  const lookup = step.match(/ 1\. .*?(?= 2\. )/)?.[0] ?? "";
+  assert.match(lookup, /`set -o pipefail; [^`]*bin\/findings list --kind follow-up\b[^`]*\| jq\b[^`]*\bdetail\b/);
   const repeat = step.match(/ 2\. .*?(?= 3\. )/)?.[0];
   assert.ok(repeat, "missing follow-up repeat instruction");
   assert.match(repeat, /earlier item says the same[^.]*run `<main>\/bin\/findings repeat <id>`/);
@@ -213,7 +214,14 @@ test("e-work records follow-ups in the ledger before closing and counts duplicat
   const add = step.match(/bin\/findings add --file .*?(?= 4\. )/)?.[0];
   assert.ok(add, "missing follow-up add instruction");
   assert.match(add, /`kind` `"follow-up"`/);
-  assert.match(add, /Exit 3\b[^.]*run `repeat`/);
+  assert.match(add, /Exit 3 stored nothing[^.]*prints the id\b/);
+  const show = add.indexOf("`<main>/bin/findings show <id>` first");
+  assert.ok(show > add.indexOf("Exit 3") && show < add.indexOf("repeat"));
+  assert.match(add, /it is the same one[^.]*run `repeat`/);
+  assert.match(add, /it is a different one[^.]*add yours again/);
+  assert.match(add, /bug, defect or security problem[^.]*came back[^.]*`fixed` or `stale`[^.]*add yours again/);
+  assert.match(add, /follow-up[^.]*more specific title/);
+  assert.match(add, /anything else[^.]*`rule`/);
 });
 
 test("e-work lists exactly the severity and size choices accepted by the registry", () => {
