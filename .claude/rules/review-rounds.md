@@ -53,8 +53,8 @@ It has a fresh Codex thread try to refute the finding. Only a confirmed false po
 - The orchestrator fixes the manager's `fix` list in one batch, routing its `ui` fixes to
   `recense-ui-finisher` and `code` fixes to Codex, checking each finisher pass as `/e-work` step 2
   says. Commit code fixes first so each pass starts from a clean tree. Leave preferences as they
-  are and list each under "Not changed" in the PR body, with one line of reason. List follow-ups
-  under "Follow-ups" and keep them out of the change.
+  are and list each under "Not changed" in the PR body, with one line of reason. Record
+  follow-ups as `/e-work` step 4 says, list them under "Follow-ups" and keep them out of the change.
 - After a round with fixes, run a **check round**: call the manager with the check round, fix
   range, task and `.wt/review-findings.json`. It checks the earlier findings as FIXED, NOT FIXED
   or REGRESSED, plus anything the fixes broke. A check round does not review the rest of the change.

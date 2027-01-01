@@ -99,7 +99,8 @@ no reason to rebase. During an open recense review, a rebase waits (see step 8).
 The title follows `/e-pr`'s rules: `type(scope): summary`, lowercase, one line, at most 72
 characters, no issue or plan number. The body fills the template: Summary, Evidence, Sync, with
 "Follow-ups" and "Not changed" under the Summary as `/e-pr` says. After a push that changed
-content, or after a review round in step 7, bring them up to date. When either is wrong, run
+content, or after a review round in step 7, bring them up to date. Record each new follow-up as
+`/e-work` step 4 says before you list it. When either is wrong, run
 `<main>/bin/wt pr edit --title-file <top>/.wt/pr-title.txt` after writing the title there, or write the body to `<top>/.wt/pr-body.md` and run
 `<main>/bin/wt pr edit --body-file <top>/.wt/pr-body.md`.
 

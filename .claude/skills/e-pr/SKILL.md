@@ -90,7 +90,9 @@ A findings bundle PR has no `Closes` line or closing reference anywhere in its t
   changed in `apps/web/bundle-budget.json` with its old and new value. For each route in `over`,
   add its reason from `.wt/bundle-reason.md`.
 - Follow-ups: when the work found gaps outside the issue's scope, list them under the Summary as
-  "Follow-ups", one line each. They become issues only through the owner.
+  "Follow-ups", one line each, with the ledger id in parentheses at the end. `/e-work` step 4
+  records them; record one that has no id yet the same way first. They become issues only through
+  the owner.
 - Not changed: findings left as they are under `.claude/rules/review-rounds.md`, listed under
   the Summary as "Not changed", one line each with the reason.
 - Evidence: the `pnpm gate` result, the tests added or changed, the verdict of every reviewer that

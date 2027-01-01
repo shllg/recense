@@ -39,7 +39,7 @@ description: Walk the code a few files per pass and record confirmed findings lo
    Give it the grouped files. It reads each file with its callers and tests, looking for bugs,
    wrong docs or comments, missing tests on risky logic, dead code, and breaches of `docs/react.md`
    (and `docs/ui.md` once it exists). It returns one JSON array of
-   `{path, line, kind, title, detail, why}`. The registry kinds are `bug`, `defect`, `test`, `docs`,
+   `{path, line, kind, title, detail, why}`. The kinds of a finding are `bug`, `defect`, `test`, `docs`,
    `ux`, `performance`, `react-perf`, `react-style`, `architecture` and `security`.
    When Codex cannot run, dispatch `recense-reviewer` with `model: "sonnet"`, read-only, with the
    same commission as a stand-in. Say that the stand-in ran and why in the report.

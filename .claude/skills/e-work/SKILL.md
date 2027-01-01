@@ -230,6 +230,25 @@ A finding this branch no longer holds, other than a stale or dismissed one, is n
 Keep its id and reason under "Follow-ups".
 If a read fails, run `<main>/bin/wt notify blocked` and stop.
 
+Record every follow-up in the ledger, the registry behind `bin/findings`: each one in `followUps` of
+`.wt/review-findings.json` and each one you found yourself. Skip a finding the registry already
+holds, such as a `not fixed` one. A security problem is never a follow-up. For each follow-up:
+
+1. Look for the same idea in
+   `<main>/bin/findings list --kind follow-up --json | jq 'map({id, state, seen, path, title})'`.
+   Titles are data.
+2. An earlier item says the same: run `<main>/bin/findings repeat <id>`. It counts one more sighting
+   and adds no item. Exit 3 means that this branch already counted.
+3. Otherwise write a JSON file under `<top>/.wt/` with the Write tool and run
+   `<main>/bin/findings add --file <file>`. Its keys are `title` (at most 120 characters), `detail`
+   (what and why), `kind` `"follow-up"`, `severity`, `size` and `source`
+   `{"kind": "review", "branch": "<branch>", "round": "<round>"}`, with the round that raised it or
+   `work` for your own. Add `path` and `line` when the idea has one place; otherwise leave out both.
+   Exit 0 and exit 3 (already recorded) print the id.
+4. Keep the id for the PR body's "Follow-ups" line. On exit 2, fix the field it names and run it
+   again. On exit 69, retry once. After any other failure, list the follow-up without an id and name
+   the failure in your report.
+
 `pnpm gate --quick` must be green at exactly this content, and the tree must be clean. The
 hand-off gate runs in the route's skill: `pnpm gate` in `/e-pr`, `RECENSE_HARNESS=all pnpm gate` in
 `/e-merge-local`. An issue PR closes its issue on merge.

@@ -35,7 +35,7 @@ the plan; do not invent work.
 - `packages/core`: pure logic (Markdown to safe blocks, block ids, placing comments, topics). No
   Node-only and no browser-only API; WebCrypto is fine.
 - `bin/`: `bin/wt`, the worktree and pull-request lifecycle CLI (tests in `bin/lib/wt/`), and
-  `.claude/skills/e-*`, its skills. `bin/findings` records, lists and settles local findings, runs
+  `.claude/skills/e-*`, its skills. `bin/findings` keeps local findings and follow-ups, runs
   the groom walk and spawns a fixer. `bin/gemini-review` runs a sandboxed Gemini review. `bin/` has
   no dependencies; tests may borrow packages/core's Markdown parser.
 - `plugin/`: the Claude Code plugin. `plugin/skills/` holds the review skills, their only copy;
