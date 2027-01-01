@@ -283,8 +283,9 @@ async function copy(
         imported = await send();
       }
       if (imported.skipped) skipped++;
-      else {
-        copied++;
+      else copied++;
+      // A retry can find the copy this run just sent when its first reply was lost.
+      if (!imported.skipped || (evidence.newMark && unknownSeen && !imported.deleted)) {
         convertedThreads += result.convertedThreads;
         omittedAccepts += result.omittedAccepts;
       }

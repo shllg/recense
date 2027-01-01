@@ -2894,10 +2894,12 @@ must name a Go. File questions and their feature requirements stay independent o
 
 Without `needs-you-answers`, attach still copies the review. In the copy, a row thread
 becomes a whole-review thread. Each user comment loses its structured answer and starts
-with `Needs you: <row text>`, a blank line, then the choice (Accept or Decline), any
-set-aside choices (for example, `Set aside: Decline`) and the note. Each part present
-starts on its own line. Attach clips the body
-at a code point boundary within `commentBodyChars`. It keeps
+with `Answer to a Needs you row. The agent wrote the row:`, a blank line, the row text
+with `> ` before every line, then another blank line. For Decide, Accept and Confirm drift,
+`Reviewer's choice:` gives `Accept`, `Decline` or `none`. Answer rows omit this line.
+Any set-aside choices follow on a `Set aside:` line. If there is a body, it goes on the
+next line after `Reviewer's note:` or, for an Answer row, `Reviewer's answer:`.
+Attach clips the body at a code point boundary within `commentBodyChars`. It keeps
 agent replies and omits plain Accepts bound to approvals, dropping a thread only if nothing
 remains. Attach reports conversions or omissions once per run. The local review stays intact.
 

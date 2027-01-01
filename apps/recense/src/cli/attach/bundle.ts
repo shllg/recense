@@ -287,11 +287,15 @@ export async function checkBundleWriteups(
   if (hasMediaPins && !features.includes(MEDIA_PINS_FEATURE)) return { kind: "unsupportedMediaPins" as const };
 }
 
-function rowComment(prompt: string, comment: typeof comments.$inferSelect) {
+function rowComment(prompt: string, comment: typeof comments.$inferSelect, written: boolean) {
   const choice = comment.answer?.choices[0]?.label;
   const dropped = comment.answer?.dropped?.map(({ label }) => label).join(", ");
-  const lines = [choice, dropped && `Set aside: ${dropped}`, comment.body];
-  const text = `Needs you: ${prompt}\n\n${lines.filter(Boolean).join("\n")}`;
+  const quote = prompt.replace(/\r\n|[\r\n\u2028\u2029]/gu, "\n> ");
+  const lines = ["Answer to a Needs you row. The agent wrote the row:", "", `> ${quote}`, ""];
+  if (!written) lines.push(`Reviewer's choice: ${choice ?? "none"}`);
+  if (dropped) lines.push(`Set aside: ${dropped}`);
+  if (comment.body) lines.push(written ? "Reviewer's answer:" : "Reviewer's note:", comment.body);
+  const text = lines.join("\n");
   return text.slice(0, LIMITS.commentBodyChars).replace(/[\uD800-\uDBFF]$/u, "");
 }
 
@@ -356,6 +360,8 @@ export async function snapshot(
       revisionId: revisionQuestions.revisionId,
       id: revisionQuestions.questionId,
       text: revisionQuestions.prompt,
+      type: revisionQuestions.type,
+      fingerprint: revisionQuestions.fingerprint,
     })
     .from(revisionQuestions)
     .where(
@@ -456,7 +462,10 @@ export async function snapshot(
     .orderBy(sql`${sends}.rowid`);
   // Only the copy changes. An old hub cannot represent row answers or comments bound to approvals.
   const convert = new Map<string, string>();
+  const writtenAnswers = new Set<string>();
   if (!hubHasNeedsYou) {
+    // The same thread can switch between a choice and a written answer across revisions.
+    for (const row of rowQuestions) if (row.type === "text") writtenAnswers.add(row.fingerprint);
     const prompts = new Map(rowQuestions.map((row) => [`${row.revisionId}:${row.id}`, row.text]));
     for (const thread of threadRows) {
       if (thread.target.kind !== "question" || thread.target.path !== NEEDS_YOU_PATH) continue;
@@ -480,7 +489,9 @@ export async function snapshot(
     copiedComments.push({
       ...dates(row),
       contributorId: row.contributorId ?? undefined,
-      body: convertAnswer ? rowComment(prompt, row) : row.body,
+      body: convertAnswer
+        ? rowComment(prompt, row, !!row.answer && writtenAnswers.has(row.answer.fingerprint))
+        : row.body,
       answer: convertAnswer ? undefined : copyAnswer(row.answer),
     });
   }

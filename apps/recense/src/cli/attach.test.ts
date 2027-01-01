@@ -358,7 +358,8 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     expect(reply.code, reply.text).toBe(0);
     await answer(sent, 0, ["no"], "Keep separate.");
     await answer(sent, 1, ["yes"]);
-    const prefix = "Needs you: Which label?\n\n";
+    const intro = "Answer to a Needs you row. The agent wrote the row:\n\n> ";
+    const prefix = `${intro}Which label?\n\nReviewer's answer:\n`;
     const padding = "a".repeat(LIMITS.commentBodyChars - prefix.length - 1);
     await answer(sent, 2, [], `${padding}🌱`);
     expect((await local.request(`/reviews/${sent}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
@@ -433,8 +434,8 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       });
     } else {
       expect(go.comments.map((comment) => comment.body)).toEqual([
-        "Needs you: Group the seeds?\n\nDecline\nKeep separate.",
-        "Needs you: Keep both trays?\n\nAccept",
+        `${intro}Group the seeds?\n\nReviewer's choice: Decline\nReviewer's note:\nKeep separate.`,
+        `${intro}Keep both trays?\n\nReviewer's choice: Accept`,
         prefix + padding,
       ]);
       for (const comment of go.comments) {
@@ -443,7 +444,12 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       }
       expect(draft).toMatchObject({
         target: { kind: "review" },
-        comments: [{ sent: false, body: "Needs you: Keep the new count?\n\nSet aside: Decline\nCount again." }],
+        comments: [
+          {
+            sent: false,
+            body: `${intro}Keep the new count?\n\nReviewer's choice: none\nSet aside: Decline\nReviewer's note:\nCount again.`,
+          },
+        ],
       });
       expect(draft?.comments[0]).not.toHaveProperty("answer");
     }
@@ -464,6 +470,62 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       body: "Count again.",
       answer: { choices: [] },
     });
+  });
+
+  test("attach reports converted notes and omitted Accepts once when the hub loses its import reply", async () => {
+    const f = await fixture();
+    const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+    manifest.writeup.needsYou = [
+      { kind: "accept", text: "Keep both trays?" },
+      { kind: "decide", text: "Group the seeds?" },
+    ];
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    const { reviewId } = (await f.publish()).result;
+    const local = await f.reviewer();
+    const path = `/reviews/${reviewId}/revisions/1`;
+    const view = RevisionView.parse(await (await local.request(path)).json());
+    for (const [index, row] of (view.writeup.needsYou ?? []).entries()) {
+      const response = await local.request(`/reviews/${reviewId}/threads`, {
+        revision: 1,
+        target: { kind: "question", path: NEEDS_YOU_PATH, questionId: row.question?.id },
+        answer: { choices: index === 0 ? ["yes"] : [] },
+        body: index === 0 ? "" : "Check the sizes.",
+      });
+      expect(response.status).toBe(201);
+      if (index === 0)
+        expect((await local.request(`/reviews/${reviewId}/sends`, { revision: 1, kind: "approve" })).status).toBe(201);
+    }
+    const fetcher = globalThis.fetch;
+    const imports: number[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetcher(input, init);
+      if (String(input) === `${f.hub.url}/api/v1/capabilities`) {
+        const caps = Capabilities.parse(await response.json());
+        return Response.json({ ...caps, features: caps.features.filter((name) => name !== NEEDS_YOU_FEATURE) });
+      }
+      if (String(input).endsWith("/import")) {
+        imports.push(response.status);
+        if (imports.length % 2) throw new TypeError("Synthetic response lost after commit");
+      }
+      return response;
+    });
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    expect(imports).toEqual([201, 200]);
+    expect(attached.text).toContain("copied 0 reviews, skipped 1.");
+    expect(attached.stderr.filter((line) => line.includes("Needs you"))).toEqual([
+      "recense: this hub does not support Needs you answers. 1 thread copied as whole-review comments, 1 Accept on approvals left out.\n",
+    ]);
+    const headers = await hubReviewerHeaders(f);
+    const copy = RevisionView.parse(await (await fetch(`${f.hub.url}/api/v1${path}`, { headers })).json());
+    expect(copy.threads[0]?.comments[0]?.body).toBe(
+      "Answer to a Needs you row. The agent wrote the row:\n\n> Group the seeds?\n\nReviewer's choice: none\nReviewer's note:\nCheck the sizes.",
+    );
+    const repeated = await f.command(["attach", f.pairing.url]);
+    expect(repeated.code, repeated.text).toBe(0);
+    expect(imports).toEqual([201, 200, 200, 200]);
+    expect(repeated.text).toContain("copied 0 reviews, skipped 1.");
+    expect(repeated.text).not.toContain("Needs you");
   });
 
   test.each([false, true])(
