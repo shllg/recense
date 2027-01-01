@@ -115,7 +115,9 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
    - Run `<main>/bin/wt pass start` right before the snapshot. While the pass is open,
      `bin/wt pr merge`, `bin/wt land` and `bin/wt sync-main` wait, so no merge moves the main
      checkout under the check. Ask nobody for a turn: passes in other worktrees can run at the same
-     time. On a non-zero exit, run `<main>/bin/wt notify blocked` and stop.
+     time. Exit 2 with `Unknown subcommand` means that main's `bin/wt` is older than this lock: report
+     that and run the pass without `pass start` and `pass end`. On any other non-zero exit, run
+     `<main>/bin/wt notify blocked` and stop.
      Keep the pass open through every check below, also while you wait for the owner. Run
      `<main>/bin/wt pass end` after the last check, or when you give the pass up, also after a
      failed snapshot or dispatch.

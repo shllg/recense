@@ -183,7 +183,8 @@ holds: a `started` line without `merged`, or a `spawn-failed` line the owner has
    it this pass.
 2. **Base.** Run `<main>/bin/wt sync-main` so the worker starts from the current `main`. It waits
    while a finisher pass is open: run it as "Waiting for a finisher pass" in
-   `.claude/skills/e-pr-merge/SKILL.md` says, and tend the workers meanwhile. On a
+   `.claude/skills/e-pr-merge/SKILL.md` says, and tend the workers meanwhile. When it printed
+   `waiting:`, repeat the survey and step 1 before you spawn: both may be stale. On a
    refusal, also for a pass that may still run, tell the owner its reason once and go on: the worker
    then starts from the older `main`.
    If a `note:` line names the command to rebuild a stale local recense, tell the owner once and never run it.
