@@ -5402,6 +5402,28 @@ test.each([1280, 390])("without a set, tab=questions falls back and q has no eff
   expect(history.location.href).toBe(before);
 });
 
+async function openAskOnComments() {
+  const { history } = openAsk(1280, "?tab=comments", undefined, "ask", askResources);
+  await screen.findByRole("tab", { name: "Questions" });
+  expect(itemTabs().current()).toBe(itemTabs().get("Comments"));
+  return history;
+}
+
+test.each(["q", "1"])("%s opens Questions from Comments on an Ask", async (key) => {
+  const history = await openAskOnComments();
+  fireEvent.keyDown(document.body, { key });
+  await waitFor(() => expect(history.location.search).toContain("tab=writeup"));
+  await askCard(1);
+  expect(itemTabs().current()).toBe(itemTabs().get("Questions"));
+});
+
+test("the palette offers the Questions tab from Comments on an Ask", async () => {
+  await openAskOnComments();
+  fireEvent.keyDown(document.body, { key: "P", ctrlKey: true, shiftKey: true });
+  const command = await screen.findByRole("option", { name: /^Questions tab/ });
+  expect(command.getAttribute("aria-disabled")).toBe("false");
+});
+
 test("q opens Questions and Comment on review opens its editor in Comments", async () => {
   const { history } = openAsk(1280, "", undefined, "review");
   await screen.findByText("Overview");

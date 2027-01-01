@@ -661,8 +661,8 @@ to the page and closes the sheet on a phone.
   `ShortcutProvider` is the only global command listener. The command then shows in the `?`
   dialog and in Settings → Keyboard shortcuts, where it can be changed or turned off.
 - `?` lists the bindings. Its Paragraphs group lists ↑, ↓, the current comment key and Esc.
-  Defaults include j/k next and previous review, 1–5 tabs, q Questions on a pub or review
-  (1 on an Ask), n/p file,
+  Defaults include j/k next and previous review, 1–5 tabs, q Questions on a pub, review or Ask
+  (also 1 on an Ask), n/p file,
   v viewed, `.`/`,` thread, c comment on the pick or selection, r resolve the focused card or open thread,
   s instructions, Shift+A approve, z snooze,
   Shift+P pin, Alt+1 to Alt+0 inbox rows, Ctrl or ⌘+Shift+P the palette.

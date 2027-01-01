@@ -80,11 +80,12 @@ export function reviewTabItems({
 }
 
 function useTabShortcut(
-  tab: ItemTab,
+  command: ItemTab,
   tabId: (name: string) => ItemTab | undefined,
   changeTab: (tab: string) => boolean,
+  tab = command,
 ) {
-  useShortcut(`tab.${tab}`, () => changeTab(tab), { enabled: !!tabId(tab) });
+  useShortcut(`tab.${command}`, () => changeTab(tab), { enabled: !!tabId(tab) });
 }
 
 export function ReviewTabs(
@@ -119,7 +120,7 @@ export function ReviewTabs(
   useTabShortcut("writeup", tabId, changeTab);
   useTabShortcut("files", tabId, changeTab);
   useTabShortcut("docs", tabId, changeTab);
-  useTabShortcut("questions", tabId, changeTab);
+  useTabShortcut("questions", tabId, changeTab, props.ask ? "writeup" : "questions");
   useTabShortcut("comments", tabId, changeTab);
   useTabShortcut("diff", tabId, changeTab);
   return (
