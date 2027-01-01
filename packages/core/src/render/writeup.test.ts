@@ -769,7 +769,7 @@ test.each([
   expect(effects.invalidNeedsYou).toEqual({
     index: 0,
     reason: text.startsWith("[Unsafe link]")
-      ? "has a link with a title, without text or with a target recense does not open"
+      ? "holds Markdown other than text, emphasis, code spans and bare web addresses"
       : "contains raw HTML",
   });
   const blocks = rendered.sections.find((section) => section.key === "needsYou")?.blocks ?? [];

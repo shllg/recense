@@ -346,8 +346,7 @@ test("matching row ids stay separate in each owner's counts, views and takes", a
   });
 });
 
-const otherMarkdown = "holds Markdown other than text, emphasis, code spans, lists and links";
-const invalidLink = "has a link with a title, without text or with a target recense does not open";
+const otherMarkdown = "holds Markdown other than text, emphasis, code spans and bare web addresses";
 const invalidRows = [
   ["Keep it <!-- hidden -->", "contains raw HTML"],
   ["<!-- hidden -->", "contains raw HTML"],
@@ -357,16 +356,32 @@ const invalidRows = [
   ["![Tray](image.png)", otherMarkdown],
   ["    sample", otherMarkdown],
   ["[^tray]: Sample", otherMarkdown],
-  ['[Tray](https://example.com "Label")', invalidLink],
-  ['Keep [](https://example.com "Label")', invalidLink],
-  ["Keep [](<https://example.com/Group the trays>)", invalidLink],
-  ["[Tray](javascript:sample())", invalidLink],
-  ["[Tray](missing.md)", invalidLink],
+  ["1. text", otherMarkdown],
+  ["2026. Keep the old format", otherMarkdown],
+  ["- text", otherMarkdown],
+  ["# text", otherMarkdown],
+  ["> text", otherMarkdown],
+  ["[Plan](plan.md)", otherMarkdown],
+  ["[Plan](<plan.md?Group the trays>)", otherMarkdown],
+  ["[Plan](<plan.md#Group the trays>)", otherMarkdown],
+  ["[Plan](<Group the trays/../plan.md>)", otherMarkdown],
+  ["[Tray](https://example.com)", otherMarkdown],
+  ['[Tray](https://example.com "Label")', otherMarkdown],
+  ['[https://example.com](https://example.com "Label")', otherMarkdown],
+  ["[https://example.com](https://example.org)", otherMarkdown],
+  ["[plan.md](http://plan.md)", otherMarkdown],
+  ['Keep [](https://example.com "Label")', otherMarkdown],
+  ["Keep [](<https://example.com/Group the trays>)", otherMarkdown],
+  ["[Tray](javascript:sample())", otherMarkdown],
+  ["[Tray](missing.md)", otherMarkdown],
+  ["[Tray](https://example.com/&#x200b;)", otherMarkdown],
+  ["[](https://example.com)", otherMarkdown],
   ["Tray\u{e0061}", "contains invisible characters"],
   ["\u2800", "contains invisible characters"],
+  ["\u{13441}", "contains invisible characters"],
   ["&#x200b;", "contains invisible characters"],
-  ["[Tray](https://example.com/&#x200b;)", "contains invisible characters"],
-  ["[](https://example.com)", "has no visible text"],
+  ["[https://example.com/&#x200b;](https://example.com/&#x200b;)", "contains invisible characters"],
+  ["&nbsp;", "has no visible text"],
   [decide.text, "repeats an earlier row"],
 ];
 
@@ -381,15 +396,23 @@ test.each(invalidRows)("publish names the invalid Needs you row for %s", async (
   });
 });
 
-test("publish accepts visible row Markdown, emoji and links the reviewer can open", async () => {
+test("publish accepts visible row Markdown, emoji and bare addresses", async () => {
   const items = [
     { ...decide, text: "**Bold** *italic* ~~removed~~ `code` \u2764\ufe0f" },
-    { ...accept, text: "1. text" },
-    { ...drift, text: "[Sample](https://example.com) and https://example.com" },
-    { ...written, text: "[**Plan**](plan.md)" },
+    { ...accept, text: "2026\\. Keep the old format" },
+    { ...drift, text: "https://example.com/a and <https://example.com/b>" },
+    { ...written, text: "www.example.com and desk@example.com" },
   ];
   const id = await publish(questions, "set.json", true, "", [], "Overview", items);
-  expect((await view(id, 1)).writeup.needsYou?.map((row) => row.question?.id)).toEqual(items.map(rowId));
+  const { writeup } = await view(id, 1);
+  expect(writeup.needsYou?.map((row) => row.question?.id)).toEqual(items.map(rowId));
+  const blocks = writeup.sections.find((section) => section.key === "needsYou")?.blocks;
+  expect(blocks?.map((block) => block.text)).toEqual([
+    "Bold italic removed code \u2764\ufe0f",
+    "2026. Keep the old format",
+    "https://example.com/a and https://example.com/b",
+    "www.example.com and desk@example.com",
+  ]);
 });
 
 test("row Markdown can show literal angle brackets in code or escaped text", async () => {

@@ -47,7 +47,7 @@ import { markTerms } from "./terms.ts";
 export type RenderEffects = {
   docBaseUsed?: boolean;
   docPathUsed?: boolean;
-  /** The first row whose source or rendering cannot serve as a question. */
+  /** The first row whose text cannot serve as a question. */
   invalidNeedsYou?: { index: number; reason: NeedsYouRowReason };
   /** Normalized local image paths without declared media, in first-seen order. */
   unlistedMedia?: Set<string>;
@@ -243,11 +243,7 @@ export async function renderMarkdownWithBudget(
   effects?: RenderEffects,
   mediaSizes?: ReadonlyMap<string, MediaSize>,
   terms?: TermMatcher,
-  options?: PinOptions & {
-    exampleRows?: boolean;
-    docGlossary?: boolean;
-    inspect?: (parsed: MarkdownRoot, source: string, rendered: HtmlRoot) => void;
-  },
+  options?: PinOptions & { exampleRows?: boolean; docGlossary?: boolean },
 ): Promise<Block[]> {
   // Check even an empty document: every emitted id must satisfy the contract.
   BlockId.parse(`${section}-00000000`);
@@ -271,13 +267,10 @@ export async function renderMarkdownWithBudget(
     docBaseUsed: false,
     docPathUsed: false,
   };
-  const parsed = processor.parse(source);
-  // The table limiter can mutate the parsed tree. Preserve it only for callers that inspect it.
-  const tree = await processor.run(options?.inspect ? structuredClone(parsed) : parsed, {
+  const tree = await processor.run(processor.parse(source), {
     value: source,
     data,
   });
-  options?.inspect?.(parsed, markdown, tree);
   if (effects && data.docBaseUsed) effects.docBaseUsed = true;
   if (effects && data.docPathUsed) effects.docPathUsed = true;
   if (effects)

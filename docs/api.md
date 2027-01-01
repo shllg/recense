@@ -3422,18 +3422,21 @@ and `decide`, `accept` and `confirm-drift` to `yes-no`. For these yes-no rows,
 `questionFingerprint(question, effectiveOptions?)` uses those explicit options for the
 row. Omitting the argument preserves the effective options and fingerprints of file questions.
 
-Each row must have distinct, visible text within its revision. Markdown may contain
-paragraphs, headings, block quotes, lists, line breaks, emphasis, bold, strikethrough,
-code spans and links. Escape literal angle brackets or put them in code spans. Raw HTML
-(including comments), images, code blocks, tables, footnotes and reference links and
-definitions are refused. Links must have visible text, no title and a target recense
-can open. The card does not print the target, but the reviewer can see and open it.
+Each row must have distinct, visible text within its revision. A row is one paragraph
+of text with optional emphasis, bold, strikethrough, code spans and bare web or mail
+addresses because the card prints all of these in full. Labelled links, link titles,
+lists, headings, block quotes, line breaks, images, code blocks, tables, footnotes,
+reference links, definitions and raw HTML (including comments) are refused. To keep
+a leading number, escape its period as in `2026\. Keep …`. Escape literal angle
+brackets or put them in code spans.
 
-The source, decoded text, code spans and link targets must contain no control or format
-characters, default-ignorable code points, line or paragraph separators, braille blank,
-null notehead or object replacement character. Tabs are allowed. Emoji may use one text
-or emoji variation selector after a pictograph, an emoji selector in a keycap and a
-single zero-width joiner between emoji components. Other joiners are refused.
+The source, decoded text and code spans must contain no control or format characters,
+default-ignorable code points, line or paragraph separators, braille blank, Egyptian
+hieroglyph full blank (U+13441), Egyptian hieroglyph half blank (U+13442), Khitan
+small script filler (U+16FE4), null notehead or object replacement character. Tabs are
+allowed. Emoji may use one text or emoji variation selector after a pictograph, an
+emoji selector in a keycap and a single zero-width joiner between emoji components.
+Other joiners are refused.
 
 Publish enforces these rules on every revision. Import enforces them only
 on revisions marked `needsYouQuestions: true`. A violation returns `400 invalid_request`

@@ -1,48 +1,33 @@
 import { hasHiddenCharacters } from "@recense/contract";
-import { type HtmlRoot, visitElements } from "./blocks.ts";
 import type { MarkdownRoot } from "./markdown.ts";
 
-const allowed = new Set([
-  "root",
-  "paragraph",
-  "heading",
-  "blockquote",
-  "list",
-  "listItem",
-  "text",
-  "emphasis",
-  "strong",
-  "delete",
-  "inlineCode",
-  "break",
-  "link",
-]);
+type Node = MarkdownRoot | MarkdownRoot["children"][number];
+const allowed = new Set(["root", "paragraph", "text", "emphasis", "strong", "delete", "inlineCode", "link"]);
+
+function isBareAddress(link: Extract<Node, { type: "link" }>) {
+  const [child] = link.children;
+  if (link.title != null || link.children.length !== 1 || child?.type !== "text") return false;
+  const text = child.value;
+  // remark-gfm supplies these two prefixes for bare addresses.
+  return (
+    link.url === text ||
+    (/^www\./i.test(text) && link.url === `http://${text}`) ||
+    (text.includes("@") && link.url === `mailto:${text}`)
+  );
+}
 
 export type NeedsYouRowReason = NonNullable<ReturnType<typeof invalidNeedsYouRow>>;
 
-export function invalidNeedsYouRow(parsed: MarkdownRoot, source: string, rendered: HtmlRoot) {
-  type Node = MarkdownRoot | MarkdownRoot["children"][number];
+export function invalidNeedsYouRow(parsed: MarkdownRoot, source: string) {
   const nodes: Node[] = [parsed];
-  const values = [source];
+  const values: string[] = [];
   for (const node of nodes) {
     if (node.type === "html") return "contains raw HTML";
     if (node.type === "text" || node.type === "inlineCode") values.push(node.value);
-    if (node.type === "link") values.push(node.url);
     if ("children" in node) nodes.push(...node.children);
   }
-  if (nodes.some((node) => !allowed.has(node.type)))
-    return "holds Markdown other than text, emphasis, code spans, lists and links";
-  if (values.some(hasHiddenCharacters)) return "contains invisible characters";
-  const hasText = (node: Node): boolean =>
-    node.type === "text" || node.type === "inlineCode"
-      ? node.value.trim() !== ""
-      : "children" in node && node.children.some(hasText);
-  if (!hasText(parsed)) return "has no visible text";
-
-  let droppedTarget = false;
-  visitElements(rendered, (element) => {
-    if (element.tagName === "a" && !element.properties.href) droppedTarget = true;
-  });
-  if (droppedTarget || nodes.some((node) => node.type === "link" && (node.title != null || !hasText(node))))
-    return "has a link with a title, without text or with a target recense does not open";
+  if (nodes.some((node) => !allowed.has(node.type) || (node.type === "link" && !isBareAddress(node))))
+    return "holds Markdown other than text, emphasis, code spans and bare web addresses";
+  if (hasHiddenCharacters(source) || values.some(hasHiddenCharacters)) return "contains invisible characters";
+  if (!values.some((value) => value.trim() !== "")) return "has no visible text";
 }

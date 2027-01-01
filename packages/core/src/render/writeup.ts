@@ -21,7 +21,7 @@ import type { DocLinks } from "../links.ts";
 import type { Block } from "./blocks.ts";
 import { TERM_MATCH_STEP_BUDGET, termMatcher } from "./doc-terms.ts";
 import { limitDefinition } from "./glossary-definition.ts";
-import { type RenderEffects, renderMarkdownWithBudget } from "./markdown.ts";
+import { markdownProcessor, type RenderEffects, renderMarkdownWithBudget } from "./markdown.ts";
 import type { PinOptions } from "./media-pins.ts";
 import { invalidNeedsYouRow } from "./needs-you-row.ts";
 import { normalizeText } from "./normalize.ts";
@@ -123,6 +123,11 @@ export async function renderWriteup(
     const result: M[] = [];
     const occurrences = new Map<string, number>();
     for (const [index, item] of items.entries()) {
+      if (key === "needsYou" && effects && !effects.invalidNeedsYou) {
+        const processor = await markdownProcessor();
+        const reason = invalidNeedsYouRow(processor.parse(item.text), item.text);
+        if (reason) effects.invalidNeedsYou = { index, reason };
+      }
       const rendered = await renderMarkdownWithBudget(
         item.text,
         key,
@@ -134,15 +139,7 @@ export async function renderWriteup(
         effects,
         meta.mediaSizes,
         matcher,
-        key === "needsYou" && effects
-          ? {
-              ...pins,
-              inspect(parsed, source, tree) {
-                const reason = invalidNeedsYouRow(parsed, source, tree);
-                if (reason) effects.invalidNeedsYou ??= { index, reason };
-              },
-            }
-          : pins,
+        pins,
       );
       if ((key === "newInRevision" || key === "checked") && !rendered.length) continue;
       for (const block of rendered) {
