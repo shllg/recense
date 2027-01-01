@@ -16,6 +16,7 @@ import { test } from "node:test";
 import { push } from "./github.ts";
 import { land, rebase, restack, syncMain } from "./history.ts";
 import { gitRuntime, run, runBytes } from "./proc.ts";
+import { portRange } from "./registry.ts";
 import {
   assertNoGitlinks,
   assertNoGitlinksInRef,
@@ -288,6 +289,12 @@ test("assertNoGitlinks refuses a gitlink in the index and in HEAD", () =>
       message: "A gitlink (submodule) entry is in HEAD or the index. Both bin/wt and bin/findings refuse it.",
     });
   }));
+
+test("fixtures that skip socket probes stay off the worktree server ports", (t) => {
+  const env = makeTestEnv({ ports: false });
+  t.after(env.cleanup);
+  assert.deepEqual(portRange(), { min: 1, max: 20 });
+});
 
 test("the safety guard names a gitlink before any status runs", () =>
   scenario({}, ({ repo }) => {
