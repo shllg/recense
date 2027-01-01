@@ -194,6 +194,65 @@ test("e-work records a security finding before dismissing the original", () => {
   assert.ok(add >= 0 && add < dismiss);
 });
 
+function skillStep(name: string, step: number): string {
+  const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
+  const start = skill.indexOf(`\n## ${step}. `);
+  const end = skill.indexOf(`\n## ${step + 1}. `);
+  assert.ok(start >= 0 && start < end, `${name} step ${step} must precede step ${step + 1}`);
+  return skill.slice(start, end).replace(/\s+/g, " ");
+}
+
+test("e-work records follow-ups in the ledger before closing and counts duplicate adds", () => {
+  const step = skillStep("e-work", 4);
+  assert.match(step, /Record every follow-up in the ledger/);
+  assert.match(step, /`set -o pipefail; [^`]*bin\/findings list --kind follow-up\b[^`]*\| jq\b/);
+  const add = step.match(/bin\/findings add --file .*?(?= 4\. )/)?.[0];
+  assert.ok(add, "missing follow-up add instruction");
+  assert.match(add, /`kind` `"follow-up"`/);
+  assert.match(add, /Exit 3\b[^.]*run `repeat`/);
+});
+
+test("e-work lists exactly the severity and size choices accepted by the registry", () => {
+  const step = skillStep("e-work", 4);
+  const registry = readFileSync(join(import.meta.dirname, "findings.ts"), "utf8");
+  for (const field of ["severity", "size"]) {
+    const choices = registry.match(new RegExp(String.raw`choice\(data\.${field},\s*(\[[^\]]+\])`))?.[1];
+    assert.ok(choices, `missing registry choices for ${field}`);
+    const list = step.match(new RegExp(`\`${field}\` \\(([^)]+)\\)`))?.[1];
+    assert.ok(list, `missing e-work choices for ${field}`);
+    const values = list.replaceAll("`", "").split(/, | or /);
+    assert.deepEqual(values.sort(), JSON.parse(choices).sort(), field);
+  }
+});
+
+test("e-work keeps security problems private and adds the manager's finding unchanged", () => {
+  const bullets = skillStep("e-work", 4).split(" - ");
+  const security = bullets.find((bullet) => bullet.includes("security problem"));
+  assert.ok(security);
+  assert.match(security, /security problem[^.]*add [^.]*`kind` `"security"`/);
+  assert.match(security, /follow the `private` rule/);
+  const finding = bullets.find((bullet) => bullet.includes("`finding` object"));
+  assert.ok(finding);
+  assert.match(finding, /`followUps` entry with a `finding` object/);
+  assert.match(finding, /object unchanged [^.]*add it/);
+});
+
+test("e-pr records follow-ups missing an id before listing each with its ledger id", () => {
+  const followUps = skillStep("e-pr", 3)
+    .split(" - ")
+    .find((bullet) => bullet.startsWith("Follow-ups:"));
+  assert.ok(followUps);
+  assert.match(followUps, /"Follow-ups", one line each[^.]*with the ledger id/);
+  assert.match(followUps, /record [^.]*has no id[^.]*first/);
+});
+
+test("e-pr-finalize step 3 and review rounds refer follow-ups to e-work step 4", () => {
+  const rounds = readFileSync(join(root, ".claude/rules/review-rounds.md"), "utf8").replace(/\s+/g, " ");
+  for (const text of [skillStep("e-pr-finalize", 3), rounds]) {
+    assert.match(text, /Record [^.]*follow-ups? as `\/e-work` step 4\b/);
+  }
+});
+
 test("e-work and e-pr use the same private security dismissal reason", () => {
   for (const name of ["e-work", "e-pr"]) {
     const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
