@@ -716,7 +716,8 @@ Below 768 px; check at 390×844.
   with an 18 px icon over an 11 px label. Comments shows "unsent / not resolved / all",
   filled with accent while anything is unsent. On Questions and Comments the badge sits
   2 px right of the icon. The icon and badge centre together. The tabs share the width equally.
-  With a Questions tab in the row, a badge that needs more room widens its own tab.
+  With a Questions tab in the row, each tab gets the room its label and badge need, at least
+  `--touch-min`.
 - The Send bar sits above the tabs: unsent count and revision, Approve and Send at `lg`. Send
   opens the bottom sheet "Send feedback": mode cards, instructions and a full-width button that
   names the count and the revision.
