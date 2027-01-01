@@ -9948,7 +9948,7 @@ test("a new revision keeps an unchanged Needs you draft and sets aside an Accept
   });
   const changed = within(write.closest("dd") as HTMLElement);
   expect(changed.getAllByText("Question changed").length).toBeGreaterThan(0);
-  expect(changed.getByText("Set aside: Accept")).toBeTruthy();
+  expect(changed.getByText(/^Set aside:/).textContent).toBe("Set aside: Accept");
   expect(changed.getByText("Unsent")).toBeTruthy();
   expect(changed.queryByRole("button", { name: /^(Accept|Decline)$/ })).toBeNull();
   const kept = screen.getByRole("button", { name: "Accept", pressed: true });
