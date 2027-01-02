@@ -2926,7 +2926,7 @@ with `> ` before every line, then another blank line. For Decide, Accept and Con
 `Reviewer's choice:` gives `Accept`, `Decline` or `none` for no pick. Answer rows omit
 this line. Set-aside thumbs follow on a `Set aside:` line. For agent-written options,
 `Reviewer's choice, in the agent's words:` and `Set aside, in the agent's words:` introduce
-the picked and set-aside labels. Each label, even `none`, is Markdown-escaped on its own
+the picked and set-aside labels. Each label, even `none`, appears in a code span on its own
 `> ` line with a blank line after the quote. If there is a body, it goes on the next
 line after `Reviewer's note:` or, for an Answer row, `Reviewer's answer:`.
 Attach clips the body at a code point boundary within `commentBodyChars`. It keeps

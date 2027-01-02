@@ -23,7 +23,7 @@ const pathValue = (path: string) =>
   JSON.stringify(path).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 
 export function quotedOptionLabel(option: QuestionOption) {
-  return blockquote(label(option.label));
+  return blockquote(inlineCode(singleLine(option.label)));
 }
 
 function optionLine(option: QuestionOption) {

@@ -613,10 +613,10 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     expect(bundle.comments[0]).toMatchObject({ answer: { choices: [NEEDS_YOU_OPTIONS[0]] } });
     const intro = "Answer to a Needs you row. The agent wrote the row:\n\n> How many trays?\n\n";
     expect(bundle.comments.slice(1).map((comment) => comment.body)).toEqual([
-      `${intro}Reviewer's choice, in the agent's words:\n> \\*\\*Four\\*\\*\n\nReviewer's note:\nCount again.`,
-      `${intro}Reviewer's choice, in the agent's words:\n> none\n\nReviewer's note:\nCheck first.`,
-      `${intro}Reviewer's choice, in the agent's words:\n> \\[Old\\](plan.md)\n\nReviewer's note:\nCheck first.`,
-      `${intro}Reviewer's choice: none\nSet aside, in the agent's words:\n> \\[Old\\](plan.md)\n\nReviewer's note:\nTry again.`,
+      `${intro}Reviewer's choice, in the agent's words:\n> \`**Four**\`\n\nReviewer's note:\nCount again.`,
+      `${intro}Reviewer's choice, in the agent's words:\n> \`none\`\n\nReviewer's note:\nCheck first.`,
+      `${intro}Reviewer's choice, in the agent's words:\n> \`[Old](plan.md)\`\n\nReviewer's note:\nCheck first.`,
+      `${intro}Reviewer's choice: none\nSet aside, in the agent's words:\n> \`[Old](plan.md)\`\n\nReviewer's note:\nTry again.`,
     ]);
   });
 
