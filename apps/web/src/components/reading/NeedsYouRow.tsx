@@ -211,12 +211,12 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, options, block
           >
             {text ? (savedBody ? "Edit answer" : "Write an answer") : savedBody ? "Edit note" : "Comment"}
           </Button>
-          {/* Reserve the badge line wherever the choices can wrap. On desktop it takes part of the row gap. */}
+          {/* Reserve the badge line wherever the choices can wrap. On desktop it takes part of the row gap when last. */}
           <span
             className={cn(
               "inline-flex",
               options
-                ? "min-h-5 basis-full items-center md:-mt-1.5 md:-mb-2.5"
+                ? "min-h-5 basis-full items-center md:-mt-1.5 md:[:last-child>&]:-mb-2.5"
                 : !text && "max-md:min-h-5 max-md:basis-full",
             )}
           >
