@@ -22,6 +22,10 @@ const label = (value: string) => literal(singleLine(value));
 const pathValue = (path: string) =>
   JSON.stringify(path).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 
+export function quotedOptionLabel(option: QuestionOption) {
+  return blockquote(label(option.label));
+}
+
 function optionLine(option: QuestionOption) {
   return `- ${inlineCode(option.id)}: ${label(option.label)}${option.recommended ? " (recommended)" : ""}`;
 }
@@ -34,9 +38,9 @@ function blocks(
   return values.map((block) => {
     const kind = kinds?.get(block.id);
     const lead = `[block ${block.id}]${kind ? ` (${kind})` : ""}`;
-    const body = blockquote(blocksToMarkdown([block]));
+    const body = blocksToMarkdown([block]);
     const choices = options?.get(block.id);
-    return { lead, body: choices ? `${body}\n\n${choices.map(optionLine).join("\n")}` : body };
+    return { lead, body: blockquote(choices ? `${body}\n\n${choices.map(optionLine).join("\n")}` : body) };
   });
 }
 

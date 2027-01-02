@@ -144,6 +144,14 @@ test("yes-no and text omit options and have fixed effective choices", () => {
     for (const options of [[], [csv, json]]) expect(Question.safeParse({ ...question, options }).success).toBe(false);
 });
 
+test("Ask options can still use yes and no as ids", () => {
+  const options = [
+    { id: "yes", label: "Keep both" },
+    { id: "no", label: "Keep one" },
+  ];
+  expect(Question.parse({ id: "count", prompt: "Keep both?", type: "one", options }).options).toEqual(options);
+});
+
 test("Needs you rows offer their own options, Accept and Decline or a written answer", () => {
   expect(NEEDS_YOU_FEATURE).toBe("needs-you-answers");
   expect(NEEDS_YOU_OPTIONS).toEqual([

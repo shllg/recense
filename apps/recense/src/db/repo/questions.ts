@@ -3,6 +3,7 @@ import {
   type HandoffAnswer,
   LIMITS,
   NEEDS_YOU_PATH,
+  offersChoice,
   restoreAnswerChoices,
   type StoredAnswer,
 } from "@recense/contract";
@@ -60,7 +61,9 @@ function findQuestion(ownerId: string, q: Queries, reviewId: string, questionId:
     .get();
 }
 
-type QuestionVersion = Pick<typeof revisionQuestions.$inferSelect, "fingerprint" | "options" | "type">;
+type QuestionVersion = Pick<typeof revisionQuestions.$inferSelect, "fingerprint" | "options" | "type"> & {
+  needsYou?: typeof revisionQuestions.$inferSelect.needsYou;
+};
 
 /** A pick batch checks all its choices against one immutable question set. */
 export async function pickQuestions(ownerId: string, q: Queries, reviewId: string, revisionId: string) {
@@ -106,11 +109,10 @@ export function choicesForWrite(question: QuestionVersion, ids: string[]) {
 function carryAnswer(answer: StoredAnswer, current?: QuestionVersion): StoredAnswer {
   if (!current) return answer;
   if (answer.fingerprint === current.fingerprint) {
-    const restored = restoreAnswerChoices(answer, current.options);
+    const restored = restoreAnswerChoices(answer, current.options, !!current.needsYou);
     return restored === answer ? answer : { fingerprint: answer.fingerprint, ...restored };
   }
-  const ids = new Set(current.options.map((option) => option.id));
-  const remaining = answer.choices.filter((choice) => ids.has(choice.id));
+  const remaining = answer.choices.filter((choice) => offersChoice(current.options, choice, !!current.needsYou));
   const keep = allowsChoices(current.type, remaining.length) ? remaining : [];
   const removed = answer.choices.filter((choice) => !keep.includes(choice));
   return removed.length ? { ...answer, choices: keep, dropped: [...(answer.dropped ?? []), ...removed] } : answer;
@@ -134,9 +136,11 @@ export async function answerForWrite(
   const newest = await newestRevision(ownerId, q, reviewId);
   if (newest.seq !== revision)
     answer = carryAnswer(answer, await findQuestion(ownerId, q, reviewId, questionId, eq(revisions.id, newest.id)));
-  // The edit replaces every choice offered on the viewed revision, including
-  // unselected options. All named ids were checked against this version above.
-  const kept = setAside?.filter(({ id }) => !question.options.some((option) => option.id === id));
+  // A note keeps an old row label. Explicitly picking the reused id replaces it,
+  // so an answer never contains two versions of the same id.
+  const kept = setAside?.filter(
+    (choice) => !input.choices.includes(choice.id) && !offersChoice(question.options, choice, !!question.needsYou),
+  );
   if (!kept?.length) return answer;
   // Reserve room for every pick, even one just set aside by the carry.
   const room = LIMITS.questionOptions - selected.choices.length;
@@ -146,7 +150,7 @@ export async function answerForWrite(
 
 export function publicAnswer({ choices, dropped, fingerprint }: StoredAnswer, viewed?: Omit<QuestionVersion, "type">) {
   const answer = { choices, ...(dropped && { dropped }) };
-  return viewed?.fingerprint === fingerprint ? restoreAnswerChoices(answer, viewed.options) : answer;
+  return viewed?.fingerprint === fingerprint ? restoreAnswerChoices(answer, viewed.options, !!viewed.needsYou) : answer;
 }
 
 export function readHandoffAnswers(ownerId: string, q: Queries, reviewId: string) {

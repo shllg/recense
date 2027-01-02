@@ -159,9 +159,10 @@ inclusive range), `before` and `after` (up to three lines immediately before and
 range, with empty arrays allowed). Diff `lines` targets also require `side` (`old` or `new`).
 Questions include question and option IDs, with separate introduction and context blocks.
 Live question status follows, one unit per question. Both lists cover only the questions file.
-Needs you rows appear in the writeup. After the last block of a decision, each option
-appears in order with its id in backticks, its Markdown-escaped label and `(recommended)`
-when marked. Row threads use the `Needs you: <row text>` label.
+Needs you rows appear in the writeup. The last blockquote of a decision includes an
+empty `>` line followed by one quoted list item per option in order, with the id in
+backticks, the Markdown-escaped label and `(recommended)` when marked. Row threads use
+the `Needs you: <row text>` label.
 Threads come last, ordered by creation time in milliseconds with ties broken by ID.
 Each thread starts with its target and state,
 then one unit per comment in the same time and ID order, then an optional placement note.
@@ -1390,7 +1391,7 @@ Without a set it is null or absent, even on a revision with Needs you rows. Olde
 default to null. A question is open until its thread has a user answer in draft or a user
 answer sent on this revision. A carried draft counts as an answer. For a Needs you row,
 the answer must include a chosen option or nonblank text. A set-aside choice counts only
-when the draft fingerprint matches the viewed row and that row still offers the id. A question
+when the draft fingerprint matches the viewed row and that row still offers the id and label. A question
 with only answers sent on earlier revisions opens again. Draft answers also count in
 `unsentCount` and their threads follow the usual `openThreads` rule.
 
@@ -2362,10 +2363,12 @@ A row thread carries `needsYou` even when the row has disappeared. Its kind and 
 Markdown text come from the last stored row with this question id at or before the viewed
 revision. If no such row exists, the newest stored row with that id supplies them.
 A user comment on a question carries `AnswerView = { choices: [{ id, label }], dropped?: [{ id, label }] }`.
-Labels are the ones the reviewer chose. If an option disappears on a new revision, a draft
-keeps its note and moves that choice to `dropped` with its original label. If the remaining selection exceeds
-the new type's limit, every selected choice moves to `dropped`. If a later revision restores the question's
-original fingerprint, its unsent drafts recover only the choices that version offers
+Labels are the ones the reviewer chose. A Needs you row offers a saved choice only if both
+the id and label match. A file question matches by id alone. If a new revision no longer
+offers a choice, a draft keeps its note and moves that choice to `dropped` with its original
+label. If the remaining selection exceeds the new type's limit, every selected choice moves
+to `dropped`. If a later revision restores the question's original fingerprint, its unsent
+drafts recover only the choices that version offers
 and keep the rest in `dropped`. When the viewed question matches an unsent answer's fingerprint,
 the revision view moves any options that question offers from `dropped` to `choices` without changing
 the stored answer. An answer thread carries `questionChanged: true` when its newest answer's fingerprint differs from the current
@@ -2647,8 +2650,10 @@ questions, their answers on Go and Approve, and their import. Publishing a `need
 list uses the existing manifest on servers with or without this feature.
 `needs-you-options` (`NEEDS_YOU_OPTIONS_FEATURE`) adds choices to decision rows.
 Without it, the CLI omits all row options from the publish request and writes
-`options on Needs you rows left out: the recense server needs an update` once to stderr
-if it omitted any. The publish result on stdout stays the same.
+`options on Needs you rows left out, so no answer picks one: the recense server needs an update`
+once to stderr after success if it omitted any. Accept, Decline and approval leave those
+options undecided. The publish result on stdout stays the same. Like warnings for omitted
+pins and PDFs, this line is suppressed on failure. Only the error goes to stderr.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
 `PairingCreated = { url, code, expiresAt }`: the HTTP(S) URL ends in `/pair#<secret>` with no query,
@@ -2888,7 +2893,10 @@ The hub derives revision questions from the source blob and checks each imported
 revision. The question version named by the answer's fingerprint determines the labels and pick
 limit for both picks and set-aside ids it offers. The hub applies the Ask Send rules. A hub advertising
 `historical-answer-choices` also accepts set-aside ids absent from that version when the id
-and label match another version of the same question. For hubs without this feature, attach
+and label match another version of the same question. For a Needs you row this also
+covers an older label under an id the fingerprint version still uses. Only a matching
+id and label can be restored and count toward that version's pick limit.
+For hubs without this feature, attach
 omits those choices from the copy and keeps at most one choice in total unless the type is `many`.
 The local answer stays unchanged. A sent answer's question version must appear at or before its
 Send's revision. If the newest
@@ -2909,19 +2917,23 @@ must name a Go. File questions and their feature requirements stay independent o
 Without `needs-you-answers`, attach converts every row thread in the copy to a whole-review
 thread. With `needs-you-answers` but without `needs-you-options`, it converts only threads
 whose row had options in any revision. Other answers stay structured and revisions keep
-their `needsYouQuestions` flags. A hub without option support reads the decision as Accept
-or Decline.
+their `needsYouQuestions` flags. An answers-only hub shows Accept and Decline in place
+of the options. Neither choice nor an approval selects an omitted option.
 
 In a converted thread each user comment loses its structured answer and starts
 with `Answer to a Needs you row. The agent wrote the row:`, a blank line, the row text
 with `> ` before every line, then another blank line. For Decide, Accept and Confirm drift,
-`Reviewer's choice:` gives the chosen label (including `Accept` and `Decline`) or `none`.
-Answer rows omit this line.
-Any set-aside choices follow on a `Set aside:` line. If there is a body, it goes on the
-next line after `Reviewer's note:` or, for an Answer row, `Reviewer's answer:`.
+`Reviewer's choice:` gives `Accept`, `Decline` or `none` for no pick. Answer rows omit
+this line. Set-aside thumbs follow on a `Set aside:` line. For agent-written options,
+`Reviewer's choice, in the agent's words:` and `Set aside, in the agent's words:` introduce
+the picked and set-aside labels. Each label, even `none`, is Markdown-escaped on its own
+`> ` line with a blank line after the quote. If there is a body, it goes on the next
+line after `Reviewer's note:` or, for an Answer row, `Reviewer's answer:`.
 Attach clips the body at a code point boundary within `commentBodyChars`. It keeps
 agent replies and omits answers bound to approvals, dropping a thread only if nothing
-remains. Attach names the missing feature and reports conversions or omissions once per run.
+remains. Attach reports the number of copied reviews affected by missing option support
+even without answers, plus any thread conversions and approval omissions, once per run.
+A retried copy counts once.
 The local review stays intact.
 
 A hub advertising `agent-tags` accepts `agentTags`. Attach includes each name the agent
@@ -3365,7 +3377,10 @@ Only `decide` takes options. The list has 2 to 6 strict entries, each with a uni
 `QuestionSlug` id, a nonblank one-line plain text label of 1 to 120 well-formed UTF-16
 code units and optional `recommended: true` on at most one entry. The CLI names
 `writeup.needsYou.<index>.options` for the wrong kind, count or number of recommendations.
-It names the individual id or label for a duplicate id or invalid label.
+It names the individual id or label for a duplicate or invalid id or invalid label.
+Ids start with a lowercase letter or digit. On a Needs you row, `yes` and `no` are reserved
+for Accept and Decline. The error names `writeup.needsYou.<index>.options.<index>.id`.
+File questions may still use both ids.
 Both publish schemas report an undeclared topic as `needsYou topic is not declared`
 at `writeup.needsYou.<index>.topic`.
 A fifth item is refused with `at most 4 needsYou items`; the CLI reports
@@ -4499,7 +4514,8 @@ a nonblank note. On a pick question this means none of the options. Choices must
 and belong to the question on the named revision. Every answer write names the revision on the reviewer's
 screen. The server stores its option labels and fingerprint. The server carries an answer from an older screen
 forward under the same rules as an existing draft. An edit retains a previously set-aside choice
-only if neither the edit nor the question on the named revision includes its id. If the total would
+unless the edit selects its id or the named revision offers that choice. A Needs you row
+must offer the same id and label. A file question need only offer the id. If the total would
 exceed six, the server discards the earliest retained choices first and keeps every new pick,
 including picks set aside on the newest revision. A yes-no or one question
 accepts at most one choice, many accepts any subset, and text accepts only a note. An invalid answer,
@@ -4625,13 +4641,16 @@ the comments it sends. Comments saved afterwards wait for the next Send.
 Approve can send a plain Accept or a recommended choice. `isPlainAccept({ body, answer }, options)`
 requires `body: ""`, exactly one choice and no dropped choices. For Accept and Decline,
 pass `undefined` for `options`. Only `yes` qualifies. For a decision with options, only the
-recommended id qualifies. An id of `yes` has no special meaning there. Without a recommendation
+recommended id qualifies. Thumbs sent by an older tab to a row with options give
+`400 invalid_request`. Without a recommendation
 every pick needs Send. Every unsent user comment must meet this test on a Needs you row of
 the newest revision with a matching fingerprint. Approve binds
 these comments to its Send and marks their threads `sent` in one transaction. Any other
 unsent comment, including a Decline, a note, a written answer or a stale pick, gives
 `409 unsent_comments` and leaves all drafts untouched. Unanswered rows allow approval.
-Approval creates no answer for an open row. The agent uses its recommendation if present.
+Approval creates no answer for an open row. The agent uses a recommendation only if
+the reviewer saw the options. If the options were omitted or none was recommended,
+the decision stays open and the agent asks again.
 
 `followPicks` names up to 600 distinct pick comment ids. For each included question the ids
 must name all and only its current picks. They must agree on the same set of choices and

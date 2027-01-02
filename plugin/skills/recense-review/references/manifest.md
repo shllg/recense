@@ -188,9 +188,13 @@ For “this or that”, add `options` to a `decide` item. No other kind takes op
 Give 2 to 6 entries in button order, each with only these fields.
 
 - `id` must be unique in the row and match `^[a-z0-9][a-z0-9-]{0,63}$`.
+  Reserve `yes` and `no` for Accept and Decline.
 - `label` is nonblank plain text on one line, at most 120 characters.
-- Set `"recommended": true` on the outcome to use if the reviewer approves without answering.
-  Omit the field elsewhere. At most one option can have it.
+- Set `"recommended": true` on the outcome to use if the reviewer sees the options and approves
+  without answering. Omit the field elsewhere. At most one option can have it.
+
+If publish says it left out options on Needs you rows, the reviewer sees Accept and Decline.
+Neither button nor approval picks an option. Ask again.
 
 For a reviewer step, list outcomes such as “I ran it” and “Merge without it”. Recommend none.
 Approval alone cannot confirm the step. Keep an open row's text and options unchanged next time.

@@ -89,7 +89,7 @@ export function publishForDestination(
   if (!features.includes(NEEDS_YOU_OPTIONS_FEATURE) && rows?.some((row) => row.options)) {
     const needsYou = rows.map(({ options: _options, ...row }) => row);
     destination = { ...destination, writeup: { ...destination.writeup, needsYou } };
-    warn("options on Needs you rows left out: the recense server needs an update\n");
+    warn("options on Needs you rows left out, so no answer picks one: the recense server needs an update\n");
   }
   if (files === request.files) return { request: destination, blobs };
   const referenced = new Set(files.flatMap((file) => [file.oldBlob, file.newBlob, ...diffImageBlobs(file.image)]));

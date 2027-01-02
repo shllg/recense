@@ -530,6 +530,12 @@ test.each([
   [{ options: [ten, { ...five, recommended: true }] }, "options (at most one recommended option)"],
   [{ kind: "accept" }, "options (only decide rows take options)"],
   [{ options: [five, five] }, "options.1.id (duplicate id)"],
+  [{ options: [ten, { ...five, id: "yes" }] }, "options.1.id (yes and no are reserved for Accept and Decline)"],
+  [{ options: [ten, { ...five, id: "no" }] }, "options.1.id (yes and no are reserved for Accept and Decline)"],
+  [
+    { options: [ten, { ...five, id: "-two" }] },
+    "options.1.id (1 to 64 lowercase letters, digits and -, starting with a letter or digit)",
+  ],
   [{ options: [ten, { ...five, label: "x".repeat(121) }] }, "options.1.label (at most 120 characters)"],
   [{ options: [ten, { ...five, label: "Two\nlines" }] }, "options.1.label (must be one line)"],
 ] as const)("publish names the invalid decision field for %s", async (patch, expected) => {
@@ -553,9 +559,21 @@ test("publish strips options from all decisions once for an older server", async
   const request = await f.publish("--manifest", f.path, "--key", "trays");
   expect(request.writeup.needsYou).toEqual(needsYou.map(({ kind, text }) => ({ kind, text })));
   expect(f.stderr.filter((line) => line.includes("Needs you"))).toEqual([
-    "options on Needs you rows left out: the recense server needs an update\n",
+    "options on Needs you rows left out, so no answer picks one: the recense server needs an update\n",
   ]);
   expect(JSON.parse(f.stdout.join(""))).toMatchObject({ revision: 1 });
+});
+
+test("a failed publish prints only the error when the destination omits options", async () => {
+  const f = await projectFixture(false);
+  const input = manifest();
+  await writeFile(f.path, JSON.stringify({ ...input, writeup: { ...input.writeup, needsYou: [decision] } }));
+  f.setResponse(async () =>
+    Response.json({ error: { code: "invalid_request", message: "Invalid request" } }, { status: 400 }),
+  );
+  expect(await run(["publish", "--manifest", f.path, "--key", "trays"], f.io)).toBe(1);
+  expect(f.stdout).toEqual([]);
+  expect(f.stderr).toEqual(["recense: invalid_request\n"]);
 });
 
 test("invalid manifest reports three issues and counts the fourth", async () => {

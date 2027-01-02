@@ -117,10 +117,19 @@ export const StoredAnswer = z.strictObject({
 });
 export type StoredAnswer = z.infer<typeof StoredAnswer>;
 
+/** File questions follow ids. A row must still offer the words the reviewer picked. */
+export function offersChoice(options: readonly QuestionOption[], choice: QuestionOption, matchLabel: boolean) {
+  return options.some((option) => option.id === choice.id && (!matchLabel || option.label === choice.label));
+}
+
 /** When the question fingerprint matches, only its own choices can return as picks. */
-export function restoreAnswerChoices(answer: AnswerView, options: readonly QuestionOption[]): AnswerView {
+export function restoreAnswerChoices(
+  answer: AnswerView,
+  options: readonly QuestionOption[],
+  matchLabel = false,
+): AnswerView {
   if (!answer.dropped?.length) return answer;
-  const restored = answer.dropped.filter((choice) => options.some((option) => option.id === choice.id));
+  const restored = answer.dropped.filter((choice) => offersChoice(options, choice, matchLabel));
   if (!restored.length) return answer;
   const dropped = answer.dropped.filter((choice) => !restored.includes(choice));
   return { choices: [...answer.choices, ...restored], ...(dropped.length && { dropped }) };

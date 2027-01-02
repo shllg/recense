@@ -93,8 +93,10 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, options, block
   const [error, setError] = useState<string>();
   const { locked, write, mutation } = useAnswerWrite(reviewId, revision);
   const { retry, waiting, takeRowFocus } = use(AnswerControls);
-  const choices = draft?.answer?.choices.map((c) => c.id) ?? [];
-  const problem = useAnswerProblem(reviewId, target, choices);
+  const savedChoice = draft?.answer?.choices[0];
+  const offered = needsYouOptions({ kind, options });
+  const picked = offered.find((option) => option.id === savedChoice?.id && option.label === savedChoice.label);
+  const problem = useAnswerProblem(reviewId, target, savedChoice ? [savedChoice.id] : [], savedChoice?.label);
   const disabled = locked || mutation.isPending || !!problem;
   const text = kind === "answer";
   const describedBy = blockIds.map((block) => `block-${block}`).join(" ");
@@ -157,8 +159,8 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, options, block
         draft && <AnswerWords comment={draft} />
       ) : showActions ? (
         <div className="flex flex-wrap items-center gap-2 max-md:gap-x-1.5">
-          {needsYouOptions({ kind, options }).map(({ id: choice, label, recommended }) => {
-            const pressed = choices.includes(choice);
+          {offered.map(({ id: choice, label, recommended }) => {
+            const pressed = picked?.id === choice;
             return (
               <Button
                 key={choice}
@@ -209,8 +211,13 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, options, block
           >
             {text ? (savedBody ? "Edit answer" : "Write an answer") : savedBody ? "Edit note" : "Comment"}
           </Button>
-          {/* The phone keeps this line free, so the first press moves nothing below the row. */}
-          <span className={cn("inline-flex", !text && "max-md:min-h-5 max-md:basis-full")}>
+          {/* Reserve the badge line wherever the choices can wrap. */}
+          <span
+            className={cn(
+              "inline-flex",
+              options ? "min-h-5 basis-full items-center" : !text && "max-md:min-h-5 max-md:basis-full",
+            )}
+          >
             {draft && <ThreadStateBadge state="unsent" />}
           </span>
         </div>
@@ -231,7 +238,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, options, block
           </Button>
         )
       )}
-      {!readOnly && text && choiceWord(draft?.answer?.choices[0])}
+      {!readOnly && !picked && choiceWord(savedChoice)}
       {!readOnly && draft && <SetAside comment={draft} />}
       {!readOnly && !note && savedBody && <p className="m-0 whitespace-pre-wrap">{savedBody}</p>}
       {!readOnly && retry && (

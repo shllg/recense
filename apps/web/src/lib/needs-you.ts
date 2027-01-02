@@ -64,10 +64,16 @@ export function splitApprovalFeedback(
     const rowId =
       needsYou && target.kind === "question" && target.path === NEEDS_YOU_PATH ? target.questionId : undefined;
     const current = rowId && !questionChanged && rows?.find((row) => row.question?.id === rowId);
-    for (const comment of comments) {
-      if (!isUnsentComment(comment)) continue;
+    // Only the newest answer has a change flag. Older option drafts may be stale.
+    const drafts = comments.filter(isUnsentComment);
+    for (const comment of drafts) {
       if (!rowId) otherBlockers++;
-      else if (current && current.kind !== "answer" && isPlainAccept(comment, current.options)) {
+      else if (
+        current &&
+        current.kind !== "answer" &&
+        (!current.options || drafts.length === 1) &&
+        isPlainAccept(comment, current.options)
+      ) {
         accepts.add(comment.id);
         acceptedRows.add(rowId);
       } else rowBlockers++;

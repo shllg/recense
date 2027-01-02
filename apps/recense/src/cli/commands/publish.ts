@@ -272,7 +272,7 @@ export async function publishCommand(
         collected.forInstance(instanceId),
         collected.blobs,
         target.features,
-        io.stderr,
+        warn,
       );
       published = new Set(request.files.map((file) => file.path));
       if (localReviewId) request.reviewId = localReviewId;

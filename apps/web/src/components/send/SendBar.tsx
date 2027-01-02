@@ -97,7 +97,7 @@ export function SendBar({
     unsavedReason,
     retiredReason,
     pendingApprovalReason,
-    needsYou: { open, total, acceptedRows },
+    needsYou: { open, total, acceptedRows, openRecommendation },
     sendReason,
     retryFeedback,
   } = send;
@@ -669,6 +669,11 @@ export function SendBar({
             {open > 0 && (
               <span className="mt-2 block">
                 {open} of {total} Needs you {plural(total, "row")} {open === 1 ? "is" : "are"} still open.
+              </span>
+            )}
+            {openRecommendation && (
+              <span className="mt-2 block">
+                For an open row with a recommended option, the agent goes with that option.
               </span>
             )}
             {openQuestions > 0 && (

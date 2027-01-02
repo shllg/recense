@@ -172,7 +172,13 @@ export function useReviewSend({
     disabled,
     unsavedReason,
     retiredReason,
-    needsYou: { ...needsYouCounts(shown?.writeup.needsYou), acceptedRows },
+    needsYou: {
+      ...needsYouCounts(shown?.writeup.needsYou),
+      acceptedRows,
+      openRecommendation:
+        shown?.seq === newestRevision &&
+        shown.writeup.needsYou?.some((row) => row.question?.open && row.options?.some((option) => option.recommended)),
+    },
     pendingApprovalReason,
     sendReason,
     retryFeedback,

@@ -4,10 +4,14 @@ import {
   isPdfPath,
   LIMITS,
   MEDIA_PINS_FEATURE,
+  NEEDS_YOU_OPTIONS,
   NEEDS_YOU_PATH,
   NEWS_TARGETS_FEATURE,
+  offersChoice,
+  type QuestionOption,
   wireHtmlLook,
 } from "@recense/contract";
+import { quotedOptionLabel } from "@recense/core";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import {
@@ -286,13 +290,22 @@ export async function checkBundleWriteups(
   if (hasMediaPins && !features.includes(MEDIA_PINS_FEATURE)) return { kind: "unsupportedMediaPins" as const };
 }
 
+function isThumb(choice: QuestionOption) {
+  return NEEDS_YOU_OPTIONS.some((thumb) => thumb.id === choice.id && thumb.label === choice.label);
+}
+
 function rowComment(prompt: string, comment: typeof comments.$inferSelect, written: boolean) {
-  const choice = comment.answer?.choices[0]?.label;
-  const dropped = comment.answer?.dropped?.map(({ label }) => label).join(", ");
+  const choice = comment.answer?.choices[0];
+  const dropped = comment.answer?.dropped ?? [];
   const quote = prompt.replace(/\r\n|[\r\n\u2028\u2029]/gu, "\n> ");
   const lines = ["Answer to a Needs you row. The agent wrote the row:", "", `> ${quote}`, ""];
-  if (!written) lines.push(`Reviewer's choice: ${choice ?? "none"}`);
-  if (dropped) lines.push(`Set aside: ${dropped}`);
+  if (choice && !isThumb(choice)) lines.push("Reviewer's choice, in the agent's words:", quotedOptionLabel(choice), "");
+  else if (!written) lines.push(`Reviewer's choice: ${choice?.label ?? "none"}`);
+  const thumbs = dropped.filter(isThumb);
+  if (thumbs.length) lines.push(`Set aside: ${thumbs.map((option) => option.label).join(", ")}`);
+  const labels = dropped.filter((option) => !isThumb(option));
+  if (labels.length) lines.push("Set aside, in the agent's words:");
+  for (const label of labels) lines.push(quotedOptionLabel(label), "");
   if (comment.body) lines.push(written ? "Reviewer's answer:" : "Reviewer's note:", comment.body);
   const text = lines.join("\n");
   return text.slice(0, LIMITS.commentBodyChars).replace(/[\uD800-\uDBFF]$/u, "");
@@ -440,6 +453,7 @@ export async function snapshot(
           .selectDistinct({
             fingerprint: revisionQuestions.fingerprint,
             type: revisionQuestions.type,
+            needsYou: revisionQuestions.needsYou,
             options: revisionQuestions.options,
           })
           .from(revisionQuestions)
@@ -451,7 +465,7 @@ export async function snapshot(
     const { choices, fingerprint } = answer;
     const version = byFingerprint.get(fingerprint);
     if (!version) throw new CliError("Missing question for stored answer");
-    const offered = answer.dropped.filter(({ id }) => version.options.some((option) => option.id === id));
+    const offered = answer.dropped.filter((choice) => offersChoice(version.options, choice, !!version.needsYou));
     const dropped = version.type === "many" ? offered : offered.slice(0, Math.max(0, 1 - choices.length));
     return { choices, fingerprint, ...(dropped.length && { dropped }) };
   }
@@ -463,9 +477,11 @@ export async function snapshot(
   // Only the copy changes. An old hub cannot represent row answers or comments bound to approvals.
   const convert = new Map<string, string>();
   const writtenAnswers = new Set<string>();
+  let omittedOptions = false;
   if (!hubHasNeedsYou || !hubHasNeedsYouOptions) {
     // A thread spans revisions. Even one option list makes that row incompatible with a yes-no hub.
     const optionRows = new Set(rowQuestions.filter((row) => row.type === "one").map((row) => row.id));
+    omittedOptions = optionRows.size > 0;
     // The same thread can switch between a choice and a written answer across revisions.
     for (const row of rowQuestions) if (row.type === "text") writtenAnswers.add(row.fingerprint);
     const prompts = new Map(rowQuestions.map((row) => [`${row.revisionId}:${row.id}`, row.text]));
@@ -587,5 +603,5 @@ export async function snapshot(
   const unsupported = await checkWriteups?.(prepared.bundle);
   if (unsupported) return unsupported;
   if (!resend) await q.update(reviews).set({ movedToUrl }).where(where);
-  return { kind: "bundle" as const, resend, convertedThreads: kept.size, omittedAnswers, ...prepared };
+  return { kind: "bundle" as const, resend, convertedThreads: kept.size, omittedAnswers, omittedOptions, ...prepared };
 }

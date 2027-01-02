@@ -275,7 +275,7 @@ function DraftComposer({
   const note = body.trim() ? body : "";
   const choices = answer?.choices.map((choice) => choice.id) ?? [];
   const reason =
-    useAnswerProblem(reviewId, target, choices) ||
+    useAnswerProblem(reviewId, target, choices, answer?.choices[0]?.label) ||
     (answer?.dropped?.length && !choices.length && !note ? carriedAnswerReason : undefined);
   const canSave =
     !reason &&

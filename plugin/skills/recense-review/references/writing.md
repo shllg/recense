@@ -340,8 +340,9 @@ Write a single proposal as a sentence the reviewer can Accept or Decline. For �
 write a `decide` question and list its `options`. The reviewer picks one button. Give 2 to 6
 options, each with a unique `id` (1 to 64 lowercase letters, digits or hyphens, starting with
 a letter or digit) and a nonblank one-line plain text `label` of at most 120 characters.
-Make each label a complete answer. Mark the choice you will use if the reviewer approves
-without answering with `"recommended": true`. Mark at most one.
+Reserve `yes` and `no` for Accept and Decline. Make each label a complete answer.
+Use `"recommended": true` for the choice to follow if the reviewer sees the options
+and approves without answering. Mark at most one.
 
 If the reviewer needs to take a step, ask for the outcome. For “Did you run the check?”,
 offer “I ran it” and “Merge without it”. Recommend neither. Approval alone cannot tell you

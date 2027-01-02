@@ -474,12 +474,53 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     });
   });
 
+  test("attach counts unanswered option reviews once when an answers-only hub loses a reply", async () => {
+    const f = await fixture();
+    const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+    const options = [
+      { id: "two", label: "Two", recommended: true },
+      { id: "four", label: "Four" },
+    ];
+    manifest.writeup.needsYou = [
+      { kind: "decide", text: "How many trays?", options },
+      { kind: "decide", text: "How many shelves?", options },
+    ];
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    await f.publish("trays");
+    await f.publish("shelves");
+    const fetcher = globalThis.fetch;
+    const imports: number[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetcher(input, init);
+      if (String(input) === `${f.hub.url}/api/v1/capabilities`) {
+        const caps = Capabilities.parse(await response.json());
+        return Response.json({ ...caps, features: caps.features.filter((name) => name !== NEEDS_YOU_OPTIONS_FEATURE) });
+      }
+      if (String(input).endsWith("/import")) {
+        imports.push(response.status);
+        if (imports.length === 1) throw new TypeError("Synthetic response lost after commit");
+      }
+      return response;
+    });
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    expect(imports).toEqual([201, 200, 201]);
+    expect(attached.stderr.filter((line) => line.includes("Needs you"))).toEqual([
+      "recense: this hub does not support options on Needs you rows. Accept and Decline replace options in 2 reviews.\n",
+    ]);
+    const repeated = await f.command(["attach", f.pairing.url]);
+    expect(repeated.code, repeated.text).toBe(0);
+    expect(repeated.text).not.toContain("Needs you");
+  });
+
   test("attach converts only threads that ever offered options on an answers-only hub", async () => {
     const f = await fixture();
     const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
     const options = [
       { id: "two", label: "Two", recommended: true },
-      { id: "yes", label: "Four" },
+      { id: "four", label: "**Four**" },
+      { id: "empty", label: "none" },
+      { id: "old", label: "[Old](plan.md)" },
     ];
     manifest.writeup.needsYou = [
       { kind: "decide", text: "How many trays?", options },
@@ -516,7 +557,7 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
         await local.request(`/threads/${ids[0]}/comments`, {
           revision: 1,
           body: "Count again.",
-          answer: { choices: ["yes"] },
+          answer: { choices: ["four"] },
         })
       ).status,
     ).toBe(201);
@@ -527,10 +568,25 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       kind: "go",
       comments: [
         {
-          answer: { type: "one", choices: [{ id: "yes", label: "Four" }], line: "Four. Note: Count again." },
+          answer: { type: "one", choices: [{ id: "four", label: "**Four**" }], line: "**Four**. Note: Count again." },
         },
       ],
     });
+    for (const choice of ["empty", "old"]) {
+      const response = await local.request(`/threads/${ids[0]}/comments`, {
+        revision: 1,
+        body: "Check first.",
+        answer: { choices: [choice] },
+      });
+      expect(response.status).toBe(201);
+    }
+    expect((await local.request(`/reviews/${reviewId}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
+    const draft = await local.request(`/threads/${ids[0]}/comments`, {
+      revision: 1,
+      body: "Try again.",
+      answer: { choices: ["old"] },
+    });
+    expect(draft.status).toBe(201);
     delete manifest.writeup.needsYou[0].options;
     await writeFile(f.manifest, JSON.stringify(manifest));
     expect((await f.publish()).result.revision).toBe(2);
@@ -545,7 +601,7 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     const attached = await f.command(["attach", f.pairing.url]);
     expect(attached.code, attached.text).toBe(0);
     expect(attached.stderr.filter((line) => line.includes("Needs you"))).toEqual([
-      "recense: this hub does not support options on Needs you rows. 1 thread copied as whole-review comments, 1 answer on approvals left out.\n",
+      "recense: this hub does not support options on Needs you rows. Accept and Decline replace options in 1 review, 1 thread copied as whole-review comments, 1 answer on approvals left out.\n",
     ]);
     const imported = requests.mock.calls.find(([url]) => String(url).endsWith("/import"));
     const bundle = ImportBundle.parse(JSON.parse(String(imported?.[1]?.body)));
@@ -554,10 +610,14 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       { target: { kind: "review" } },
       { target: { kind: "question", path: NEEDS_YOU_PATH } },
     ]);
-    expect(bundle.comments).toHaveLength(2);
     expect(bundle.comments[0]).toMatchObject({ answer: { choices: [NEEDS_YOU_OPTIONS[0]] } });
-    expect(bundle.comments[1]?.body).toContain("Reviewer's choice: Four");
-    expect(bundle.comments[1]?.body).toContain("Count again.");
+    const intro = "Answer to a Needs you row. The agent wrote the row:\n\n> How many trays?\n\n";
+    expect(bundle.comments.slice(1).map((comment) => comment.body)).toEqual([
+      `${intro}Reviewer's choice, in the agent's words:\n> \\*\\*Four\\*\\*\n\nReviewer's note:\nCount again.`,
+      `${intro}Reviewer's choice, in the agent's words:\n> none\n\nReviewer's note:\nCheck first.`,
+      `${intro}Reviewer's choice, in the agent's words:\n> \\[Old\\](plan.md)\n\nReviewer's note:\nCheck first.`,
+      `${intro}Reviewer's choice: none\nSet aside, in the agent's words:\n> \\[Old\\](plan.md)\n\nReviewer's note:\nTry again.`,
+    ]);
   });
 
   test("attach reports converted notes and omitted answers once when the hub loses its import reply", async () => {

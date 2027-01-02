@@ -9620,7 +9620,7 @@ const platformDecision = {
   kind: "decide" as const,
   options: [
     { id: "both", label: "Both platforms", recommended: true as const },
-    { id: "yes", label: "East only" },
+    { id: "east", label: "East only" },
   ],
 };
 
@@ -9633,7 +9633,11 @@ test("a decision replaces and clears a single pick, keeping a saved note", async
   expect(row.getByRole("button", { name: "Comment" })).toBeTruthy();
   expect(askButton("Accept")).toBeTruthy();
   expect(askButton("Decline")).toBeTruthy();
+  const badgeLine = both.parentElement?.lastElementChild;
+  expect(badgeLine?.classList.contains("basis-full")).toBe(true);
+  expect(badgeLine?.classList.contains("min-h-5")).toBe(true);
   await pressChoice(both, true);
+  expect(row.getByText("Unsent").parentElement).toBe(badgeLine);
   await pressChoice(east, true);
   expect(both.getAttribute("aria-pressed")).toBe("false");
   await pressChoice(east, false);
@@ -9650,7 +9654,7 @@ test("a decision replaces and clears a single pick, keeping a saved note", async
   expect(askButton("Approve revision 1").disabled).toBe(true);
 });
 
-test("a pick named yes needs Send and shows its label afterwards", async () => {
+test("a nonrecommended Needs you pick needs Send and shows its label afterwards", async () => {
   const { threads } = await openRows([platformDecision]);
   await pressChoice(await screen.findByRole("button", { name: "East only" }), true);
   const approve = askButton("Approve revision 1");
@@ -9665,16 +9669,96 @@ test("a pick named yes needs Send and shows its label afterwards", async () => {
   expect(screen.queryByText("Accepted")).toBeNull();
 });
 
+const openRecommendation = "For an open row with a recommended option, the agent goes with that option.";
+
+test.each([true, false])(
+  "Needs you approval explains an open recommendation only when present (%s)",
+  async (recommended) => {
+    const options = recommended
+      ? platformDecision.options
+      : platformDecision.options.map(({ id, label }) => ({ id, label }));
+    await openRows([{ kind: "decide", options }]);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve revision 1" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent?.includes(openRecommendation)).toBe(recommended);
+  },
+);
+
+test("Needs you approval explains why two unsent recommendations need Send", async () => {
+  await openRows([platformDecision], ({ add }) => {
+    const thread = add("decide");
+    const first = thread.comments[0];
+    if (!first) throw new Error("Missing draft");
+    thread.comments.push({ ...first, id: crypto.randomUUID() });
+  });
+  const approve = await screen.findByRole<HTMLButtonElement>("button", { name: "Approve revision 1" });
+  expect(approve.disabled).toBe(true);
+  expect(document.getElementById(approve.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "Send your answers under Needs you first. The agent has to act on them.",
+  );
+});
+
 test("approval includes a recommended decision without a note", async () => {
   const { writes } = await openRows([platformDecision]);
   await pressChoice(await screen.findByRole("button", { name: /Both platforms Recommended/ }), true);
   fireEvent.click(askButton("Approve revision 1"));
   const dialog = within(await screen.findByRole("alertdialog"));
   expect(dialog.getByText("Your answer to 1 row goes out with the approval.")).toBeTruthy();
+  expect(dialog.queryByText(openRecommendation)).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: "Approve" }));
   await screen.findByRole("button", { name: "Change answer" });
   expect(screen.getByText("Both platforms")).toBeTruthy();
   expect(writes.at(-1)?.payload).toEqual({ revision: 1, kind: "approve" });
+});
+
+test.each(["both", "west"])(
+  "an older Needs you row shows a saved label it cannot resubmit (viewed id %s)",
+  async (optionId) => {
+    const rows = await needsYouFixture([platformDecision]);
+    rows.add("decide", false, "Keep the evening service.");
+    const current = rows.view();
+    const previous = structuredClone(current);
+    const option = previous.writeup.needsYou?.[0]?.options?.[0];
+    if (!option) throw new Error("Missing option");
+    option.id = optionId;
+    option.label = "West only";
+    newest = 2;
+    review = { ...item, unsentCount: 1 };
+    openingRevision({ ...current, writeupEmpty: false }, { ...previous, writeupEmpty: false });
+    mount(`/r/${id}?rev=1&tab=writeup`);
+    const west = await screen.findByRole("button", { name: /West only Recommended/ });
+    const row = within(west.closest("dd") as HTMLElement);
+    expect(row.getByText("Both platforms").tagName).toBe("BDI");
+    expect(row.getAllByRole("button", { pressed: false })).toHaveLength(2);
+    expect(row.getByRole("button", { name: "Edit note" }).getAttribute("aria-disabled")).toBe("true");
+    await row.findByText("Open revision 2 to change this answer.");
+    fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit comment" }), { target: { value: "Count again." } });
+    expect(askButton("Save changes").disabled).toBe(true);
+    expect(screen.getByText("Open revision 2 to change this answer.")).toBeTruthy();
+  },
+);
+
+test("a changed Needs you label stays set aside when saving a note", async () => {
+  const label = "<b>West only</b>";
+  const { writes } = await openRows([platformDecision], ({ add }) => {
+    const thread = add("decide");
+    thread.questionChanged = true;
+    const comment = thread.comments[0];
+    if (comment) comment.answer = { choices: [], dropped: [{ id: "both", label }] };
+  });
+  const both = await screen.findByRole("button", { name: /Both platforms Recommended/ });
+  const row = within(both.closest("dd") as HTMLElement);
+  expect(row.getAllByRole("button", { pressed: false })).toHaveLength(2);
+  expect(row.getByText(/^Set aside:/).querySelector("bdi")?.textContent).toBe(label);
+  fireEvent.click(row.getByRole("button", { name: "Comment" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Check both." } });
+  fireEvent.click(askButton("Save note"));
+  await row.findByRole("button", { name: "Edit note" });
+  expect(writes[0]?.payload).toMatchObject({ body: "Check both.", answer: { choices: [] } });
+  expect(row.getByText(/^Set aside:/).querySelector("bdi")?.textContent).toBe(label);
+  expect(both.getAttribute("aria-pressed")).toBe("false");
 });
 
 test("a previous Accept stays Accepted when the decision gains options", async () => {

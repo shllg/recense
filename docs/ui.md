@@ -137,7 +137,9 @@ known exceptions, not to copy.
      Choosing **Follow** disables the button and shortcut and closes any approval dialog.
      The reason reads "Send the picks you follow first, or leave them open."
      Open rows and unanswered questions allow approval. The "Approve revision N?" dialog
-     counts open rows and rows whose answers go out with the approval. On a pub or review
+     counts open rows and rows whose answers go out with the approval. If any open row has
+     a recommendation, it adds "For an open row with a recommended option, the agent goes with that option."
+     Two unsent answers on a row with options need Send first. On a pub or review
      it also says how many questions remain unanswered, if any. An unsent answer to a
      question in the set blocks Approve.
    - On the phone a Send takes two taps: the bar's **Send** opens the "Send feedback" sheet, whose
@@ -531,7 +533,11 @@ States. A part that can be in one of these states shows it:
   - After Send the row shows the picked label, **Accepted** or **Declined** for the thumbs,
     any saved text, the agent's replies and **Change answer**.
     An unchanged row keeps its draft. A changed row shows **Question changed** and lists
-    any choices set aside. Drafts on removed rows follow under **No longer asked** with
+    any choices set aside. A pick matches by id and label. When an older revision lacks
+    that choice, the row shows the saved answer as text and leaves every button unpressed.
+    The reviewer can edit the note on a revision that offers the pick. Option rows reserve
+    space for **Unsent** before the first pick.
+    Drafts on removed rows follow under **No longer asked** with
     **Delete**, even when no rows remain.
 - Changes defaults to Full. Changes since an earlier revision show as `ChangedMarker` ("Changed in rev N", "revision N" for
   screen readers) with a violet line. A run's label opens the comment that asked for the change.

@@ -21,7 +21,7 @@ function expectedForm(issue: ManifestIssue): string {
   const needsYou = issue.path[0] === "writeup" && issue.path[1] === "needsYou";
   if (needsYou && issue.path[3] === "options") {
     if (field === "options") return `2 to ${LIMITS.questionOptions} options`;
-    if (field === "id") return "lowercase letters, digits and -, at most 64";
+    if (field === "id") return "1 to 64 lowercase letters, digits and -, starting with a letter or digit";
     if (field === "label" && issue.code !== "too_big") return "a nonblank one-line label";
     if (field === "recommended") return "true or omitted";
     if (typeof field === "number") return "an id, a label and optionally recommended";

@@ -223,7 +223,7 @@ test("decision options follow the last block once, escaping labels like question
     .join("\n\n");
   expect(markdown.indexOf("- `a`")).toBeGreaterThan(markdown.indexOf(last.id));
   expect(markdown).toContain(
-    "- `a`: \\<script\\>\\<img onerror\\> (recommended)\n- `b`: \\[x\\](javascript:run()) \\`code\\`",
+    "> Grow *seeds*.\n>\n> - `a`: \\<script\\>\\<img onerror\\> (recommended)\n> - `b`: \\[x\\](javascript:run()) \\`code\\`",
   );
 });
 

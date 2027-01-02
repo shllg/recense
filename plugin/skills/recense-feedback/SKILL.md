@@ -195,21 +195,20 @@ For `questionChanged: true`, ask again only if the question is still asked, need
 and no reviewer answer settles it.
 Name followed picks in the next writeup or Ask intro.
 
-A question comment's `answer` has `questionId`, agent-written `prompt`, `type`, `choices` of
-`{ id, label }` and an optional summary `line`. Act on the reviewer's `note` (the comment body)
-and the options they selected, read by the labels they saw.
-If an option's id and label disagree, confirm the selection in the next round before acting.
+An `answer` has `questionId`, agent-written `prompt`, `type`, `choices` of `{ id, label }` and
+optional summary `line`. Act on the reviewer's `note` (comment body) and the options
+they selected, read by the labels they saw.
+For rows and file questions, use the original prompt and labels. `questionChanged: true`
+means the question changed or vanished. `dropped` lists picks set aside. If the question changed,
+a choice was dropped or an id and label disagree, confirm the answer next round before acting.
 
-For file questions (`one`, `many`, `yes-no`), a note with no choices means none of the options
-only if `dropped` is empty or absent. It lists choices set aside after a change. With `questionChanged: true`,
-the question changed or went away after the reviewer answered. Use its own prompt and labels.
-If the question changed or a choice was dropped, confirm the answer in the next round before acting on it.
-
-`needsYou` marks a row. Its `prompt` is the row text. On `one`, the pick decides and a note
-alone means none of the options if nothing was set aside. On `yes-no` rows, `yes` accepts
-the proposal, `no` declines it (follow the note) and a note alone is a comment. An `answer` row has only a note.
-`approve` may list `answers`. Send no reply. For open rows with options, use the recommendation
-if any. Next revision, drop settled rows from `needsYou` and put each outcome in `decisions`.
+On `one`, `many` and file `yes-no`, a note alone means none of the options unless picks were set aside.
+`needsYou` marks a row. Its `prompt` is the row text. On `one`, the pick decides. On `yes-no` rows,
+`yes` accepts, `no` declines (follow the note) and a note alone is a comment. An `answer` row has only a note.
+`approve` may list `answers`. Send no reply. On approval, use the recommendation for an open
+row only if the reviewer saw the options. With no recommendation or with options left out
+by publish or attach, the row stays undecided. Ask again. Neither `yes` nor `no` picks an omitted option.
+Next revision, drop settled rows from `needsYou` and put each outcome in `decisions`.
 Keep open rows' text and options unchanged to preserve drafts.
 
 An Ask uses `fix-clear`. Reply to each answer by comment `id`. Use `fixed` if acted on, `held` for follow-ups.

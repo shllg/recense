@@ -694,6 +694,20 @@ describe("needsYou", () => {
       expect(publish(kind).error?.issues[0]?.path).toEqual(["writeup", "needsYou", 1, "options"]);
   });
 
+  test.each(["yes", "no"])("decisions reserve the thumb id %s at the option path", (id) => {
+    const row = { ...items[0], options: [first, { ...second, id }] };
+    const result = PublishManifest.safeParse({
+      ...manifest,
+      writeup: { ...manifest.writeup, needsYou: [items[1], row] },
+    });
+    expect(result.error?.issues).toContainEqual(
+      expect.objectContaining({
+        path: ["writeup", "needsYou", 1, "options", 1, "id"],
+        message: "yes and no are reserved for Accept and Decline",
+      }),
+    );
+  });
+
   test("decisions require two to six strict options with distinct ids and at most one recommendation", () => {
     const six = Array.from({ length: 6 }, (_, i) => ({ id: String(i), label: "x".repeat(120) }));
     expect(NeedsYouItem.parse({ ...items[0], options: six }).options).toEqual(six);

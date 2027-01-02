@@ -177,6 +177,14 @@ export const NeedsYouPrompt = z.object({
 export function validateNeedsYouOptions(row: { kind: NeedsYouKind; options?: QuestionOption[] }, ctx: z.RefinementCtx) {
   if (row.options && row.kind !== "decide")
     ctx.addIssue({ code: "custom", path: ["options"], message: "only decide rows take options" });
+  // Older tabs send thumb ids without ever showing these labels.
+  for (const [index, { id }] of (row.options ?? []).entries())
+    if (id === "yes" || id === "no")
+      ctx.addIssue({
+        code: "custom",
+        path: ["options", index, "id"],
+        message: "yes and no are reserved for Accept and Decline",
+      });
 }
 
 export const NeedsYouItem = NeedsYouPrompt.extend({

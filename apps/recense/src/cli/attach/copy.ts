@@ -101,6 +101,7 @@ async function copy(
     itemsWithPicks = 0,
     reviewsWithMediaPins = 0,
     reviewsWithQuestions = 0,
+    reviewsWithoutOptions = 0,
     convertedThreads = 0,
     omittedAnswers = 0,
     failed = 0;
@@ -289,6 +290,7 @@ async function copy(
       else copied++;
       // A retry can find the copy this run just sent when its first reply was lost.
       if (!imported.skipped || (evidence.newMark && unknownSeen && !imported.deleted)) {
+        if (result.omittedOptions) reviewsWithoutOptions++;
         convertedThreads += result.convertedThreads;
         omittedAnswers += result.omittedAnswers;
       }
@@ -335,8 +337,11 @@ async function copy(
     }
   }
   signal.throwIfAborted();
-  if (convertedThreads || omittedAnswers) {
+  if (reviewsWithoutOptions || convertedThreads || omittedAnswers) {
+    const affected = `${reviewsWithoutOptions} ${plural(reviewsWithoutOptions, "review")}`;
     const changes = [
+      reviewsWithoutOptions &&
+        (hubHasNeedsYou ? `Accept and Decline replace options in ${affected}` : `options left out of ${affected}`),
       convertedThreads && `${convertedThreads} ${plural(convertedThreads, "thread")} copied as whole-review comments`,
       omittedAnswers && `${omittedAnswers} ${plural(omittedAnswers, "answer")} on approvals left out`,
     ].filter(Boolean);

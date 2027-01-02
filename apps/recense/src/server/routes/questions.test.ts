@@ -145,7 +145,7 @@ async function answerRow(id: string, row: NeedsYouItem, choices = ["yes"], body 
 const approve = (id: string, revision = 1) => f.request(`/reviews/${id}/sends`, "POST", { kind: "approve", revision });
 
 const small = { id: "small", label: "Small trays" };
-const large = { id: "yes", label: "Large trays" };
+const large = { id: "yes-large", label: "Large trays" };
 const bySize = { ...decide, options: [{ ...small, recommended: true as const }, large] };
 
 test("a decision stores and renders its options and sends the chosen id and label", async () => {
@@ -204,13 +204,83 @@ test.each([
     row: { ...decide, options: [...bySize.options, { id: "both", label: "Both" }] },
     pick: "both",
   },
-  { reason: "an option named yes", row: bySize, pick: large.id },
+  { reason: "an id beginning with yes", row: bySize, pick: large.id },
   { reason: "no recommendation", row: { ...decide, options: [small, large] }, pick: large.id },
   { reason: "a note", row: bySize, pick: small.id, note: "Count first." },
 ])("approval refuses a decision with $reason", async ({ row, pick, note }) => {
   const id = await publishRows([row]);
   await answerRow(id, row, [pick], note);
   await expectApprovalRefused(id, 1, 1);
+});
+
+test.each(["yes", "no"])("a stale thumb write of %s cannot select a decision option", async (thumb) => {
+  const id = await publishRows([bySize]);
+  const input = { revision: 1, target: rowTarget(bySize), answer: { choices: [thumb] }, body: "" };
+  await error(await f.request(`/reviews/${id}/threads`, "POST", input), 400, "invalid_request");
+  expect((await view(id, 1)).threads).toEqual([]);
+});
+
+test("a renamed row choice stays set aside through note edits and import", async () => {
+  const id = await publishRows([bySize]);
+  const { commentId } = await answerRow(id, bySize, [small.id]);
+  const renamed = { ...small, label: "Short trays", recommended: true as const };
+  await publishRows([{ ...decide, options: [renamed, large] }]);
+  const dropped = { choices: [], dropped: [small] };
+  expect((await view(id, 2)).threads).toMatchObject([{ questionChanged: true, comments: [{ answer: dropped }] }]);
+  expect(await inbox(id)).toMatchObject({ needsYouCount: 1 });
+  await expectApprovalRefused(id, 2, 1);
+  expect((await view(id, 1)).threads[0]?.comments[0]?.answer).toEqual({ choices: [small] });
+  const note = { revision: 2, body: "Count first.", answer: { choices: [] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", note)).status).toBe(204);
+  expect((await view(id, 2)).threads[0]?.comments[0]).toMatchObject({ body: note.body, answer: dropped });
+  await publishRows([{ ...decide, options: [renamed, large] }]);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual(dropped);
+  // A different pick can coexist with the old label. Only the pick counts toward the limit.
+  const pick = { ...note, revision: 3, answer: { choices: [large.id] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", pick)).status).toBe(204);
+  const { hub, data } = await bundleForHub(id);
+  const comment = required(data.comments[0]);
+  const wrong = {
+    ...comment,
+    answer: { ...required(comment.answer), dropped: [{ ...small, label: "Never offered" }] },
+  };
+  await error(await hub.importRequest("/import", { ...data, comments: [wrong] }), 400, "invalid_request");
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+  const copy = RevisionView.parse(await (await hub.request(`/reviews/${id}/revisions/3`, "GET")).json());
+  expect(copy.threads[0]?.comments[0]).toMatchObject({
+    body: note.body,
+    answer: { choices: [large], dropped: [small] },
+  });
+});
+
+test("a new pick replaces a set-aside label under the same row id", async () => {
+  const id = await publishRows([bySize]);
+  const { commentId } = await answerRow(id, bySize, [small.id]);
+  const renamed = { ...small, label: "Stacked trays" };
+  await publishRows([{ ...decide, options: [renamed, large] }]);
+  const edit = { revision: 2, body: "", answer: { choices: [small.id] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+  expect((await view(id, 2)).threads[0]?.comments[0]?.answer).toEqual({ choices: [renamed] });
+  await publishRows([bySize]);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual({ choices: [], dropped: [renamed] });
+});
+
+test("an Ask keeps a renamed choice by id, including a thumb id", async () => {
+  const question = {
+    id: "tray",
+    prompt: "Which tray?",
+    type: "one" as const,
+    options: [
+      { id: "yes", label: "Short" },
+      { id: "no", label: "Tall" },
+    ],
+  };
+  const id = await publish([question]);
+  await ask(id, "tray", ["yes"]);
+  await publish([{ ...question, options: [{ id: "yes", label: "Low" }, large] }]);
+  expect((await view(id, 2)).threads).toMatchObject([
+    { questionChanged: true, comments: [{ answer: { choices: [question.options[0]] } }] },
+  ]);
 });
 
 test("a removed option leaves the note and a changed thread that blocks approval", async () => {
@@ -229,7 +299,7 @@ test("a removed option leaves the note and a changed thread that blocks approval
 test("a decision switching between thumbs and options keeps its id and restores only offered choices", async () => {
   const id = await publishRows([decide]);
   const { commentId } = await answerRow(id, decide);
-  await publishRows([{ ...decide, options }]);
+  await publishRows([{ ...decide, options: [large, { id: "no-small", label: "No small trays" }] }]);
   expect((await view(id, 2)).threads).toMatchObject([
     {
       questionChanged: true,
@@ -248,11 +318,21 @@ test("a decision switching between thumbs and options keeps its id and restores 
   await f.db.query((q) =>
     q
       .update(comments)
-      .set({ answer: { choices: [], dropped: [small], fingerprint } })
+      .set({ answer: { choices: [], dropped: [{ id: "yes", label: "Another choice" }], fingerprint } })
       .where(and(eq(comments.ownerId, f.ownerId), eq(comments.id, commentId))),
   );
   expect(await inbox(id)).toMatchObject({ needsYouCount: 1 });
   expect((await view(id, 3)).writeup.needsYou?.[0]?.question?.open).toBe(true);
+});
+
+test("switching from decision options to thumbs sets the old choice aside", async () => {
+  const id = await publishRows([bySize]);
+  await answerRow(id, bySize, [large.id]);
+  await publishRows([decide]);
+  expect((await view(id, 2)).threads).toMatchObject([
+    { questionChanged: true, comments: [{ answer: { choices: [], dropped: [large] } }] },
+  ]);
+  await expectApprovalRefused(id, 2, 1);
 });
 
 test("publishing the four Needs you kinds creates row questions without a question set", async () => {
