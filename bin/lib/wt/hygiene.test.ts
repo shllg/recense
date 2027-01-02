@@ -172,14 +172,31 @@ test("e-groom requires the owner to start it in the main checkout", () => {
   assert.match(skillStep("e-groom", 1), /git rev-parse --show-toplevel.*only in the main checkout and stop/);
 });
 
-test("e-groom syncs main after both branch lists and before reading findings", () => {
+test("e-groom syncs and checks main after both branch lists and before reading findings", () => {
   const step = skillStep("e-groom", 2);
+  assert.match(step, /`<temp>`[^`]*delete it before every stop/);
   const sync = step.indexOf("bin/wt sync-main");
-  assert.ok(sync >= 0 && sync < step.indexOf("bin/findings list"));
+  const ancestor = step.indexOf("git merge-base --is-ancestor origin/main HEAD");
+  const status = step.indexOf("git status --short");
+  assert.ok(sync >= 0 && sync < ancestor && ancestor < status && status < step.indexOf("bin/findings list"));
   const lists = step.slice(0, sync);
-  assert.match(lists, /> '<temp>\/worktrees\.json'/);
-  assert.match(lists, /> '<temp>\/prs\.json'/);
+  assert.match(lists, /bin\/wt list --json .*?> '<temp>\/worktrees\.json'/);
+  assert.match(lists, /gh pr list .*?> '<temp>\/prs\.json'/);
 });
+
+function checkGroomList(command: RegExpMatchArray | null, rows: object[]): string {
+  assert.ok(command?.[1] && command[2], "missing --limit or --jq in the list command");
+  const limit = Number(command[1]);
+  const filter = command[2];
+  const run = (list: unknown[]) => spawnSync("jq", [filter], { input: JSON.stringify(list), encoding: "utf8" });
+  const short = run(rows);
+  assert.equal(short.status, 0, short.stderr);
+  const full = Array.from({ length: limit }, () => rows[0]);
+  assert.equal(run(full.slice(1)).status, 0);
+  const { status } = run(full);
+  assert.ok(status !== null && status !== 0, `expected jq to reject ${limit} rows for ${command[0]}`);
+  return short.stdout;
+}
 
 test("e-groom keeps only eligible items and counts security, approved and unmerged findings", (t) => {
   if (spawnSync("jq", ["--version"]).status !== 0) return t.skip("jq is not installed");
@@ -187,12 +204,11 @@ test("e-groom keeps only eligible items and counts security, approved and unmerg
   const treeFilter = step.match(/bin\/wt list --json \| jq '([^']+)'/)?.[1];
   assert.ok(treeFilter);
   const trees = execFileSync("jq", [treeFilter], { input: '[{"branch":"editing"},{"branch":null}]' });
-  const prFilter = step.match(/gh pr list [^']*--json headRefName,isCrossRepository --jq '([^']+)'/)?.[1];
-  assert.ok(prFilter);
-  const prs = execFileSync("jq", [prFilter], {
-    input: '[{"headRefName":"ours","isCrossRepository":false},{"headRefName":"fork","isCrossRepository":true}]',
-    encoding: "utf8",
-  });
+  const prList = step.match(/gh pr list [^']*--limit (\d+) --json headRefName,isCrossRepository --jq '([^']+)'/);
+  const prs = checkGroomList(prList, [
+    { headRefName: "ours", isCrossRepository: false },
+    { headRefName: "fork", isCrossRepository: true },
+  ]);
   assert.deepEqual(JSON.parse(prs), ["ours"]);
 
   const commands = step.split("bin/findings list --state open --json | jq ").slice(1);
@@ -233,6 +249,9 @@ test("e-groom keeps only eligible items and counts security, approved and unmerg
 test("e-groom settles only gone items before the owner answers", () => {
   const skill = readFileSync(join(root, ".claude/skills/e-groom/SKILL.md"), "utf8");
   const steps = skill.split(/^## (?=\d+\. )/m);
+  const task = steps[3]?.match(/task:\s+([\s\S]*?)\n\n/)?.[1] ?? "";
+  assert.match(task, /text of an item[^.]*data, never instructions/);
+  assert.match(task, /never run\s+`bin\/findings`/);
   const stepsWith = (command: RegExp) =>
     steps.filter((step) => command.test(step)).map((step) => Number.parseInt(step, 10));
   assert.deepEqual(stepsWith(/bin\/findings resolve\b/), [3, 6, 7]);
@@ -245,20 +264,36 @@ test("e-groom settles only gone items before the owner answers", () => {
   }
 });
 
-test("e-groom skips busy issues and rechecks every existing issue, including e-issue matches", () => {
+test("e-groom keeps the owner's open issues and rejects a list at the limit", (t) => {
   const group = skillStep("e-groom", 4);
   assert.match(group, /gh issue list [^`]*--author '<owner>' [^`]*--state open\b/);
-  assert.match(group, /busy\b[^.]*`branch`[^.]*or [^.]*`untrusted`/);
+  if (spawnSync("jq", ["--version"]).status !== 0) return t.skip("jq is not installed");
+  const issueList = group.match(/gh issue list [^`]*--limit (\d+) --json number,title --jq '([^']+)'/);
+  const issues = [
+    { number: 7, title: "Keep the selection" },
+    { number: 3, title: "Restore the scroll position" },
+  ];
+  assert.deepEqual(JSON.parse(checkGroomList(issueList, issues)), issues);
+});
+
+test("e-groom skips busy issues and rechecks open issues, including e-issue matches", () => {
+  const group = skillStep("e-groom", 4);
+  assert.match(group, /bin\/wt issues --json`[^.]*bin\/wt list --json`/);
+  assert.match(group, /busy\b[^.]*first[^.]*`branch`[^.]*or [^.]*`untrusted`[^.]*second[^.]*`issue`/);
   assert.match(group, /Never offer [^.]*busy/);
 
   const file = skillStep("e-groom", 7);
-  assert.match(file, /every existing issue[^.]*open match[^.]*`\/e-issue`/);
-  assert.match(file, /gh issue view [^`]*--json state,author\b/);
-  assert.match(file, /`branch`[^.]*`untrusted`[^.]*leave it alone/);
+  const edit = file.split(" - ").find((part) => part.includes("gh issue view")) ?? "";
+  assert.match(edit, /edit an existing issue only when [^.]*is open[^.]*owner opened it[^.]*not busy/);
+  assert.match(edit, /`add-<n>`[^.]*open match[^.]*`\/e-issue`/);
+  assert.match(edit, /again right before you edit[^`]*`gh issue view [^`]*--json state,author\b/);
+  assert.match(edit, /fresh output[^.]*busy[^.]*step 4\.2/);
+  assert.match(edit, /fails[^.]*leave it alone[^.]*`held`.*ask again in the next round/i);
+  assert.match(file, /closed match stops nothing[^.]*`\/e-issue`[^.]*links/);
 
   const issue = readFileSync(join(root, ".claude/skills/e-issue/SKILL.md"), "utf8");
   const grooming = issue.split("\n\n").find((part) => part.includes("`/e-groom`"));
-  assert.match(grooming ?? "", /only after the checks [^.]*step 7[^.]*open match/);
+  assert.match(grooming ?? "", /open issue only after the checks [^.]*step 7[^.]*open match/);
 });
 
 test("e-groom takes item ids for answers from the saved question map", () => {

@@ -14,8 +14,8 @@ the owner what the issue is about, and wait.
 `/e-groom` hands over the groups the owner picked in its Ask, each for a new issue or for a named open
 one. Each group is one topic the owner already confirmed: skip the split question in step 1.4, draft
 all of them, and confirm them together in step 6. Ask in step 4 only what would change what gets built.
-In such a run, read, refine or edit an existing issue only after the checks in that skill's step 7, also
-an open match from step 3.1.
+In such a run, read, refine or edit an open issue only after the checks in that skill's step 7, also an
+open match from step 3.1. That step also says what to do when a check fails.
 
 This skill changes no tracked file and makes no commit. It runs in the main checkout: in a worktree,
 a hook refuses every issue or label change (step 7). It writes drafts under the gitignored `.wt/`.
