@@ -110,17 +110,24 @@ const commands: CommandTable = {
 const HELP = `bin/findings: the local findings registry
 
 Registry:
-  add --file <file>                                record a finding (3 if already recorded). Follow-ups and retro notes may omit path and line.
-  list [--state <s>] [--kind <k>] [--path <p>] [--approved] [--json]   --approved selects approved code findings in any state
+  add --file <file>                                record a finding (3 if already recorded).
+                                                   Follow-ups and retro notes may omit path and line.
+  list [--state <s>] [--kind <k>] [--path <p>] [--approved] [--json]
+                                                   --approved selects approved code findings in any state
   show <id>                                        print the finding as JSON
-  repeat <id>                                      record another sighting (3 if this branch already counted). Every call from the main checkout counts.
+  repeat <id>                                      record another sighting (3 if this branch already counted).
+                                                   Every call from the main checkout counts.
   approve <id>... --priority P0|P1|P2              approve open findings from the main checkout
-  postpone <id>...                                 record when the owner put open findings aside for later (main checkout only)
+  postpone <id>...                                 record when the owner put open findings aside for later
+                                                   (main checkout only)
   release <id>...                                  reopen claimed findings
-  resolve <id>... (--fixed <sha> | --filed <issue> | --dismissed <reason> | --stale)   --filed records the GitHub issue number (--fixed and --filed only in the main checkout)
+  resolve <id>... (--fixed <sha> | --filed <issue> | --dismissed <reason> | --stale)
+                                                   --filed records the GitHub issue number
+                                                   (--fixed and --filed only in the main checkout)
 
 Fixer:
-  spawn <id,id> --slug <slug> [--model <m>] [--effort <e>]   start a fixer for approved findings
+  spawn <id,id> --slug <slug> [--model <m>] [--effort <e>]
+                                                   start a fixer for approved findings
   A fixer's merge prints FIXED <id> for each claim it records as fixed.
 
 ${EXIT_CODES}

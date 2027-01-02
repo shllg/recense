@@ -259,7 +259,7 @@ let afterLockHook: (() => void) | null = null;
 
 /** A separate, synchronous lock for findings. Callbacks must not take it again. */
 export function withStateLock<T>(repo: Repo, fn: () => T): T {
-  if (findingsLockHeld) throw new Error("withStateLock is not re-entrant per name");
+  if (findingsLockHeld) throw new Error("withStateLock is not re-entrant");
   const dir = stateDir(repo);
   try {
     if (!lstatSync(repo.commonDir).isDirectory()) throw new Error("invalid common directory");

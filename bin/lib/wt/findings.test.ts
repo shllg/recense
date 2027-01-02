@@ -1700,11 +1700,11 @@ test("bin/findings help lists every registry and fixer command", async () => {
     );
   }
   assert.equal(lines.filter((line) => line.includes("--slug")).length, 1);
-  assert.match(result.stdout, /add .*Follow-ups and retro notes may omit path and line/);
+  assert.match(result.stdout, /add .*\s+Follow-ups and retro notes may omit path and line/);
   assert.match(result.stdout, /repeat <id>.*3 if this branch already counted/);
-  assert.match(result.stdout, /list .*--approved selects approved code findings in any state/);
+  assert.match(result.stdout, /list .*\s+--approved selects approved code findings in any state/);
   assert.match(result.stdout, /postpone <id>.*record when the owner put open findings aside for later/);
-  assert.match(result.stdout, /resolve .*--filed records the GitHub issue number/);
+  assert.match(result.stdout, /resolve .*\s+--filed records the GitHub issue number/);
   assert.doesNotMatch(result.stdout, /\b(?:groom|page|skip)\b/);
   for (const args of [[], ["--help"], ["-h"]]) assert.deepEqual(await cli(...args), result);
 });

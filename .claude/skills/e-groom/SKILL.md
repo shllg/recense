@@ -48,8 +48,8 @@ groom, give both counts and stop.
 Split the items into ranges of at most 30 and dispatch one `Explore` sub-agent per range with
 `model: "sonnet"`, several at a time. Give each the path of `items.json`, its range and this task:
 
-- Read the range with `jq 'map(.)[<from>:<to>]' '<temp>/items.json'`. Run one plain command per call,
-  with no shell loop. Change nothing.
+- Read the range with `jq 'map(.)[<from>:<to>]' '<temp>/items.json'`, which starts at 0 and leaves out
+  `<to>`. Run one plain command per call, with no shell loop. Change nothing.
 - For each `source.branch` once, read what the owner already accepted. Get the PR number from
   `<main>/bin/wt pr number --branch '<branch>' --state merged`, then the body from
   `gh pr view --repo github.com/<owner>/<name> <number> --json body`. Take `<owner>/<name>` from
@@ -61,7 +61,7 @@ Split the items into ranges of at most 30 and dispatch one `Explore` sub-agent p
   - `evidence`: a `file:line` and what it shows;
   - `effect`: one sentence on what goes wrong and for whom;
   - `cause`: a few words that two items with the same cause would share;
-  - `drop`: the reason from step 4 that speaks for dropping it, or null;
+  - `drop`: the reason from step 4 that speaks for dropping it, or null, also for a `gone` item;
   - `security`: true when the item is in fact a security problem.
 
 Every id of the range must come back exactly once. Dispatch the missing ones again.
