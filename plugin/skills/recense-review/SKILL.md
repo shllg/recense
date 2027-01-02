@@ -276,7 +276,7 @@ Write the opening fields below. The app groups them for the reviewer.
   A single proposal gets Accept and Decline. For “this or that”, use `decide` with `options`,
   2 to 6 buttons in order. Each has a unique `id` (1 to 64 lowercase letters, digits or hyphens,
   starting with a letter or digit) and a nonblank one-line plain text `label` of at most 120 characters.
-  Reserve `yes` and `no` for Accept and Decline.
+  Never use `yes` or `no` as an id. They stand for Accept and Decline.
   Mark at most one with `"recommended": true`. Mark the outcome to use if the reviewer sees
   the options and approves without answering. For a step the reviewer must take, list outcomes
   such as “I ran it” and “Merge without it”. Recommend none. Approval cannot tell you whether

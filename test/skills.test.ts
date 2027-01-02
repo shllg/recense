@@ -1253,7 +1253,7 @@ test("review guidance writes a decision brief with no verdict", () => {
     "write a `decide` question and list its `options`",
     "Give 2 to 6 options",
     "at most 120 characters",
-    "Reserve `yes` and `no` for Accept and Decline.",
+    "Never use `yes` or `no` as an id. They stand for Accept and Decline.",
     "Mark at most one.",
     "Recommend neither. Approval alone cannot tell you that someone ran a command.",
     "Keep each open row's text and options unchanged",
@@ -1264,7 +1264,7 @@ test("review guidance writes a decision brief with no verdict", () => {
     expect(needsYou).toContain(rule);
   for (const guide of [text, read("plugin/skills/recense-review/references/manifest.md")]) {
     const guidance = guide.replace(/\s+/g, " ");
-    expect(guidance).toContain("Reserve `yes` and `no` for Accept and Decline.");
+    expect(guidance).toContain("Never use `yes` or `no` as an id. They stand for Accept and Decline.");
     expect(guidance).toContain(
       "If publish says it left out options on Needs you rows, the reviewer sees Accept and Decline. Neither button nor approval picks an option. Ask again.",
     );

@@ -188,7 +188,7 @@ For “this or that”, add `options` to a `decide` item. No other kind takes op
 Give 2 to 6 entries in button order, each with only these fields.
 
 - `id` must be unique in the row and match `^[a-z0-9][a-z0-9-]{0,63}$`.
-  Reserve `yes` and `no` for Accept and Decline.
+  Never use `yes` or `no` as an id. They stand for Accept and Decline.
 - `label` is nonblank plain text on one line, at most 120 characters.
 - Set `"recommended": true` on the outcome to use if the reviewer sees the options and approves
   without answering. Omit the field elsewhere. At most one option can have it.

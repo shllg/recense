@@ -3377,7 +3377,7 @@ Only `decide` takes options. The list has 2 to 6 strict entries, each with a uni
 `QuestionSlug` id, a nonblank one-line plain text label of 1 to 120 well-formed UTF-16
 code units and optional `recommended: true` on at most one entry. The CLI names
 `writeup.needsYou.<index>.options` for the wrong kind, count or number of recommendations.
-It names the individual id or label for a duplicate or invalid id or invalid label.
+It names the single id or label when an id is repeated or invalid, or a label is invalid.
 Ids start with a lowercase letter or digit. On a Needs you row, `yes` and `no` are reserved
 for Accept and Decline. The error names `writeup.needsYou.<index>.options.<index>.id`.
 File questions may still use both ids.
