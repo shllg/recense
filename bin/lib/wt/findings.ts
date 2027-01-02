@@ -286,9 +286,14 @@ function readFinding(repo: Repo, id: string, missingCode: 1 | 2 = 1): Finding {
   return finding;
 }
 
+function requireOpenFinding(finding: Finding): void {
+  if (finding.state !== "open")
+    throw new WtError(1, `Finding ${finding.id} is claimed or resolved. Nothing was changed.`);
+}
+
 function readOpenFinding(repo: Repo, id: string): Finding {
   const finding = readFinding(repo, id);
-  if (finding.state !== "open") throw new WtError(1, `Finding ${id} is claimed or resolved. Nothing was changed.`);
+  requireOpenFinding(finding);
   return finding;
 }
 
@@ -697,7 +702,13 @@ export function resolveMergedFindings(repo: Repo, ids: string[], target: ClaimOw
   });
 }
 
-export function resolveFindings(repo: Repo, ids: string[], value: FindingResolution, owner?: ClaimOwner): void {
+export function resolveFindings(
+  repo: Repo,
+  ids: string[],
+  value: FindingResolution,
+  owner?: ClaimOwner,
+  ifOpen = false,
+): void {
   const validIds = checkedFindingIds(ids);
   const resolution = object(value, [], Object.keys(RESOLUTION_KEYS));
   if (Object.keys(resolution).length !== 1) invalid("resolution");
@@ -728,7 +739,12 @@ export function resolveFindings(repo: Repo, ids: string[], value: FindingResolut
     const findings = validIds.map((id) => findingToSettle(repo, id, caller));
     if (state === "filed" && findings.some((finding) => finding.kind === "security"))
       throw new WtError(2, "Security findings never go into an issue. Nothing was changed.");
-    if (findings.some((finding) => finding.state !== "open" && finding.state !== "claimed"))
+    if (ifOpen) {
+      for (const finding of findings) {
+        requireOpenFinding(finding);
+        if (finding.approval) throw new WtError(1, `Finding ${finding.id} is approved. Nothing was changed.`);
+      }
+    } else if (findings.some((finding) => finding.state !== "open" && finding.state !== "claimed"))
       throw new WtError(1, "The finding is already resolved.");
     if (detail.commit) {
       const result = run("git", [...GIT_BASE, "cat-file", "-t", detail.commit], gitOptions(repo));

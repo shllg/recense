@@ -1046,6 +1046,33 @@ test("resolve and release implement state transitions and clear claims", async (
   }
 });
 
+test("resolve --if-open refuses the whole batch at the first approved, claimed or resolved finding", async () => {
+  const open = addFinding(repo, note("follow-up")).id;
+  const approved = addFinding(repo, input()).id;
+  const claimed = addFinding(repo, input({ rule: "claimed" })).id;
+  const resolved = addFinding(repo, note("retro")).id;
+  approveFindings(repo, [approved, claimed], "P1");
+  claimFindings(repo, [claimed], target());
+  resolveFindings(repo, [resolved], { stale: true });
+  const before = storedRecords();
+  for (const [id, ...rest] of [[approved], [claimed], [resolved], [approved, claimed]] as const) {
+    const result = await cli("resolve", open, id, ...rest, "--stale", "--if-open");
+    assert.equal(result.code, 1, result.stderr);
+    const reason = id === approved ? "approved" : "claimed or resolved";
+    assert.equal(result.stderr.trim(), `Finding ${id} is ${reason}. Nothing was changed.`);
+    assert.deepEqual(storedRecords(), before);
+  }
+});
+
+for (const [state, ...args] of [["stale"], ["dismissed", "Already covered"], ["filed", "42"]] as const) {
+  test(`resolve --${state} --if-open settles a batch of open findings`, async () => {
+    const ids = [addFinding(repo, input()).id, addFinding(repo, note("follow-up")).id];
+    const result = await cli("resolve", ...ids, `--${state}`, ...args, "--if-open");
+    assert.equal(result.code, 0, result.stderr);
+    for (const id of ids) assert.equal(showFinding(repo, id).state, state);
+  });
+}
+
 test("resolve --filed moves a batch from open and claimed to filed with one issue number", async () => {
   const open = addFinding(repo, input({ size: "large" })).id;
   const followUp = addFinding(repo, note("follow-up")).id;
@@ -1093,6 +1120,10 @@ test("resolve refuses a whole batch for an invalid, missing or resolved id or a 
     if (id === security) assert.match(result.stderr, /Security findings never go into an issue/);
     assert.deepEqual(storedRecords(), before);
   }
+  const refused = await cli("resolve", filed, security, "--filed", "42", "--if-open");
+  assert.equal(refused.code, 2, refused.stderr);
+  assert.match(refused.stderr, /Security findings never go into an issue/);
+  assert.deepEqual(storedRecords(), before);
   const result = await cli("resolve", open, security, "--dismissed", "Already covered");
   assert.equal(result.code, 0, result.stderr);
   for (const id of [open, security]) assert.equal(showFinding(repo, id).resolution?.reason, "Already covered");
@@ -1154,6 +1185,10 @@ test("a linked worktree cannot fix, file or postpone a batch", async () => {
       "A fixer's merge records its findings as fixed. A worktree cannot resolve a finding as fixed. Nothing was changed.",
     ],
     [["resolve", ...ids, "--filed", "42"], "Only the main checkout files findings as issues. Nothing was changed."],
+    [
+      ["resolve", ...ids, "--filed", "42", "--if-open"],
+      "Only the main checkout files findings as issues. Nothing was changed.",
+    ],
     [["postpone", ...ids], "Only the main checkout postpones findings. Nothing was changed."],
   ] as const) {
     const result = await runWt(join(fx.main, "bin/findings"), [...args], { cwd: worktree });
@@ -1223,6 +1258,7 @@ test("resolution rejects missing or competing choices, noncommits, and unsafe re
   const secret = ["gh", "p_", "Ab01".repeat(9)].join("");
   for (const flags of [
     [],
+    ["--if-open"],
     ["--stale", "--dismissed", "reason"],
     ["--filed"],
     ["--filed", "42", "--stale"],
@@ -1690,7 +1726,7 @@ test("bin/findings help lists every registry and fixer command", async () => {
     "approve <id>... --priority P0|P1|P2",
     "postpone <id>...",
     "release <id>...",
-    "resolve <id>... (--fixed <sha> | --filed <issue> | --dismissed <reason> | --stale)",
+    "resolve <id>... (--fixed <sha> | --filed <issue> | --dismissed <reason> | --stale) [--if-open]",
     "spawn <id,id> --slug <slug> [--model <m>] [--effort <e>]",
     "Exit codes:",
   ]) {
@@ -1705,6 +1741,8 @@ test("bin/findings help lists every registry and fixer command", async () => {
   assert.match(result.stdout, /list .*\s+--approved selects approved code findings in any state/);
   assert.match(result.stdout, /postpone <id>.*record when the owner put open findings aside for later/);
   assert.match(result.stdout, /resolve .*\s+--filed records the GitHub issue number/);
+  assert.match(result.stdout, /--if-open .*claimed, resolved or approved/);
+  assert.ok(result.stdout.split("\n").every((line) => line.length <= 120));
   assert.doesNotMatch(result.stdout, /\b(?:groom|page|skip)\b/);
   for (const args of [[], ["--help"], ["-h"]]) assert.deepEqual(await cli(...args), result);
 });

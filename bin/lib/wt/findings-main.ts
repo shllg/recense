@@ -98,10 +98,11 @@ const commands: CommandTable = {
   resolve({ repo, args }) {
     const { flags, positionals } = options(
       args,
-      { fixed: "string", filed: "string", dismissed: "string", stale: "boolean" },
+      { fixed: "string", filed: "string", dismissed: "string", stale: "boolean", "if-open": "boolean" },
       args.length,
     );
-    resolveFindings(repo, positionals, flags as FindingResolution);
+    const { "if-open": ifOpen, ...resolution } = flags;
+    resolveFindings(repo, positionals, resolution as FindingResolution, undefined, ifOpen === true);
     return 0;
   },
   spawn: async (ctx) => (await import("./herdr.ts")).spawnFindingsCommand(ctx),
@@ -121,9 +122,10 @@ Registry:
   postpone <id>...                                 record when the owner put open findings aside for later
                                                    (main checkout only)
   release <id>...                                  reopen claimed findings
-  resolve <id>... (--fixed <sha> | --filed <issue> | --dismissed <reason> | --stale)
+  resolve <id>... (--fixed <sha> | --filed <issue> | --dismissed <reason> | --stale) [--if-open]
                                                    --filed records the GitHub issue number
                                                    (--fixed and --filed only in the main checkout)
+                                                   --if-open refuses a batch with a claimed, resolved or approved item
 
 Fixer:
   spawn <id,id> --slug <slug> [--model <m>] [--effort <e>]
