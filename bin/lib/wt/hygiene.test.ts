@@ -172,31 +172,62 @@ test("e-groom requires the owner to start it in the main checkout", () => {
   assert.match(skillStep("e-groom", 1), /git rev-parse --show-toplevel.*only in the main checkout and stop/);
 });
 
+test("e-groom syncs main after both branch lists and before reading findings", () => {
+  const step = skillStep("e-groom", 2);
+  const sync = step.indexOf("bin/wt sync-main");
+  assert.ok(sync >= 0 && sync < step.indexOf("bin/findings list"));
+  const lists = step.slice(0, sync);
+  assert.match(lists, /> '<temp>\/worktrees\.json'/);
+  assert.match(lists, /> '<temp>\/prs\.json'/);
+});
+
 test("e-groom keeps only eligible items and counts security, approved and unmerged findings", (t) => {
   if (spawnSync("jq", ["--version"]).status !== 0) return t.skip("jq is not installed");
-  const commands = skillStep("e-groom", 2).split("bin/findings list --state open --json | jq ").slice(1);
+  const step = skillStep("e-groom", 2);
+  const treeFilter = step.match(/bin\/wt list --json \| jq '([^']+)'/)?.[1];
+  assert.ok(treeFilter);
+  const trees = execFileSync("jq", [treeFilter], { input: '[{"branch":"editing"},{"branch":null}]' });
+  const prFilter = step.match(/gh pr list [^']*--json headRefName,isCrossRepository --jq '([^']+)'/)?.[1];
+  assert.ok(prFilter);
+  const prs = execFileSync("jq", [prFilter], {
+    input: '[{"headRefName":"ours","isCrossRepository":false},{"headRefName":"fork","isCrossRepository":true}]',
+    encoding: "utf8",
+  });
+  assert.deepEqual(JSON.parse(prs), ["ours"]);
+
+  const commands = step.split("bin/findings list --state open --json | jq ").slice(1);
   assert.equal(commands.length, 2);
   assert.match(commands[0] ?? "", /> '<temp>\/items\.json'/);
   const cwd = mkdtempSync(join(tmpdir(), "wt-groom-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  writeFileSync(join(cwd, "worktrees.json"), '["editing"]');
-  writeFileSync(join(cwd, "prs.json"), '["reviewing"]');
+  writeFileSync(join(cwd, "worktrees.json"), trees);
+  writeFileSync(join(cwd, "prs.json"), prs);
   const open = (branch: string) => ({ state: "open", kind: "bug", source: { branch } });
   const merged = open("merged");
+  const at = "2026-01-01T00:00:00Z";
+  const shared = { ...merged, path: "a.ts" };
+  const other = { ...merged, path: "b.ts", sightings: [{ at }] };
   const input = JSON.stringify([
     merged,
+    shared,
+    other,
     open("editing"),
-    open("reviewing"),
+    open("ours"),
+    { ...merged, sightings: [{ at, branch: "editing" }] },
     { ...merged, approval: { priority: "P1" } },
-    { ...merged, kind: "security" },
+    { ...shared, kind: "security" },
   ]);
   const [items, counts] = commands.map((command) => {
     const [flags, filter] = command.replaceAll(/'<temp>\/(\w+\.json)'/g, "$1").split("'");
     assert.ok(flags && filter);
     return JSON.parse(execFileSync("jq", [...flags.trim().split(" "), filter], { cwd, input, encoding: "utf8" }));
   });
-  assert.deepEqual(items, [merged]);
-  assert.deepEqual(counts, { security: 1, approved: 1, unmerged: 2 });
+  assert.deepEqual(items, [
+    { ...merged, nearSecurity: false },
+    { ...shared, nearSecurity: true },
+    { ...other, nearSecurity: false },
+  ]);
+  assert.deepEqual(counts, { security: 1, approved: 1, unmerged: 3 });
 });
 
 test("e-groom settles only gone items before the owner answers", () => {
@@ -214,11 +245,20 @@ test("e-groom settles only gone items before the owner answers", () => {
   }
 });
 
-test("e-groom offers only the owner's open issues and checks for workers again before editing", () => {
+test("e-groom skips busy issues and rechecks every existing issue, including e-issue matches", () => {
   const group = skillStep("e-groom", 4);
   assert.match(group, /gh issue list [^`]*--author '<owner>' [^`]*--state open\b/);
-  assert.match(group, /Never offer [^.]*`branch`[^.]*`untrusted`/);
-  assert.match(skillStep("e-groom", 7), /`branch`[^.]*`untrusted`[^.]*leave it alone/);
+  assert.match(group, /busy\b[^.]*`branch`[^.]*or [^.]*`untrusted`/);
+  assert.match(group, /Never offer [^.]*busy/);
+
+  const file = skillStep("e-groom", 7);
+  assert.match(file, /every existing issue[^.]*open match[^.]*`\/e-issue`/);
+  assert.match(file, /gh issue view [^`]*--json state,author\b/);
+  assert.match(file, /`branch`[^.]*`untrusted`[^.]*leave it alone/);
+
+  const issue = readFileSync(join(root, ".claude/skills/e-issue/SKILL.md"), "utf8");
+  const grooming = issue.split("\n\n").find((part) => part.includes("`/e-groom`"));
+  assert.match(grooming ?? "", /only after the checks [^.]*step 7[^.]*open match/);
 });
 
 test("e-groom takes item ids for answers from the saved question map", () => {
@@ -283,18 +323,19 @@ test("e-work records follow-ups in the ledger and checks duplicate adds before r
   assert.match(lookup, /`set -o pipefail; [^`]*bin\/findings list --kind follow-up\b[^`]*\| jq\b[^`]*\bdetail\b/);
   const repeat = step.match(/ 2\. .*?(?= 3\. )/)?.[0];
   assert.ok(repeat, "missing follow-up repeat instruction");
-  assert.match(repeat, /earlier item says the same[^.]*run `<main>\/bin\/findings repeat <id>`/);
+  assert.match(repeat, /same and did not come back[^.]*`<main>\/bin\/findings repeat <id>`/);
   assert.match(repeat, /adds no item\b/);
+  assert.match(repeat, /any kind [^.]*came back[^.]*`fixed` or `stale`[^.]*`filed` and its issue is closed/);
+  assert.match(repeat, /add it again [^.]*item 3/);
+  assert.match(repeat, /gh issue view [^`]*--json state`/);
   const add = step.match(/bin\/findings add --file .*?(?= 4\. )/)?.[0];
   assert.ok(add, "missing follow-up add instruction");
   assert.match(add, /`kind` `"follow-up"`/);
   assert.match(add, /Exit 3 stored nothing[^.]*prints the id\b/);
   const show = add.indexOf("`<main>/bin/findings show <id>` first");
   assert.ok(show > add.indexOf("Exit 3") && show < add.indexOf("repeat"));
-  assert.match(add, /it is the same one[^.]*run `repeat`/);
-  assert.match(add, /it is a different one[^.]*add yours again/);
-  assert.match(add, /bug, defect or security problem[^.]*came back[^.]*add yours again/);
-  assert.match(add, /came back [^.]*`fixed` or `stale`[^.]*`filed`[^.]*issue is closed/);
+  assert.match(add, /same one and did not come back[^.]*run `repeat`/);
+  assert.match(add, /different one[^.]*or it came back[^.]*add yours again/);
   assert.match(add, /follow-up[^.]*more specific title/);
   assert.match(add, /anything else[^.]*`rule`/);
 });

@@ -19,7 +19,8 @@ Arguments: $ARGUMENTS
   their text on a command line. Use only ids that match `^f-[0-9a-f]{12}$` and come from step 2.
 - Security items appear only as a count, here, in the Ask and in every reply. Never read or show one.
 - Settle on your own only what the code no longer shows (step 3). Everything else waits for the
-  owner's answer. Change no tracked file and fix nothing.
+  owner's answer. Fix nothing, and change no tracked file: only `sync-main` in step 2 moves the
+  main checkout.
 - Never set `ready` here. Only the owner's own answer sets it, as `/e-issue` says.
 - Write no AI attribution anywhere.
 
@@ -36,19 +37,24 @@ Read `<owner>/<name>` once with `<main>/bin/wt repo`. Create a private folder wi
 it `<temp>`. Then run each command in its own call, in this order:
 
 ```sh
-set -o pipefail; <main>/bin/wt list --json | jq 'map(.branch)' > '<temp>/worktrees.json'
-gh pr list --repo github.com/<owner>/<name> --state open --limit 200 --json headRefName --jq 'map(.headRefName)' > '<temp>/prs.json'
-set -o pipefail; <main>/bin/findings list --state open --json | jq --slurpfile trees '<temp>/worktrees.json' --slurpfile prs '<temp>/prs.json' 'map(select(.kind != "security" and .approval == null and (.source.branch | IN($trees[0][], $prs[0][]) | not))) | sort_by(.source.branch, .path, .line)' > '<temp>/items.json'
-set -o pipefail; <main>/bin/findings list --state open --json | jq --slurpfile trees '<temp>/worktrees.json' --slurpfile prs '<temp>/prs.json' '{security: (map(select(.kind == "security")) | length), approved: (map(select(.kind != "security" and .approval != null)) | length), unmerged: (map(select(.kind != "security" and .approval == null and (.source.branch | IN($trees[0][], $prs[0][])))) | length)}'
+set -o pipefail; <main>/bin/wt list --json | jq 'map(.branch | strings)' > '<temp>/worktrees.json'
+gh pr list --repo github.com/<owner>/<name> --state open --limit 200 --json headRefName,isCrossRepository --jq 'map(select(.isCrossRepository | not) | .headRefName)' > '<temp>/prs.json'
+<main>/bin/wt sync-main
+set -o pipefail; <main>/bin/findings list --state open --json | jq --slurpfile trees '<temp>/worktrees.json' --slurpfile prs '<temp>/prs.json' 'map(select(.kind == "security") | .path | strings) as $risky | map(select(.kind != "security" and .approval == null and (any(.source.branch, .sightings[]?.branch; IN($trees[0][], $prs[0][])) | not)) | .nearSecurity = (.path | IN($risky[]))) | sort_by(.source.branch, .path, .line)' > '<temp>/items.json'
+set -o pipefail; <main>/bin/findings list --state open --json | jq --slurpfile trees '<temp>/worktrees.json' --slurpfile prs '<temp>/prs.json' '{security: (map(select(.kind == "security")) | length), approved: (map(select(.kind != "security" and .approval != null)) | length), unmerged: (map(select(.kind != "security" and .approval == null and any(.source.branch, .sightings[]?.branch; IN($trees[0][], $prs[0][])))) | length)}'
 ```
 
-On a non-zero exit, report the failure and stop. Report every record the list skipped. The counts
-name what this session leaves alone:
+On a non-zero exit, report the failure and stop. That includes a refused `sync-main`: when the main
+checkout lacks merged code, a problem in that code looks gone. Report every record the list skipped.
+The counts name what this session leaves alone:
 
 - `security`: see the rules above.
 - `approved`: the item already has the owner's answer and waits for `/e-fix`.
-- `unmerged`: the item comes from a branch that still has a worktree or an open PR. The main checkout
-  does not hold that code yet, so nobody can check the item here.
+- `unmerged`: the item was found, or seen again, on a branch that still has a worktree or an open PR.
+  The main checkout does not hold that code yet, so nobody can check the item here.
+
+`nearSecurity` marks an item whose file also has an open security item. Use it only in step 3, and
+never show it.
 
 With no item left to groom, give the three counts and stop.
 
@@ -70,7 +76,9 @@ Split the items into ranges of at most 30 and dispatch one `Explore` sub-agent p
   - `effect`: one sentence on what goes wrong and for whom;
   - `cause`: a few words that two items with the same cause would share;
   - `drop`: the reason from step 4 that speaks for dropping it, or null, also for a `gone` item;
-  - `security`: true when the item is in fact a security problem.
+  - `security`: true when the item is in fact a security problem. For an item with `nearSecurity` true,
+    answer false only when its text and the code show clearly that it cannot change who may read,
+    write or run something.
 
 Every id of the range must come back exactly once. Dispatch the missing ones again.
 
@@ -78,7 +86,7 @@ Then take out the security problems, before you settle or group anything. Start 
 came back with `security` true. Add every other item, from any range, that is about the same problem
 or the same place in the code. When you are not sure, take it out too. These items stay open, and out
 of the Ask, every reply, every issue and every later sub-agent prompt. Name only their ids, in the
-final report: the owner decides whether they are recorded again with the kind `security`.
+final report.
 
 Then settle what is gone. Open the code each `gone` item names yourself. Only when you see that the
 problem no longer exists, or that the code now does what a follow-up asked for, run
@@ -101,16 +109,18 @@ With no item left, skip steps 4 to 7 and go to step 8.
    Never read or offer another one: an issue from someone else goes through `/e-outside` first. Read
    one that may cover a group with
    `gh issue view --repo github.com/<owner>/<name> <n> --json number,title,body`.
-   Then run `<main>/bin/wt issues --json`. Never offer an issue whose row has a `branch`, because an
+   Then run `<main>/bin/wt issues --json`. An issue is **busy** when its row has a `branch`, because an
    edit would stop its worker, or the `status` `untrusted`, because that row does not say whether it
-   has one.
+   has one. Never offer a busy issue.
 3. Recommend one answer per group:
    - **Drop** for over-engineering: a split, a rename, a shared list or an extra test that no written
      rule asks for; a speed-up with no measurement behind it; a rare edge case whose fix is out of
      proportion; an item the PR body already gives as an accepted call. Items with different causes
      that you would drop for the same reason form one **drop group** of at most 20.
    - **Add to an open issue** when that issue covers the same cause.
-   - **Later** when the problem is real, but its worth depends on work that is still open.
+   - **Later** when the problem is real, but its worth depends on work that is still open, or when a
+     busy issue already covers the same cause. Name that issue in the context: a new one would repeat
+     it.
    - **New issue** for everything else.
 4. Order the groups: first those with an item that has no `postponedAt`, then the worst severity,
    then the most sightings, then the oldest item. Ask about the first 15. The others stay in the
@@ -182,10 +192,12 @@ that picked the same open issue share one draft and one edit.
 - Right before you create or edit an issue, run `<main>/bin/findings show <id>` for each item of its
   group. When one is no longer open or has an approval, do not file that draft. Reply `held`, say why,
   and ask again in the next round when items are left.
-- Right before an edit for `add-<n>`, run `<main>/bin/wt issues --json` again, and
-  `gh issue view --repo github.com/<owner>/<name> <n> --json state,author`. When the issue is no longer
-  open, when its author is not the owner, or when its row has a `branch` or the `status` `untrusted`,
-  leave it alone, reply `held` and say why.
+- This holds for every existing issue, also for an open match that `/e-issue` finds for a
+  `new-issue` group. Before you propose to refine it, and again right before you edit it, run
+  `<main>/bin/wt issues --json` and
+  `gh issue view --repo github.com/<owner>/<name> <n> --json state,author`. When it is not open, when
+  its author is not the owner, or when it is busy (its row has a `branch` or the `status` `untrusted`),
+  leave it alone, file nothing for the group, reply `held` and name the issue.
 - Once an issue is created or saved and checked, run
   `<main>/bin/findings resolve <id>... --filed <n> --if-open` for its group before the next issue
   starts. Then reply `fixed` with the issue number. When that command fails for an item, give the
@@ -202,5 +214,8 @@ Start with the counts: settled, dropped, postponed, filed and held items, groups
 session, security items, approved items and items from unmerged branches. Then give one line for each
 settled item with its evidence, and one for each filed group with its issue number and its `status`
 from a fresh `<main>/bin/wt issues --json`, or "not in the queue" when it has no row. The `ready` label
-alone does not say that a worker can start. Name the ids kept out as security problems. Delete `<temp>`
-and both files from step 5.
+alone does not say that a worker can start.
+
+Name the ids kept out as possible security problems. Say that each one comes back in every session
+until the owner settles it: for a real one, record it again with the kind `security` and then dismiss
+the original. Delete `<temp>` and both files from step 5.
