@@ -193,8 +193,8 @@ Give 2 to 6 entries in button order, each with only these fields.
 - Set `"recommended": true` on the outcome to use if the reviewer sees the options and approves
   without answering. Omit the field elsewhere. At most one option can have it.
 
-If publish says it left out options on Needs you rows, the reviewer sees Accept and Decline.
-Neither button nor approval picks an option. Ask again.
+If publish says it left out options on Needs you rows, the reviewer does not see them. Nothing
+they press picks an option, and neither does an approval. Ask again.
 
 For a reviewer step, list outcomes such as “I ran it” and “Merge without it”. Recommend none.
 Approval alone cannot confirm the step. Keep an open row's text and options unchanged next time.

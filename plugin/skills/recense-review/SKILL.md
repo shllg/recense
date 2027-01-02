@@ -281,8 +281,8 @@ Write the opening fields below. The app groups them for the reviewer.
   the options and approves without answering. For a step the reviewer must take, list outcomes
   such as “I ran it” and “Merge without it”. Recommend none. Approval cannot tell you whether
   they ran it.
-  If publish says it left out options on Needs you rows, the reviewer sees Accept and Decline.
-  Neither button nor approval picks an option. Ask again.
+  If publish says it left out options on Needs you rows, the reviewer does not see them. Nothing
+  they press picks an option, and neither does an approval. Ask again.
   Keep each open row's text and options unchanged in the next revision.
   `[]` says nothing needs a decision. Write it only when you write `decisions` from first-hand intent.
   With `decisions: null`, leave `needsYou` out. See "Needs you" in the writing reference.

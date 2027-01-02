@@ -1266,7 +1266,7 @@ test("review guidance writes a decision brief with no verdict", () => {
     const guidance = guide.replace(/\s+/g, " ");
     expect(guidance).toContain("Never use `yes` or `no` as an id. They stand for Accept and Decline.");
     expect(guidance).toContain(
-      "If publish says it left out options on Needs you rows, the reviewer sees Accept and Decline. Neither button nor approval picks an option. Ask again.",
+      "If publish says it left out options on Needs you rows, the reviewer does not see them. Nothing they press picks an option, and neither does an approval. Ask again.",
     );
   }
   expect(text.replace(/\s+/g, " ")).toContain("With `decisions: null`, leave `needsYou` out.");
