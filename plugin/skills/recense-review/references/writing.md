@@ -342,8 +342,8 @@ options, each with a unique `id` (1 to 64 lowercase letters, digits or hyphens, 
 a letter or digit) and a nonblank one-line plain text `label` of at most 120 characters.
 Never use `yes` or `no` as an id. They stand for Accept and Decline.
 Make each label a complete answer.
-Use `"recommended": true` for the choice to follow if the reviewer sees the options
-and approves without answering. Mark at most one.
+Use `"recommended": true` for the outcome to use when the reviewer approves without
+answering. Mark at most one.
 
 If the reviewer needs to take a step, ask for the outcome. For “Did you run the check?”,
 offer “I ran it” and “Merge without it”. Recommend neither. Approval alone cannot tell you

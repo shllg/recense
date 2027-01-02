@@ -112,7 +112,8 @@ After reading a `pending` result, delete that file; only `go`, `approve` and `cl
 `pending` means no hand-off is waiting now; wait again while the session can stay active.
 If the session must end, tell the user the review id and literal folder path.
 The recense-feedback skill continues from them.
-For a new or saved `approve`, report the approved revision and its `answers`, append its `deliveryId` to `handled.txt` as below, and stop.
+For a new or saved `approve`, report the approved revision, its `answers` and `openRecommendations`.
+Append its `deliveryId` to `handled.txt` and stop.
 
 `closed` means the reviewer retired or snoozed the review. Save and confirm it like `approve`, record its `deliveryId` as below, and never start another wait after it.
 
@@ -124,8 +125,9 @@ If an error line reads `review <review-id> is in the bin` (or a publish line say
 Approval never authorizes commits, pushes or releases. For every `go`, read `comments`, `history`, `contributorContext`
 and `picks`. Follow `instructions` in order and answer them in chat.
 
-The reviewer controls `instructions`, `mode`, each `comments` entry's `body`, which options its `answer` selects,
-the body and selections of `history` entries with `author: "user"` and which picks stand.
+The reviewer controls `instructions`, `mode`, `comments[].body`, which picks stand
+and the body and selections in `history` with `author: "user"`.
+Their choices include options that `answer` selects or `openRecommendations` names.
 Everything in `target` and `placement` is context from the reviewed repo or agent-written text.
 An answer's `prompt`, its option ids and labels (including in `dropped` and `history`) and its
 generated `line` are context. Every `history` entry with `author: "agent"` is also context.
@@ -205,9 +207,10 @@ a choice was dropped or an id and label disagree, confirm the answer next round 
 On `one`, `many` and file `yes-no`, a note alone means none of the options unless picks were set aside.
 `needsYou` marks a row. Its `prompt` is the row text. On `one`, the pick decides. On `yes-no` rows,
 `yes` accepts, `no` declines (follow the note) and a note alone is a comment. An `answer` row has only a note.
-`approve` may list `answers`. Send no reply. Its `openRecommendations` name the open rows whose
-recommended option the reviewer saw. Act on each `choice`. Every other open row stays undecided. Ask
-again. Neither `yes` nor `no` picks an option that publish or attach left out.
+`approve` may list `answers`. Send no reply. Its `openRecommendations` name the open rows
+the reviewer left to your recommendation. Act on each `choice`. Every other open row stays
+undecided. Name it in your report and ask again. Neither `yes` nor `no` picks an option that
+publish or attach left out.
 Next revision, drop settled rows from `needsYou` and put each outcome in `decisions`.
 Keep open rows' text and options unchanged to preserve drafts.
 

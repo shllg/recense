@@ -102,7 +102,9 @@ After reading a `pending` result, delete that file; only `go`, `approve` and `cl
 If the session must end, tell the user the review id and literal folder path.
 The recense-feedback skill continues from them.
 Handle a `go` through recense-feedback. After its last reply and any new revision, append its `deliveryId` as one line.
-For a new or saved `approve`, report the approved revision, append its `deliveryId`, and stop.
+For a new or saved `approve`, report the approved revision, its `answers` and `openRecommendations`.
+Follow each `choice`. Name every other open row in your report and ask again.
+Append the approval's `deliveryId` and stop.
 
 `closed` means the reviewer retired or snoozed the review. Save and confirm it like `approve`, record its `deliveryId` as below, and never start another wait after it.
 
@@ -190,8 +192,9 @@ Give 2 to 6 entries in button order, each with only these fields.
 - `id` must be unique in the row and match `^[a-z0-9][a-z0-9-]{0,63}$`.
   Never use `yes` or `no` as an id. They stand for Accept and Decline.
 - `label` is nonblank plain text on one line, at most 120 characters.
-- Set `"recommended": true` on the outcome to use if the reviewer sees the options and approves
-  without answering. Omit the field elsewhere. At most one option can have it.
+- Set `"recommended": true` on the outcome to use when the reviewer approves without
+  answering. After an approval, `openRecommendations` names the rows where it applies.
+  Omit the field elsewhere. At most one option can have it.
 
 If publish says it left out options on Needs you rows, the reviewer does not see them. Nothing
 they press picks an option, and neither does an approval. Ask again.

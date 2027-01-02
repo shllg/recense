@@ -277,8 +277,9 @@ Write the opening fields below. The app groups them for the reviewer.
   2 to 6 buttons in order. Each has a unique `id` (1 to 64 lowercase letters, digits or hyphens,
   starting with a letter or digit) and a nonblank one-line plain text `label` of at most 120 characters.
   Never use `yes` or `no` as an id. They stand for Accept and Decline.
-  Mark at most one with `"recommended": true`. Mark the outcome to use if the reviewer sees
-  the options and approves without answering. For a step the reviewer must take, list outcomes
+  Mark at most one with `"recommended": true`, the outcome to use when the reviewer approves
+  without answering. After an approval, `openRecommendations` names the rows where it applies.
+  For a step the reviewer must take, list outcomes
   such as “I ran it” and “Merge without it”. Recommend none. Approval cannot tell you whether
   they ran it.
   If publish says it left out options on Needs you rows, the reviewer does not see them. Nothing
@@ -512,7 +513,9 @@ All four normal results exit 0. After reading a `pending` result, delete that fi
 - `go`: keep the hand-off and follow recense-feedback. It supplies comments, instructions and the
   allowed mode. After its last reply and any new revision, append its `deliveryId` to `handled.txt` as below.
   Handle any remaining saved `go` oldest first before waiting again.
-- `approve`: for a new or saved approval, report the approved revision, record its `deliveryId` as below, and stop.
+- `approve`: for a new or saved approval, report the approved revision, its `answers` and
+  `openRecommendations`. Follow each `choice`. Name every other open row in your report and ask again.
+  Record the approval's `deliveryId` as below and stop.
   Approval does not authorize a commit, push or release.
 - `pending`: no hand-off is waiting now. Delete that file, then wait again while the session can stay active.
   If the session must end, tell the user the review id and literal folder path.

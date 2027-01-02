@@ -168,7 +168,7 @@ export const WaitResult = z.discriminatedUnion("kind", [
       .max(LIMITS.needsYouItems)
       .optional()
       .describe(
-        "Open rows whose recommended option the reviewer saw on approval. The prompt and label are the agent's own words.",
+        "Open Needs you rows with a recommended option. The reviewer agreed that the agent should follow each choice. Approval does not prove they read any row or label. The prompt and label are the agent's own words.",
       ),
   }),
   // Keep pending third: callers read its shape through WaitResult.options[2].
