@@ -1,6 +1,8 @@
 import {
   effectiveQuestionOptions,
   LIMITS,
+  NEEDS_YOU_PATH,
+  offersChoice,
   type QuestionSetView,
   restoreAnswerChoices,
   type ThreadView,
@@ -165,7 +167,8 @@ export function askFixture() {
       .map(({ id, label }) => ({ id, label }));
     const newest = set.questions.find((q) => q.id === question.id);
     const available = newest ? effectiveQuestionOptions(newest) : offered;
-    const remaining = selected.filter(({ id }) => available.some((o) => o.id === id));
+    const row = target.kind === "question" && target.path === NEEDS_YOU_PATH;
+    const remaining = selected.filter((choice) => offersChoice(available, choice, row));
     const choices = newest && newest.type !== "many" && remaining.length > 1 ? [] : remaining;
     const removed = selected.filter((o) => !choices.includes(o));
     const comment = {
@@ -182,7 +185,7 @@ export function askFixture() {
       const saved = thread.comments.find((c) => c.id === comment.id);
       if (!saved) throw new Error("Missing test answer");
       const dropped = saved.answer?.dropped?.filter(
-        ({ id }) => !payload.answer.choices.includes(id) && !offered.some((option) => option.id === id),
+        (choice) => !payload.answer.choices.includes(choice.id) && !offersChoice(offered, choice, row),
       );
       Object.assign(saved, comment);
       const room = LIMITS.questionOptions - selected.length;

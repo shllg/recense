@@ -10,6 +10,7 @@ import {
   normalizeGlossaryForm,
   OTHER_TOPIC,
   type PublishMeta,
+  type QuestionOption,
   type TopicMeta,
   type WriteupInput,
   type WriteupSectionKey,
@@ -39,7 +40,7 @@ export type RenderedWriteup = {
     blockId?: string;
     blockIds: string[];
   }[];
-  needsYou?: { kind: NeedsYouKind; topic?: string; blockIds: string[] }[];
+  needsYou?: { kind: NeedsYouKind; topic?: string; options?: QuestionOption[]; blockIds: string[] }[];
   checked?: { kind: CheckedKind; blockIds: string[] }[];
 } & PublishMeta;
 
@@ -169,6 +170,7 @@ export async function renderWriteup(
     );
     needsYou = await appendItems("needsYou", "Needs you", writeup.needsYou, (item, blockIds) => ({
       kind: item.kind,
+      ...(item.options && { options: item.options }),
       ...(item.topic !== undefined ? { topic: item.topic } : {}),
       blockIds,
     }));

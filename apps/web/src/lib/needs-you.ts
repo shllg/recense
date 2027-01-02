@@ -2,7 +2,6 @@ import {
   isPlainAccept,
   NEEDS_YOU_PATH,
   type NeedsYouKind,
-  needsYouQuestionType,
   type QuestionTarget,
   type RenderedWriteup,
   type RevisionView,
@@ -64,14 +63,17 @@ export function splitApprovalFeedback(
   for (const { target, needsYou, questionChanged, comments } of view?.threads ?? []) {
     const rowId =
       needsYou && target.kind === "question" && target.path === NEEDS_YOU_PATH ? target.questionId : undefined;
-    const current =
-      rowId &&
-      !questionChanged &&
-      rows?.some((row) => row.question?.id === rowId && needsYouQuestionType(row.kind) === "yes-no");
-    for (const comment of comments) {
-      if (!isUnsentComment(comment)) continue;
+    const current = rowId && !questionChanged && rows?.find((row) => row.question?.id === rowId);
+    // Only the newest answer has a change flag. Older option drafts may be stale.
+    const drafts = comments.filter(isUnsentComment);
+    for (const comment of drafts) {
       if (!rowId) otherBlockers++;
-      else if (current && isPlainAccept(comment)) {
+      else if (
+        current &&
+        current.kind !== "answer" &&
+        (!current.options || drafts.length === 1) &&
+        isPlainAccept(comment, current.options)
+      ) {
         accepts.add(comment.id);
         acceptedRows.add(rowId);
       } else rowBlockers++;

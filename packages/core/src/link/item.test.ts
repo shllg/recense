@@ -1,6 +1,10 @@
 import { LIMITS, type RenderedBlock, Target } from "@recense/contract";
+import { fromHtml } from "hast-util-from-html";
+import { toString as hastText } from "hast-util-to-string";
 import { expect, test } from "vitest";
+import { visitElements } from "../render/blocks.ts";
 import { DOWNLOAD_DIFF_LINES, itemDiffHunks } from "../render/download-diff.ts";
+import { renderCommentHtml } from "../render/markdown.ts";
 import {
   ITEM_DIFF,
   itemDiff,
@@ -12,6 +16,7 @@ import {
   itemSourceDoc,
   itemTopic,
   itemWriteup,
+  quotedOptionLabel,
 } from "./item.ts";
 import { itemUnitMarkdown } from "./pager.ts";
 
@@ -22,6 +27,28 @@ const block: RenderedBlock = {
   html: "<p>Grow <em>seeds</em>.</p>",
   text: "Grow seeds.",
 };
+
+test.each([
+  "Tray &#49;",
+  "&amp;",
+  "https://trays.example/plan",
+  "tray@example.test",
+  "Two `small` trays",
+  "`Small`",
+  "*stars* _and_ [brackets](x)",
+  "<b>tags</b>",
+])("an option copied into a comment renders literally without a link: %s", async (label) => {
+  const quote = quotedOptionLabel({ id: "two", label });
+  const html = await renderCommentHtml(
+    `Reviewer's choice, in the agent's words:\n${quote}\n\nReviewer's note:\nCount again.`,
+  );
+  const labels: string[] = [];
+  visitElements(fromHtml(html, { fragment: true }), (element) => {
+    expect(element.tagName).not.toBe("a");
+    if (element.tagName === "code") labels.push(hastText(element));
+  });
+  expect(labels).toEqual([label]);
+});
 
 test("shows only visible writeup sections, with one marker per block and safe labels", () => {
   expect(itemHeader({ title: "Care\n## Threads <x>", kind: "review", revision: 1, latestRevision: 2 })).toContain(
@@ -198,6 +225,33 @@ test("writeup block markers distinguish kinds even when the text is identical", 
   expect(markdown).toContain("[block checked-00000002] (ran)");
   expect(markdown).toContain("[block checked-00000003] (reasoned)");
   expect(markdown).toContain("[block needsYou-00000001] (decide)");
+});
+
+test("decision options follow the last block once, escaping labels like question options", () => {
+  const first = { ...block, id: "needsYou-00000001" };
+  const last = { ...block, id: "needsYou-00000002" };
+  const markdown = itemWriteup(
+    {
+      sections: [{ key: "needsYou", label: "Needs you", topic: null, blocks: [first, last] }],
+      needsYou: [
+        {
+          kind: "decide",
+          blockIds: [first.id, last.id],
+          options: [
+            { id: "a", label: "<script><img onerror>", recommended: true },
+            { id: "b", label: "[x](javascript:run()) `code`" },
+          ],
+        },
+      ],
+    },
+    1,
+  )
+    .map(itemUnitMarkdown)
+    .join("\n\n");
+  expect(markdown.indexOf("- `a`")).toBeGreaterThan(markdown.indexOf(last.id));
+  expect(markdown).toContain(
+    "> Grow *seeds*.\n>\n> - `a`: \\<script\\>\\<img onerror\\> (recommended)\n> - `b`: \\[x\\](javascript:run()) \\`code\\`",
+  );
 });
 
 test("renames preserve exact JSON paths even when headings trim them", () => {

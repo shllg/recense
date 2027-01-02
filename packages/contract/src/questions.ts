@@ -3,54 +3,30 @@ import type { ItemKindKey } from "./items.ts";
 import { LIMITS } from "./limits.ts";
 import { WriteupInput } from "./manifest.ts";
 import { NEEDS_YOU_ID_PATTERN } from "./needs-you.ts";
+import {
+  AnswerChoice,
+  plainLine,
+  type QuestionOption,
+  QuestionOptions,
+  QuestionOptionsView,
+  uniqueIds,
+} from "./question-options.ts";
 import { QuestionSlug, TopicSlug } from "./review.ts";
 import type { HandoffAnswer } from "./wait.ts";
 
 export const QUESTIONS_FEATURE = "questions";
 export const HISTORICAL_ANSWER_CHOICES_FEATURE = "historical-answer-choices";
+export { AnswerChoice, QuestionOption } from "./question-options.ts";
 export { QuestionSlug } from "./review.ts";
 export const QuestionType = z.enum(["yes-no", "one", "many", "text"]);
 export type QuestionType = z.infer<typeof QuestionType>;
-
-function plainLine(max: number) {
-  return z
-    .string()
-    .min(1)
-    .max(max)
-    .refine((text) => /\S/.test(text), "must not be blank")
-    .refine((text) => text.isWellFormed(), "must be well-formed UTF-16")
-    .refine((text) => !/[\r\n\u2028\u2029]/u.test(text), "must be one line");
-}
-
-export const AnswerChoice = z.object({ id: QuestionSlug, label: plainLine(LIMITS.questionOptionLabelChars) });
-const optionView = AnswerChoice.extend({ recommended: z.literal(true).optional() });
-export const QuestionOption = optionView.strict();
-export type QuestionOption = z.infer<typeof QuestionOption>;
-
-function uniqueIds(entries: { id: string }[], ctx: z.RefinementCtx) {
-  const seen = new Set<string>();
-  for (const [index, { id }] of entries.entries()) {
-    if (seen.has(id)) ctx.addIssue({ code: "custom", path: [index, "id"], message: "duplicate id" });
-    seen.add(id);
-  }
-}
-
-function questionOptions<T extends z.ZodType<QuestionOption>>(option: T) {
-  return z
-    .array(option)
-    .min(2)
-    .max(LIMITS.questionOptions)
-    .superRefine(uniqueIds)
-    .refine((options) => options.filter((option) => option.recommended).length <= 1, "at most one recommended option")
-    .optional();
-}
 
 export const QuestionFields = z
   .object({
     id: QuestionSlug,
     prompt: plainLine(LIMITS.questionPromptChars),
     type: QuestionType,
-    options: questionOptions(optionView),
+    options: QuestionOptionsView,
     topic: TopicSlug.optional(),
   })
   .refine((q) => (q.type === "one" || q.type === "many") === (q.options !== undefined), {
@@ -60,7 +36,7 @@ export const QuestionFields = z
 
 export const Question = QuestionFields.safeExtend({
   id: QuestionSlug.refine((id) => !NEEDS_YOU_ID_PATTERN.test(id), "id is reserved for Needs you rows"),
-  options: questionOptions(QuestionOption),
+  options: QuestionOptions,
   context: WriteupInput.shape.overview.optional(),
 }).strict();
 export type Question = z.infer<typeof Question>;
@@ -141,10 +117,19 @@ export const StoredAnswer = z.strictObject({
 });
 export type StoredAnswer = z.infer<typeof StoredAnswer>;
 
+/** File questions follow ids. A row must still offer the words the reviewer picked. */
+export function offersChoice(options: readonly QuestionOption[], choice: QuestionOption, matchLabel: boolean) {
+  return options.some((option) => option.id === choice.id && (!matchLabel || option.label === choice.label));
+}
+
 /** When the question fingerprint matches, only its own choices can return as picks. */
-export function restoreAnswerChoices(answer: AnswerView, options: readonly QuestionOption[]): AnswerView {
+export function restoreAnswerChoices(
+  answer: AnswerView,
+  options: readonly QuestionOption[],
+  matchLabel = false,
+): AnswerView {
   if (!answer.dropped?.length) return answer;
-  const restored = answer.dropped.filter((choice) => options.some((option) => option.id === choice.id));
+  const restored = answer.dropped.filter((choice) => offersChoice(options, choice, matchLabel));
   if (!restored.length) return answer;
   const dropped = answer.dropped.filter((choice) => !restored.includes(choice));
   return { choices: [...answer.choices, ...restored], ...(dropped.length && { dropped }) };
@@ -154,7 +139,8 @@ export const ANSWER_LINE_CHARS = 2000;
 export function answerLine(answer: HandoffAnswer): string {
   const parts: string[] = [];
   if (answer.choices.length) parts.push(`${answer.choices.map(({ label }) => label).join(", ")}.`);
-  else if (!answer.needsYou && answer.type !== "text" && !answer.dropped?.length) parts.push("None of the options.");
+  else if (answer.type !== "text" && (!answer.needsYou || answer.type === "one") && !answer.dropped?.length)
+    parts.push("None of the options.");
   if (answer.dropped?.length)
     parts.push(`Set aside after the question changed: ${answer.dropped.map(({ label }) => label).join(", ")}.`);
   if (answer.note) parts.push(parts.length ? `Note: ${answer.note}` : answer.note);

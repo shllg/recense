@@ -1,6 +1,12 @@
-import { NEEDS_YOU_OPTIONS, type NeedsYouKind, type ThreadView } from "@recense/contract";
-import { MessageSquare, Pencil, ThumbsDown, ThumbsUp } from "lucide-react";
-import { use, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  NEEDS_YOU_OPTIONS,
+  type NeedsYouKind,
+  needsYouOptions,
+  type QuestionOption,
+  type ThreadView,
+} from "@recense/contract";
+import { Check, MessageSquare, Pencil, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Fragment, use, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AnswerControls, type AnswerEdit, useAnswerProblem, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
 import { clearDraft, draftKey, hasDraft, loadDraft, subscribeDrafts } from "../../lib/drafts.ts";
@@ -15,6 +21,7 @@ import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { ThreadStateBadge } from "../status/ThreadStateBadge.tsx";
 import { Composer, canRestoreInlineFocus } from "../threads/Composer.tsx";
 import { Button } from "../ui/Button.tsx";
+import { Icon } from "../ui/Icon.tsx";
 import { cn } from "../ui/utils.ts";
 
 type RowProps = {
@@ -23,6 +30,7 @@ type RowProps = {
   id: string;
   open: boolean;
   kind: NeedsYouKind;
+  options?: QuestionOption[];
   blockIds: string[];
   thread?: ThreadView;
 };
@@ -32,14 +40,20 @@ const touch = "max-md:min-h-(--touch-min) any-pointer-coarse:min-h-(--touch-min)
 // Tighter on the phone, so Accept, Decline and Comment share one line at 390px.
 const inLine = cn(touch, "max-md:gap-1 max-md:px-2");
 
-function choiceWord(id?: string) {
-  return id && <p className="m-0 font-medium">{id === "yes" ? "Accepted" : "Declined"}</p>;
+function choiceWord(choice?: QuestionOption) {
+  if (!choice) return null;
+  const thumb = NEEDS_YOU_OPTIONS.find((option) => option.id === choice.id && option.label === choice.label);
+  return (
+    <p className="m-0 font-medium">
+      {thumb ? thumb.id === "yes" ? "Accepted" : "Declined" : <bdi>{choice.label}</bdi>}
+    </p>
+  );
 }
 
 function AnswerWords({ comment }: { comment: ThreadView["comments"][number] }) {
   return (
     <>
-      {choiceWord(comment.answer?.choices[0]?.id)}
+      {choiceWord(comment.answer?.choices[0])}
       {comment.body && <p className="m-0 whitespace-pre-wrap">{comment.body}</p>}
       <SetAside comment={comment} />
     </>
@@ -48,10 +62,20 @@ function AnswerWords({ comment }: { comment: ThreadView["comments"][number] }) {
 
 function SetAside({ comment }: { comment: ThreadView["comments"][number] }) {
   const dropped = comment.answer?.dropped;
-  return dropped?.length ? <p className="m-0 text-fg-2">Set aside: {dropped.map((c) => c.label).join(", ")}</p> : null;
+  return dropped?.length ? (
+    <p className="m-0 text-fg-2">
+      Set aside:{" "}
+      {dropped.map((c, i) => (
+        <Fragment key={c.id}>
+          {i > 0 && ", "}
+          <bdi>{c.label}</bdi>
+        </Fragment>
+      ))}
+    </p>
+  ) : null;
 }
 
-export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thread }: RowProps) {
+export function NeedsYouRow({ reviewId, revision, id, open, kind, options, blockIds, thread }: RowProps) {
   const readOnly = useReadOnlyReview();
   const region = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -69,8 +93,10 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
   const [error, setError] = useState<string>();
   const { locked, write, mutation } = useAnswerWrite(reviewId, revision);
   const { retry, waiting, takeRowFocus } = use(AnswerControls);
-  const choices = draft?.answer?.choices.map((c) => c.id) ?? [];
-  const problem = useAnswerProblem(reviewId, target, choices);
+  const savedChoice = draft?.answer?.choices[0];
+  const offered = needsYouOptions({ kind, options });
+  const picked = offered.find((option) => option.id === savedChoice?.id && option.label === savedChoice.label);
+  const problem = useAnswerProblem(reviewId, target, savedChoice ? [savedChoice.id] : [], savedChoice?.label);
   const disabled = locked || mutation.isPending || !!problem;
   const text = kind === "answer";
   const describedBy = blockIds.map((block) => `block-${block}`).join(" ");
@@ -133,29 +159,41 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
         draft && <AnswerWords comment={draft} />
       ) : showActions ? (
         <div className="flex flex-wrap items-center gap-2 max-md:gap-x-1.5">
-          {!text &&
-            NEEDS_YOU_OPTIONS.map(({ id: choice, label }) => {
-              const pressed = choices.includes(choice);
-              return (
-                <Button
-                  key={choice}
-                  icon={choice === "yes" ? ThumbsUp : ThumbsDown}
-                  variant={pressed ? "primary" : "secondary"}
-                  className={inLine}
-                  aria-pressed={pressed}
-                  aria-describedby={describedBy}
-                  aria-disabled={disabled}
-                  onClick={(event) => {
-                    if (disabled) return;
-                    if (sent) setChanging({ id: sent.answer.id });
-                    event.currentTarget.focus({ preventScroll: true });
-                    void save(pressed ? [] : [choice]);
-                  }}
-                >
-                  {label}
-                </Button>
-              );
-            })}
+          {offered.map(({ id: choice, label, recommended }) => {
+            const pressed = picked?.id === choice;
+            return (
+              <Button
+                key={choice}
+                icon={options ? undefined : choice === "yes" ? ThumbsUp : ThumbsDown}
+                variant={pressed ? "primary" : "secondary"}
+                className={cn(
+                  inLine,
+                  options &&
+                    "relative h-auto min-h-8 max-w-full min-w-(--touch-min) flex-wrap justify-start gap-y-1 py-1.5 text-start whitespace-normal",
+                )}
+                aria-pressed={pressed}
+                aria-describedby={describedBy}
+                aria-disabled={disabled}
+                onClick={(event) => {
+                  if (disabled) return;
+                  if (sent) setChanging({ id: sent.answer.id });
+                  event.currentTarget.focus({ preventScroll: true });
+                  void save(pressed ? [] : [choice]);
+                }}
+              >
+                {options ? <bdi className="min-w-0 wrap-anywhere">{label}</bdi> : label}
+                {recommended && (
+                  <small className={cn("text-12 font-normal", !pressed && "text-fg-2")}>Recommended</small>
+                )}
+                {/* On the corner, so that a pick moves no button to another line. */}
+                {options && pressed && (
+                  <span className="absolute -top-1.5 -right-1.5 flex rounded-full border border-surface bg-inverse p-px text-fg-inverse">
+                    <Icon icon={Check} size={12} />
+                  </span>
+                )}
+              </Button>
+            );
+          })}
           <Button
             ref={opener}
             icon={text || savedBody ? Pencil : MessageSquare}
@@ -173,8 +211,15 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
           >
             {text ? (savedBody ? "Edit answer" : "Write an answer") : savedBody ? "Edit note" : "Comment"}
           </Button>
-          {/* The phone keeps this line free, so the first press moves nothing below the row. */}
-          <span className={cn("inline-flex", !text && "max-md:min-h-5 max-md:basis-full")}>
+          {/* Reserve the badge line wherever the choices can wrap. On desktop it takes part of the row gap when last. */}
+          <span
+            className={cn(
+              "inline-flex",
+              options
+                ? "min-h-5 basis-full items-center md:-mt-1.5 md:[:last-child>&]:-mb-2.5"
+                : !text && "max-md:min-h-5 max-md:basis-full",
+            )}
+          >
             {draft && <ThreadStateBadge state="unsent" />}
           </span>
         </div>
@@ -195,7 +240,7 @@ export function NeedsYouRow({ reviewId, revision, id, open, kind, blockIds, thre
           </Button>
         )
       )}
-      {!readOnly && text && choiceWord(choices[0])}
+      {!readOnly && !picked && choiceWord(savedChoice)}
       {!readOnly && draft && <SetAside comment={draft} />}
       {!readOnly && !note && savedBody && <p className="m-0 whitespace-pre-wrap">{savedBody}</p>}
       {!readOnly && retry && (

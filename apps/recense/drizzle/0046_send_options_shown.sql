@@ -1,0 +1,1 @@
+ALTER TABLE `sends` ADD `options_shown` integer;

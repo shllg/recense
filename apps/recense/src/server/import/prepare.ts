@@ -8,9 +8,11 @@ import {
   importRowCount,
   indexImportBundle,
   isPdfPath,
+  isPlainAccept,
   LIMITS,
   NEEDS_YOU_PATH,
   needsYouCount,
+  offersChoice,
   PDF_HEAD_BYTES,
   PublishRequest,
   publishItemKind,
@@ -465,20 +467,20 @@ export async function prepareImport(
       const question = versions.get(`${key}:${answer.fingerprint}`);
       const all = [...answer.choices, ...(answer.dropped ?? [])];
       const ids = new Set(all.map((choice) => choice.id));
+      if (!question) throw new ApiError("invalid_request");
+      const needsYou = "needsYou" in question;
       if (
-        !question ||
         all.length > LIMITS.questionOptions ||
         ids.size !== all.length ||
-        // A matching fingerprint restores every set-aside id this version offers.
-        (question.type !== "many" && question.options.filter((option) => ids.has(option.id)).length > 1) ||
-        answer.choices.some(
-          (choice) => !question.options.some((option) => option.id === choice.id && option.label === choice.label),
-        )
+        // Only choices this version can restore count toward its pick limit.
+        (question.type !== "many" &&
+          all.filter((choice) => offersChoice(question.options, choice, needsYou)).length > 1) ||
+        answer.choices.some((choice) => !offersChoice(question.options, choice, true))
       )
         throw new ApiError("invalid_request");
       for (const choice of answer.dropped ?? []) {
         const offered = question.options.find((option) => option.id === choice.id);
-        if (!offered) unmatched.add(optionKey(key, choice));
+        if (!offered || (needsYou && offered.label !== choice.label)) unmatched.add(optionKey(key, choice));
         else if (offered.label !== choice.label) throw new ApiError("invalid_request");
       }
       if (comment.sendId !== null) {
@@ -491,7 +493,10 @@ export async function prepareImport(
             .get(send.revisionId)
             ?.questions.some(
               (row) =>
-                "needsYou" in row && row.questionId === target.questionId && row.fingerprint === answer.fingerprint,
+                "needsYou" in row &&
+                row.questionId === target.questionId &&
+                row.fingerprint === answer.fingerprint &&
+                isPlainAccept(comment, row.type === "yes-no" ? undefined : row.options),
             )
         )
           throw new ApiError("invalid_request");

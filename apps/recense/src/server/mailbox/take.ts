@@ -13,6 +13,7 @@ import {
 } from "@recense/contract";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
+import { isQuestionOpenForHandoff } from "../../db/repo/agent-reviews.ts";
 import { pruneDraftChoices, publicAnswer, readHandoffAnswers } from "../../db/repo/questions.ts";
 import { snoozeInEffect } from "../../db/repo/snooze.ts";
 import { commentOrder, newestRevision, requireReview } from "../../db/repo/thread-access.ts";
@@ -156,6 +157,31 @@ async function approvalAnswers(ownerId: string, q: Queries, reviewId: string, de
     if (needsYou && answer)
       answers.set(questionId, { questionId, needsYou, prompt, type, ...publicAnswer(answer), note });
   return [...answers.values()];
+}
+
+async function openRowRecommendations(ownerId: string, q: Queries, reviewId: string, revisionId: string) {
+  const rows = await q
+    .select({
+      questionId: revisionQuestions.questionId,
+      prompt: revisionQuestions.prompt,
+      options: revisionQuestions.options,
+    })
+    .from(revisionQuestions)
+    .where(
+      and(
+        eq(revisionQuestions.ownerId, ownerId),
+        eq(revisionQuestions.reviewId, reviewId),
+        eq(revisionQuestions.revisionId, revisionId),
+        isNotNull(revisionQuestions.needsYou),
+        eq(revisionQuestions.type, "one"),
+        isQuestionOpenForHandoff,
+      ),
+    )
+    .orderBy(revisionQuestions.position);
+  return rows.flatMap(({ questionId, prompt, options }) => {
+    const choice = options.find((option) => option.recommended);
+    return choice ? [{ questionId, prompt, choice: { id: choice.id, label: choice.label } }] : [];
+  });
 }
 
 async function claimSends(
@@ -316,7 +342,18 @@ async function claimSends(
       )
         throw new ApiError("too_large");
       const answers = await approvalAnswers(ownerId, q, reviewId, deliveryId);
-      return { kind: "approve", reviewId, deliveryId, revision: newest.seq, ...(answers.length && { answers }) };
+      const approval = claimed.at(-1)?.send;
+      const openRecommendations = approval?.optionsShown
+        ? await openRowRecommendations(ownerId, q, reviewId, approval.revisionId)
+        : [];
+      return {
+        kind: "approve",
+        reviewId,
+        deliveryId,
+        revision: newest.seq,
+        ...(answers.length && { answers }),
+        ...(openRecommendations.length && { openRecommendations }),
+      };
     }
     const approvalSetAside = claimed.some((row) => row.send.kind === "approve");
     if (approvalSetAside) {

@@ -20,6 +20,7 @@ export const SendRequest = z.discriminatedUnion("kind", [
   z.object({
     revision: z.int().positive(),
     kind: z.literal("go"),
+    optionsShown: z.never().optional(),
     mode: GoMode.optional(),
     followPicks: PickIds.optional(),
     instruction: z
@@ -31,6 +32,7 @@ export const SendRequest = z.discriminatedUnion("kind", [
   z.object({
     revision: z.int().positive(),
     kind: z.literal("approve"),
+    optionsShown: z.literal(true).optional(),
     mode: z.never().optional(),
     followPicks: z.never().optional(),
     instruction: z.never().optional(),

@@ -830,6 +830,20 @@ test("thousands of unrelated files need no per-file metadata and at most 21 warn
     expect(spy.mock.calls.filter(([path]) => String(path).includes("junk-"))).toHaveLength(0);
 });
 
+test("the skipped file cap leaves the older server's PDF warning and file count intact", async () => {
+  const f = await fixture();
+  await f.file("bundle/index.md");
+  await f.file("bundle/spec.pdf", classicPdf());
+  for (let i = 0; i < SHORTCUT_LIMITS.warnings + 2; i++) await f.file(`bundle/image-${i}.png`, "unused");
+  const capture = await f.capture();
+  const out = await f.publish("bundle");
+  expect(out.code, out.stderr.join("")).toBe(0);
+  expect(capture.requests[0]?.files.map((file) => file.path)).toEqual(["index.md"]);
+  expect(out.stderr.filter((line) => line.startsWith("recense: skipped "))).toHaveLength(SHORTCUT_LIMITS.warnings);
+  expect(out.stderr).toContain("1 PDF left out: the recense server needs an update\n");
+  expect(out.stderr).toContain("recense: and 2 more files skipped\n");
+});
+
 test("folder walk errors name only the caller's argument", async () => {
   const f = await fixture();
   await f.file("bundle/index.md");

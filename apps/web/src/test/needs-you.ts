@@ -1,4 +1,10 @@
-import { NEEDS_YOU_OPTIONS, type NeedsYouKind, RenderedWriteup, type ThreadView } from "@recense/contract";
+import {
+  type NeedsYouKind,
+  needsYouOptions,
+  type QuestionOption,
+  RenderedWriteup,
+  type ThreadView,
+} from "@recense/contract";
 import { renderWriteup } from "../../../../packages/core/src/render/writeup.ts";
 import { needsYouTarget } from "../lib/needs-you.ts";
 import { askFixture } from "./ask.ts";
@@ -11,7 +17,8 @@ const prompts = {
 };
 
 /** Reuse the Ask mock's comment writes. Only the writeup exposes the row questions. */
-export async function needsYouFixture(kinds: NeedsYouKind[]) {
+export async function needsYouFixture(items: (NeedsYouKind | { kind: "decide"; options: QuestionOption[] })[]) {
+  const rows = items.map((item) => (typeof item === "string" ? { kind: item, options: undefined } : item));
   const writeup = RenderedWriteup.parse(
     await renderWriteup(
       {
@@ -19,29 +26,29 @@ export async function needsYouFixture(kinds: NeedsYouKind[]) {
         tldr: "Reroute the morning service.",
         decisions: "",
         topics: {},
-        needsYou: kinds.map((kind) => ({ kind, text: prompts[kind] })),
+        needsYou: rows.map((row) => ({ ...row, text: prompts[row.kind] })),
       },
       [],
     ),
   );
   const { set, threads, writes, write } = askFixture();
-  set.questions = kinds.map((kind) => ({
-    id: kind,
-    prompt: prompts[kind],
+  set.questions = rows.map((row) => ({
+    id: row.kind,
+    prompt: prompts[row.kind],
     open: true,
-    ...(kind === "answer" ? { type: "text" } : { type: "one", options: [...NEEDS_YOU_OPTIONS] }),
+    ...(row.kind === "answer" ? { type: "text" } : { type: "one", options: [...needsYouOptions(row)] }),
   }));
   function add(kind: NeedsYouKind, sent = false, body = "") {
     const target = needsYouTarget(kind);
+    const row = rows.find((item) => item.kind === kind);
+    const choice = needsYouOptions(row ?? { kind })[0];
     const thread: ThreadView = {
       id: crypto.randomUUID(),
       target,
       createdOn: 1,
       state: sent ? "sent" : "open",
       needsYou: { kind, text: prompts[kind] },
-      placement: kinds.includes(kind)
-        ? { status: "placed", location: target }
-        : { status: "unplaced", reason: "block-gone" },
+      placement: row ? { status: "placed", location: target } : { status: "unplaced", reason: "block-gone" },
       comments: [
         {
           id: crypto.randomUUID(),
@@ -49,7 +56,7 @@ export async function needsYouFixture(kinds: NeedsYouKind[]) {
           body,
           sent,
           sentOn: sent ? 1 : null,
-          answer: { choices: kind === "answer" ? [] : [NEEDS_YOU_OPTIONS[0]] },
+          answer: { choices: choice ? [{ id: choice.id, label: choice.label }] : [] },
         },
       ],
     };

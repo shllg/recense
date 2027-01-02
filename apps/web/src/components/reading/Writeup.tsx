@@ -354,7 +354,11 @@ export function Writeup({
           key: item.question?.id ?? String(index),
           kind: item.kind,
           label: needsYouLabels[item.kind],
-          question: item.question && { ...item.question, thread: rowThreads.get(item.question.id) },
+          question: item.question && {
+            ...item.question,
+            options: item.options,
+            thread: rowThreads.get(item.question.id),
+          },
           blocks: item.blockIds.flatMap((id) => {
             const block = blocksById.get(id);
             return block ? [block] : [];

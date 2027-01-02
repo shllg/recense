@@ -8,6 +8,7 @@ import { MediaPins } from "./media-pins.ts";
 import { NEEDS_YOU_PATH } from "./needs-you.ts";
 import { isPdfPath } from "./path-rules.ts";
 import { isPlainWriteupLine } from "./plain-text.ts";
+import { plainLine, type QuestionOption, QuestionOptions } from "./question-options.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
 import { PublishTags } from "./tags.ts";
 import { WriteupSectionKey } from "./writeup-sections.ts";
@@ -169,18 +170,44 @@ export function validateNewInRevisionTargets(
 export const NeedsYouKind = z.enum(["decide", "accept", "confirm-drift", "answer"]);
 export type NeedsYouKind = z.infer<typeof NeedsYouKind>;
 
-export const NeedsYouItem = z.object({
+export const NeedsYouPrompt = z.object({
   kind: NeedsYouKind,
-  text: z
-    .string()
-    .min(1)
-    .max(LIMITS.needsYouChars)
-    .refine((text) => /\S/.test(text), "needsYou text must not be blank")
-    .refine((text) => text.isWellFormed(), "needsYou text must be well-formed UTF-16")
-    .refine((text) => !/[\r\n\u2028\u2029]/u.test(text), "needsYou text must be one line"),
-  topic: TopicSlug.optional(),
+  text: plainLine(LIMITS.needsYouChars),
 });
+export function validateNeedsYouOptions(row: { kind: NeedsYouKind; options?: QuestionOption[] }, ctx: z.RefinementCtx) {
+  if (row.options && row.kind !== "decide")
+    ctx.addIssue({ code: "custom", path: ["options"], message: "only decide rows take options" });
+  // Older tabs send thumb ids without ever showing these labels.
+  for (const [index, { id }] of (row.options ?? []).entries())
+    if (id === "yes" || id === "no")
+      ctx.addIssue({
+        code: "custom",
+        path: ["options", index, "id"],
+        message: "yes and no are reserved for Accept and Decline",
+      });
+}
+
+export const NeedsYouItem = NeedsYouPrompt.extend({
+  topic: TopicSlug.optional(),
+  options: QuestionOptions,
+}).superRefine(validateNeedsYouOptions);
 export type NeedsYouItem = z.infer<typeof NeedsYouItem>;
+
+export function validateNeedsYouTopics(
+  items: NeedsYouItem[] | undefined,
+  topics: ReadonlySet<string>,
+  ctx: z.RefinementCtx,
+) {
+  for (const [index, item] of (items ?? []).entries()) {
+    if (item.topic !== undefined && !topics.has(item.topic)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["writeup", "needsYou", index, "topic"],
+        message: "needsYou topic is not declared",
+      });
+    }
+  }
+}
 
 export const CheckedKind = z.enum(["ran", "read", "reasoned"]);
 export type CheckedKind = z.infer<typeof CheckedKind>;
@@ -438,18 +465,27 @@ export function validateQuestionFileCount(files: { role: string }[], ctx: z.Refi
   }
 }
 
-export const PublishManifest = z
+// The publish request shares the fields, but only manifest readers need the file checks.
+export const manifestFields = {
+  tags: PublishTags.optional(),
+  title: z
+    .string()
+    .min(1)
+    .max(LIMITS.titleChars)
+    .refine((title) => /\S/.test(title), "title must not be blank"),
+  base: commit.optional(),
+  head: z.union([commit, z.literal("worktree")]).optional(),
+  main: z.union([z.literal("writeup"), FilePath]).optional(),
+};
+
+export const PublishManifest = /* @__PURE__ */ z
   .object({
-    tags: PublishTags.optional(),
+    tags: manifestFields.tags,
     version: z.literal(1),
-    title: z
-      .string()
-      .min(1)
-      .max(LIMITS.titleChars)
-      .refine((title) => /\S/.test(title), "title must not be blank"),
-    base: commit.optional(),
-    head: z.union([commit, z.literal("worktree")]).optional(),
-    main: z.union([z.literal("writeup"), FilePath]).optional(),
+    title: manifestFields.title,
+    base: manifestFields.base,
+    head: manifestFields.head,
+    main: manifestFields.main,
     topics: z.array(TopicMeta).max(LIMITS.topicsPerReview),
     files: z
       .array(
@@ -537,15 +573,7 @@ export const PublishManifest = z
       topics.add(topic.slug);
     }
     validateNewInRevisionTargets(manifest.writeup.newInRevision, manifest.files, topics, ctx);
-    for (const [index, item] of (manifest.writeup.needsYou ?? []).entries()) {
-      if (item.topic !== undefined && !topics.has(item.topic)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["writeup", "needsYou", index, "topic"],
-          message: "needsYou topic is not declared",
-        });
-      }
-    }
+    validateNeedsYouTopics(manifest.writeup.needsYou, topics, ctx);
     const paths = new Set<string>();
     for (const [index, file] of manifest.files.entries()) {
       const key = `${fileNamespace(file)}:${file.path}`;

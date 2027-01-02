@@ -76,6 +76,37 @@ test("approval takes each plain draft on current rows and counts distinct rows",
   expect(splitApprovalFeedback(view, 3)).toMatchObject({ accepts: new Set(), rowBlockers: 3 });
 });
 
+test("approval takes both unsent plain Accepts on a row without options and counts the row once", () => {
+  const thread = accepted("beds");
+  thread.comments.push(...accepted("also-beds").comments);
+  const view = { seq: 2, writeup: { sections: [], needsYou: [row("beds", false)] }, threads: [thread] };
+  expect(splitApprovalFeedback(view, 2)).toEqual({
+    accepts: new Set(["beds", "also-beds"]),
+    acceptedRows: 1,
+    rowBlockers: 0,
+    otherBlockers: 0,
+  });
+});
+
+test("approval blocks both drafts on an option row but ignores a sent answer", () => {
+  const options = [
+    { id: "pair", label: "Two", recommended: true as const },
+    { id: "single", label: "One" },
+  ];
+  const thread = accepted("beds");
+  thread.comments.push(...accepted("other").comments);
+  for (const comment of thread.comments) comment.answer = { choices: [{ id: "pair", label: "Two" }] };
+  const view = { seq: 2, writeup: { sections: [], needsYou: [{ ...row("beds", false), options }] }, threads: [thread] };
+  expect(splitApprovalFeedback(view, 2)).toMatchObject({ accepts: new Set(), rowBlockers: 2, acceptedRows: 0 });
+  const first = thread.comments[0];
+  if (first) first.sent = true;
+  expect(splitApprovalFeedback(view, 2)).toMatchObject({
+    accepts: new Set(["other"]),
+    rowBlockers: 0,
+    acceptedRows: 1,
+  });
+});
+
 test("removed rows, changed questions and set-aside choices block approval, as do file answers", () => {
   const dropped = accepted("dropped");
   dropped.comments = dropped.comments.map((comment) => ({

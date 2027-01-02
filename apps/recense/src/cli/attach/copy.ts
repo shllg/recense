@@ -6,6 +6,7 @@ import {
   HISTORICAL_ANSWER_CHOICES_FEATURE,
   ImportResult,
   NEEDS_YOU_FEATURE,
+  NEEDS_YOU_OPTIONS_FEATURE,
   PDF_PAGE_FEATURE,
   plural,
   QUESTIONS_FEATURE,
@@ -77,6 +78,7 @@ async function copy(
   const hubHasAgentTags = features.includes(AGENT_TAGS_FEATURE);
   const hubHasQuestions = features.includes(QUESTIONS_FEATURE);
   const hubHasNeedsYou = features.includes(NEEDS_YOU_FEATURE);
+  const hubHasNeedsYouOptions = features.includes(NEEDS_YOU_OPTIONS_FEATURE);
   const hubHasHistoricalChoices = features.includes(HISTORICAL_ANSWER_CHOICES_FEATURE);
   const hubHasRemovedMedia = features.includes(REMOVED_MEDIA_FEATURE);
   const hubHasResources = features.includes(RESOURCES_FEATURE);
@@ -99,8 +101,9 @@ async function copy(
     itemsWithPicks = 0,
     reviewsWithMediaPins = 0,
     reviewsWithQuestions = 0,
+    reviewsWithoutOptions = 0,
     convertedThreads = 0,
-    omittedAccepts = 0,
+    omittedAnswers = 0,
     failed = 0;
   for (const { id } of candidates) {
     signal.throwIfAborted();
@@ -153,6 +156,7 @@ async function copy(
             hubHasSecondOpinion,
             hubHasPicks,
             hubHasNeedsYou,
+            hubHasNeedsYouOptions,
             (bundle) => checkBundleWriteups(bundle, features, (hash) => blobs.get(ownerId, hash, q), scanned),
           ),
         { offThread: true },
@@ -286,8 +290,9 @@ async function copy(
       else copied++;
       // A retry can find the copy this run just sent when its first reply was lost.
       if (!imported.skipped || (evidence.newMark && unknownSeen && !imported.deleted)) {
+        if (result.omittedOptions) reviewsWithoutOptions++;
         convertedThreads += result.convertedThreads;
-        omittedAccepts += result.omittedAccepts;
+        omittedAnswers += result.omittedAnswers;
       }
     } catch (error) {
       // Recovery failures retain absence evidence; only another send replaces it.
@@ -332,12 +337,16 @@ async function copy(
     }
   }
   signal.throwIfAborted();
-  if (convertedThreads || omittedAccepts) {
+  if (reviewsWithoutOptions || convertedThreads || omittedAnswers) {
+    const affected = `${reviewsWithoutOptions} ${plural(reviewsWithoutOptions, "review")}`;
     const changes = [
+      reviewsWithoutOptions &&
+        (hubHasNeedsYou ? `Accept and Decline replace options in ${affected}` : `options left out of ${affected}`),
       convertedThreads && `${convertedThreads} ${plural(convertedThreads, "thread")} copied as whole-review comments`,
-      omittedAccepts && `${omittedAccepts} ${plural(omittedAccepts, "Accept")} on approvals left out`,
+      omittedAnswers && `${omittedAnswers} ${plural(omittedAnswers, "answer")} on approvals left out`,
     ].filter(Boolean);
-    io.stderr(`recense: this hub does not support Needs you answers. ${changes.join(", ")}.\n`);
+    const missing = hubHasNeedsYou ? "options on Needs you rows" : "Needs you answers";
+    io.stderr(`recense: this hub does not support ${missing}. ${changes.join(", ")}.\n`);
   }
   if (reviewsWithQuestions)
     io.stderr(

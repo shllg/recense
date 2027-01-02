@@ -144,6 +144,294 @@ async function answerRow(id: string, row: NeedsYouItem, choices = ["yes"], body 
 }
 const approve = (id: string, revision = 1) => f.request(`/reviews/${id}/sends`, "POST", { kind: "approve", revision });
 
+const small = { id: "small", label: "Small trays" };
+const large = { id: "yes-large", label: "Large trays" };
+const bySize = { ...decide, options: [{ ...small, recommended: true as const }, large] };
+
+const approveShowingOptions = (id: string, revision = 1) =>
+  f.request(`/reviews/${id}/sends`, "POST", { kind: "approve", revision, optionsShown: true });
+const trayRecommendation = { questionId: rowId(bySize), prompt: bySize.text, choice: small };
+
+test("approval lists only shown recommendations on open rows and keeps later drafts private", async () => {
+  const unmarked = { ...decide, text: "Which shelf?", options: [small, large] };
+  const id = await publishRows([unmarked, bySize, accept, written]);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  await answerRow(id, bySize, [large.id]);
+  await error(await f.request(`/reviews/${id}/take`, "POST", {}, "stranger"), 404, "unknown_review");
+  const result = await takeClosed(f, id);
+  expect(result.kind).toBe("approve");
+  expect(result).not.toHaveProperty("answers");
+  expect(result).toHaveProperty("openRecommendations", [trayRecommendation]);
+});
+
+test("approval from an older tab leaves an open recommendation undecided", async () => {
+  const id = await publishRows([bySize]);
+  expect((await approve(id)).status).toBe(201);
+  const result = await takeClosed(f, id);
+  expect(result.kind).toBe("approve");
+  expect(result).not.toHaveProperty("openRecommendations");
+});
+
+test("an answer sent with approval appears only in answers", async () => {
+  const id = await publishRows([bySize]);
+  await answerRow(id, bySize, [small.id]);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  const result = await takeClosed(f, id);
+  expect(result).toMatchObject({ kind: "approve", answers: [{ questionId: rowId(bySize), choices: [small] }] });
+  expect(result).not.toHaveProperty("openRecommendations");
+});
+
+test("an earlier Go closes the row only on the revision it answered", async () => {
+  const id = await publishRows([bySize]);
+  await answerRow(id, bySize, [large.id]);
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
+  const go = await takeClosed(f, id);
+  if (go.kind !== "go") throw new Error("Missing Go");
+  expect((await f.request(`/deliveries/${go.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  const first = await takeClosed(f, id);
+  if (first.kind !== "approve") throw new Error("Missing approval");
+  expect(first).not.toHaveProperty("openRecommendations");
+  expect((await f.request(`/deliveries/${first.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
+  await publishRows([bySize]);
+  expect((await approveShowingOptions(id, 2)).status).toBe(201);
+  expect(await takeClosed(f, id)).toMatchObject({
+    kind: "approve",
+    revision: 2,
+    openRecommendations: [trayRecommendation],
+  });
+});
+
+test("only the last approval in a delivery can attest to shown options", async () => {
+  const id = await publishRows([bySize]);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  expect((await approve(id)).status).toBe(201);
+  const result = await takeClosed(f, id);
+  expect(result.kind).toBe("approve");
+  expect(result).not.toHaveProperty("openRecommendations");
+  expect((await takeClosed(f, id)).kind).toBe("pending");
+});
+
+test("a Go setting an approval aside carries no recommendations", async () => {
+  const id = await publishRows([bySize]);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  const go = { kind: "go", revision: 1, instruction: "Count the trays first." };
+  expect((await f.request(`/reviews/${id}/sends`, "POST", go)).status).toBe(201);
+  const result = await takeAs(f, id, ["closed"]);
+  expect(result.status).toBe(200);
+  const body = await result.json();
+  expect(body).toMatchObject({ kind: "go", approvalSetAside: true });
+  expect(body).not.toHaveProperty("openRecommendations");
+});
+
+test.each([true, false])("a copied approval uses only options stored on the hub (options kept: %s)", async (kept) => {
+  const id = await publishRows([bySize]);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  const { hub, data } = await bundleForHub(id);
+  expect(data.sends).toMatchObject([{ kind: "approve", optionsShown: true }]);
+  if (!kept) {
+    // An older hub retained the prompt but dropped the options from the writeup.
+    const source = { overview: "Tray layout", tldr: "", decisions: null, topics: {}, needsYou: [decide] };
+    required(data.writeups[0]).sourceBlob = await hub.deps.blobs.put(
+      hub.ownerId,
+      Buffer.from(JSON.stringify(source)),
+      "application/json",
+    );
+  }
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+  const result = await (await hub.importRequest(`/reviews/${id}/take`, {})).json();
+  expect(result).toMatchObject({ kind: "approve" });
+  if (kept) expect(result).toHaveProperty("openRecommendations", [trayRecommendation]);
+  else expect(result).not.toHaveProperty("openRecommendations");
+});
+
+test("a decision stores and renders its options and sends the chosen id and label", async () => {
+  const id = await publishRows([bySize, accept]);
+  const stored = await f.db.read((q) =>
+    q
+      .select()
+      .from(revisionQuestions)
+      .where(
+        and(
+          eq(revisionQuestions.ownerId, f.ownerId),
+          eq(revisionQuestions.reviewId, id),
+          eq(revisionQuestions.questionId, rowId(bySize)),
+        ),
+      )
+      .get(),
+  );
+  expect(stored).toMatchObject({
+    type: "one",
+    options: bySize.options,
+    fingerprint: await questionFingerprint({
+      id: rowId(bySize),
+      prompt: bySize.text,
+      type: "one",
+      options: bySize.options,
+    }),
+  });
+  expect((await view(id, 1)).writeup.needsYou?.[0]?.options).toEqual(bySize.options);
+  await answerRow(id, bySize, [large.id]);
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
+  expect(await takeClosed(f, id)).toMatchObject({
+    kind: "go",
+    comments: [{ answer: { needsYou: "decide", type: "one", choices: [large] } }],
+  });
+});
+
+test("approval takes the recommendation and import checks it on the approval revision", async () => {
+  const id = await publishRows([{ ...decide, options: [small, { ...large, recommended: true }] }]);
+  await answerRow(id, bySize, [small.id]);
+  await publishRows([bySize]);
+  expect((await approve(id, 2)).status).toBe(201);
+  const { hub, data } = await bundleForHub(id);
+  const comment = required(data.comments[0]);
+  const changed = { ...comment, answer: { ...required(comment.answer), choices: [large] } };
+  await error(await hub.importRequest("/import", { ...data, comments: [changed] }), 400, "invalid_request");
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+  const copy = RevisionView.parse(await (await hub.request(`/reviews/${id}/revisions/2`, "GET")).json());
+  expect(copy.writeup.needsYou?.[0]?.options).toEqual(bySize.options);
+  const approval = { kind: "approve", answers: [{ needsYou: "decide", type: "one", choices: [small] }] };
+  expect(await (await hub.importRequest(`/reviews/${id}/take`, {})).json()).toMatchObject(approval);
+});
+
+test.each([
+  {
+    reason: "another pick",
+    row: { ...decide, options: [...bySize.options, { id: "both", label: "Both" }] },
+    pick: "both",
+  },
+  { reason: "an id beginning with yes", row: bySize, pick: large.id },
+  { reason: "no recommendation", row: { ...decide, options: [small, large] }, pick: large.id },
+  { reason: "a note", row: bySize, pick: small.id, note: "Count first." },
+])("approval refuses a decision with $reason", async ({ row, pick, note }) => {
+  const id = await publishRows([row]);
+  await answerRow(id, row, [pick], note);
+  await expectApprovalRefused(id, 1, 1);
+});
+
+test.each(["yes", "no"])("a stale thumb write of %s cannot select a decision option", async (thumb) => {
+  const id = await publishRows([bySize]);
+  const input = { revision: 1, target: rowTarget(bySize), answer: { choices: [thumb] }, body: "" };
+  await error(await f.request(`/reviews/${id}/threads`, "POST", input), 400, "invalid_request");
+  expect((await view(id, 1)).threads).toEqual([]);
+});
+
+test("a renamed row choice stays set aside through note edits and import", async () => {
+  const id = await publishRows([bySize]);
+  const { commentId } = await answerRow(id, bySize, [small.id]);
+  const renamed = { ...small, label: "Short trays", recommended: true as const };
+  await publishRows([{ ...decide, options: [renamed, large] }]);
+  const dropped = { choices: [], dropped: [small] };
+  expect((await view(id, 2)).threads).toMatchObject([{ questionChanged: true, comments: [{ answer: dropped }] }]);
+  expect(await inbox(id)).toMatchObject({ needsYouCount: 1 });
+  await expectApprovalRefused(id, 2, 1);
+  expect((await view(id, 1)).threads[0]?.comments[0]?.answer).toEqual({ choices: [small] });
+  const note = { revision: 2, body: "Count first.", answer: { choices: [] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", note)).status).toBe(204);
+  expect((await view(id, 2)).threads[0]?.comments[0]).toMatchObject({ body: note.body, answer: dropped });
+  await publishRows([{ ...decide, options: [renamed, large] }]);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual(dropped);
+  // A different pick can coexist with the old label. Only the pick counts toward the limit.
+  const pick = { ...note, revision: 3, answer: { choices: [large.id] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", pick)).status).toBe(204);
+  const { hub, data } = await bundleForHub(id);
+  const comment = required(data.comments[0]);
+  const wrong = {
+    ...comment,
+    answer: { ...required(comment.answer), dropped: [{ ...small, label: "Never offered" }] },
+  };
+  await error(await hub.importRequest("/import", { ...data, comments: [wrong] }), 400, "invalid_request");
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+  const copy = RevisionView.parse(await (await hub.request(`/reviews/${id}/revisions/3`, "GET")).json());
+  expect(copy.threads[0]?.comments[0]).toMatchObject({
+    body: note.body,
+    answer: { choices: [large], dropped: [small] },
+  });
+});
+
+test("a new pick replaces a set-aside label under the same row id", async () => {
+  const id = await publishRows([bySize]);
+  const { commentId } = await answerRow(id, bySize, [small.id]);
+  const renamed = { ...small, label: "Stacked trays" };
+  await publishRows([{ ...decide, options: [renamed, large] }]);
+  const edit = { revision: 2, body: "", answer: { choices: [small.id] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+  expect((await view(id, 2)).threads[0]?.comments[0]?.answer).toEqual({ choices: [renamed] });
+  await publishRows([bySize]);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual({ choices: [], dropped: [renamed] });
+});
+
+test("an Ask keeps a renamed choice by id, including a thumb id", async () => {
+  const question = {
+    id: "tray",
+    prompt: "Which tray?",
+    type: "one" as const,
+    options: [
+      { id: "yes", label: "Short" },
+      { id: "no", label: "Tall" },
+    ],
+  };
+  const id = await publish([question]);
+  await ask(id, "tray", ["yes"]);
+  await publish([{ ...question, options: [{ id: "yes", label: "Low" }, large] }]);
+  expect((await view(id, 2)).threads).toMatchObject([
+    { questionChanged: true, comments: [{ answer: { choices: [question.options[0]] } }] },
+  ]);
+});
+
+test("a removed option leaves the note and a changed thread that blocks approval", async () => {
+  const id = await publishRows([bySize]);
+  await answerRow(id, bySize, [small.id], "Count first.");
+  await publishRows([{ ...decide, options }]);
+  expect((await view(id, 2)).threads).toMatchObject([
+    {
+      questionChanged: true,
+      comments: [{ body: "Count first.", answer: { choices: [], dropped: [small] } }],
+    },
+  ]);
+  await expectApprovalRefused(id, 2, 1);
+});
+
+test("a decision switching between thumbs and options keeps its id and restores only offered choices", async () => {
+  const id = await publishRows([decide]);
+  const { commentId } = await answerRow(id, decide);
+  await publishRows([{ ...decide, options: [large, { id: "no-small", label: "No small trays" }] }]);
+  expect((await view(id, 2)).threads).toMatchObject([
+    {
+      questionChanged: true,
+      comments: [{ answer: { choices: [], dropped: [NEEDS_YOU_OPTIONS[0]] } }],
+    },
+  ]);
+  expect(await inbox(id)).toMatchObject({ needsYouCount: 1 });
+  expect((await view(id, 1)).writeup.needsYou?.[0]?.question?.open).toBe(false);
+  await publishRows([decide]);
+  expect(await inbox(id)).toMatchObject({ needsYouCount: 0 });
+  const fingerprint = await questionFingerprint(
+    { id: rowId(decide), prompt: decide.text, type: "yes-no" },
+    NEEDS_YOU_OPTIONS,
+  );
+  // A matching draft can also carry set-aside options from a different version.
+  await f.db.query((q) =>
+    q
+      .update(comments)
+      .set({ answer: { choices: [], dropped: [{ id: "yes", label: "Another choice" }], fingerprint } })
+      .where(and(eq(comments.ownerId, f.ownerId), eq(comments.id, commentId))),
+  );
+  expect(await inbox(id)).toMatchObject({ needsYouCount: 1 });
+  expect((await view(id, 3)).writeup.needsYou?.[0]?.question?.open).toBe(true);
+});
+
+test("switching from decision options to thumbs sets the old choice aside", async () => {
+  const id = await publishRows([bySize]);
+  await answerRow(id, bySize, [large.id]);
+  await publishRows([decide]);
+  expect((await view(id, 2)).threads).toMatchObject([
+    { questionChanged: true, comments: [{ answer: { choices: [], dropped: [large] } }] },
+  ]);
+  await expectApprovalRefused(id, 2, 1);
+});
+
 test("publishing the four Needs you kinds creates row questions without a question set", async () => {
   const id = await publishRows();
   const revision = await view(id, 1);
@@ -1479,6 +1767,7 @@ const copy = (id: string, supported: boolean, needsYou = true) =>
       true,
       true,
       needsYou,
+      true,
     ),
   );
 

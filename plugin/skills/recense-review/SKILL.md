@@ -272,9 +272,19 @@ Write the opening fields below. The app groups them for the reviewer.
   It shows inside the TL;DR card.
 - `newInRevision`: leave it out on a first publish; recense-feedback writes it for each later revision.
 - `needsYou`: at most four items `{ "kind": "decide" | "accept" | "confirm-drift" | "answer", "text": "<one line>", "topic": "<slug>" }`.
-  The topic is optional. The card sits under the TL;DR; the reviewer accepts or declines each item
-  there, or writes the text an `answer` asks for, and the status line counts the answers.
-  Write a `decide`, `accept` or `confirm-drift` item as one proposal, never as a choice between two.
+  The topic is optional. The card under the TL;DR counts answers. An `answer` asks for text.
+  A single proposal gets Accept and Decline. For “this or that”, use `decide` with `options`,
+  2 to 6 buttons in order. Each has a unique `id` (1 to 64 lowercase letters, digits or hyphens,
+  starting with a letter or digit) and a nonblank one-line plain text `label` of at most 120 characters.
+  Never use `yes` or `no` as an id. They stand for Accept and Decline.
+  Mark at most one with `"recommended": true`, the outcome to use when the reviewer approves
+  without answering. After an approval, `openRecommendations` names the rows where it applies.
+  For a step the reviewer must take, list outcomes
+  such as “I ran it” and “Merge without it”. Recommend none. Approval cannot tell you whether
+  they ran it.
+  If publish says it left out options on Needs you rows, the reviewer does not see them. Nothing
+  they press picks an option, and neither does an approval. Ask again.
+  Keep each open row's text and options unchanged in the next revision.
   `[]` says nothing needs a decision. Write it only when you write `decisions` from first-hand intent.
   With `decisions: null`, leave `needsYou` out. See "Needs you" in the writing reference.
 - `area`: one to three words naming the part of the project, such as `cli › serve`.
@@ -503,7 +513,9 @@ All four normal results exit 0. After reading a `pending` result, delete that fi
 - `go`: keep the hand-off and follow recense-feedback. It supplies comments, instructions and the
   allowed mode. After its last reply and any new revision, append its `deliveryId` to `handled.txt` as below.
   Handle any remaining saved `go` oldest first before waiting again.
-- `approve`: for a new or saved approval, report the approved revision, record its `deliveryId` as below, and stop.
+- `approve`: for a new or saved approval, report the approved revision, its `answers` and
+  `openRecommendations`. Follow each `choice`. Name every other open row in your report and ask again.
+  Record the approval's `deliveryId` as below and stop.
   Approval does not authorize a commit, push or release.
 - `pending`: no hand-off is waiting now. Delete that file, then wait again while the session can stay active.
   If the session must end, tell the user the review id and literal folder path.

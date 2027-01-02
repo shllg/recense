@@ -1,9 +1,8 @@
 import {
   type Contributor,
   effectiveQuestionOptions,
-  NEEDS_YOU_OPTIONS,
   NEEDS_YOU_PATH,
-  needsYouQuestionType,
+  needsYouOptions,
   type QuestionTarget,
   type RevisionView,
   type TakePicksRequest,
@@ -134,13 +133,20 @@ function currentAnswer(view: RevisionView, { target, threadId, comment, source }
   return current?.id === comment?.id ? current : null;
 }
 
-function acceptsChoices(view: RevisionView, { path, questionId }: QuestionTarget, choices: string[]) {
+function acceptsChoices(
+  view: RevisionView,
+  { path, questionId }: QuestionTarget,
+  choices: string[],
+  savedLabel?: string,
+) {
   if (path === NEEDS_YOU_PATH) {
     const row = view.writeup.needsYou?.find((item) => item.question?.id === questionId);
-    if (!row) return false;
-    if (needsYouQuestionType(row.kind) === "text") return choices.length === 0;
+    if (!row || choices.length > 1) return false;
     return (
-      choices.length === 0 || (choices.length === 1 && NEEDS_YOU_OPTIONS.some((option) => option.id === choices[0]))
+      !choices.length ||
+      needsYouOptions(row).some(
+        (option) => option.id === choices[0] && (savedLabel === undefined || option.label === savedLabel),
+      )
     );
   }
   // A questions file can be renamed between revisions.
@@ -150,16 +156,17 @@ function acceptsChoices(view: RevisionView, { path, questionId }: QuestionTarget
   return choices.every((id) => options.some((o) => o.id === id));
 }
 
-export function useAnswerProblem(reviewId: string, target: Target, choices: string[]) {
+export function useAnswerProblem(reviewId: string, target: Target, choices: string[], savedLabel?: string) {
   const { view, ready, waiting } = use(AnswerControls);
-  const missing = target.kind === "question" && view && !acceptsChoices(view, target, choices);
+  const missing = target.kind === "question" && view && !acceptsChoices(view, target, choices, savedLabel);
   const check = !!missing && !!ready && ready !== view?.seq && !waiting;
   const newest = useQuery({ ...revisionQuery(reviewId, ready ?? 0), enabled: check, subscribed: check });
   if (!missing) return;
   if (ready !== view?.seq) {
     if (newest.isError) return "Could not check the newest revision.";
     if (!newest.data) return "Checking the newest revision…";
-    if (acceptsChoices(newest.data, target, choices)) return `Open revision ${ready} to change this answer.`;
+    if (acceptsChoices(newest.data, target, choices, savedLabel))
+      return `Open revision ${ready} to change this answer.`;
   }
   return "This question is no longer asked in the newest revision.";
 }
@@ -182,8 +189,15 @@ export function useAnswerWrite(reviewId: string, revision: number, draftKey?: st
     if (answer === "delete") {
       if (!draftKey && edit.comment && hasDraft(editDraftKey(reviewId, edit.comment.id)))
         return { error: "Save or discard the edit in Comments first." };
-    } else if ((!answer.choices.length && !answer.body.trim()) || !acceptsChoices(view, edit.target, answer.choices))
-      return { error: "This revision cannot save this answer." };
+    } else {
+      // A note resubmits the saved ids. Only a button press picks a new label.
+      const savedLabel = draft ? edit.comment?.answer?.choices[0]?.label : undefined;
+      if (
+        (!answer.choices.length && !answer.body.trim()) ||
+        !acceptsChoices(view, edit.target, answer.choices, savedLabel)
+      )
+        return { error: "This revision cannot save this answer." };
+    }
     const finish = trackReviewDraftSave(reviewId);
     try {
       await mutation.mutateAsync({

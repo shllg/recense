@@ -97,7 +97,7 @@ export function SendBar({
     unsavedReason,
     retiredReason,
     pendingApprovalReason,
-    needsYou: { open, total, acceptedRows },
+    needsYou: { open, total, acceptedRows, openRecommendation },
     sendReason,
     retryFeedback,
   } = send;
@@ -671,6 +671,11 @@ export function SendBar({
                 {open} of {total} Needs you {plural(total, "row")} {open === 1 ? "is" : "are"} still open.
               </span>
             )}
+            {openRecommendation && (
+              <span className="mt-2 block">
+                For an open row with a recommended option, the agent goes with that option.
+              </span>
+            )}
             {openQuestions > 0 && (
               <span className="mt-2 block">
                 {openQuestions} {plural(openQuestions, "question is", "questions are")} unanswered.
@@ -678,8 +683,8 @@ export function SendBar({
             )}
             {acceptedRows > 0 && (
               <span className="mt-2 block">
-                Your {acceptedRows} accepted {plural(acceptedRows, "row")} {acceptedRows === 1 ? "goes" : "go"} out with
-                the approval.
+                Your {plural(acceptedRows, "answer")} to {acceptedRows} {plural(acceptedRows, "row")}{" "}
+                {acceptedRows === 1 ? "goes" : "go"} out with the approval.
               </span>
             )}
           </>

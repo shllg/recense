@@ -7,7 +7,7 @@ import { LIMITS } from "./limits.ts";
 import { filledPublishMeta, type PublishMeta } from "./links.ts";
 import { hasMediaExtension, isBareRecordingPath } from "./manifest.ts";
 import type { MediaPinsEntry } from "./media-pins.ts";
-import { isPlainAccept, NEEDS_YOU_PATH } from "./needs-you.ts";
+import { bareChoiceId, NEEDS_YOU_PATH } from "./needs-you.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
 import { PickChoices, QuestionSlug, StoredAnswer } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
@@ -167,11 +167,14 @@ const ImportRows = z.object({
         kind: z.enum(["go", "approve"]),
         mode: GoMode.nullable(),
         instruction: SendRequest.options[0].shape.instruction.unwrap().nullable(),
+        optionsShown: z.boolean().nullable().optional(),
         deliveryId: id.nullable(),
         setAsideAt: time.nullable(),
         createdAt: time,
       })
-      .refine((s) => (s.kind === "go" ? s.mode !== null : s.mode === null && s.instruction === null)),
+      .refine((s) =>
+        s.kind === "go" ? s.mode !== null && s.optionsShown == null : s.mode === null && s.instruction === null,
+      ),
   ),
   deliveries: z.array(z.object({ ...reviewRow, leaseUntil: time, confirmedAt: time.nullable(), createdAt: time })),
 });
@@ -269,9 +272,9 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
       if (!send) issue("missing comment Send");
       else if (
         send.kind === "approve" &&
-        (!rowThreads.has(c.threadId) || !revisions.get(send.revisionId)?.row.needsYouQuestions || !isPlainAccept(c))
+        (!rowThreads.has(c.threadId) || !revisions.get(send.revisionId)?.row.needsYouQuestions || !bareChoiceId(c))
       )
-        issue("only plain Accepts on Needs you rows can accompany an approval");
+        issue("only single choices without notes or set-aside choices on Needs you rows can accompany an approval");
     }
   }
   for (const s of bundle.sends) {

@@ -3,6 +3,7 @@ import {
   CONTRIBUTOR_CONTEXT_FEATURE,
   CONTRIBUTOR_PICKS_FEATURE,
   NEEDS_YOU_FEATURE,
+  NEEDS_YOU_OPTIONS_FEATURE,
   PDF_PAGE_FEATURE,
 } from "@recense/contract";
 import { Hono } from "hono";
@@ -19,6 +20,7 @@ test("capabilities advertise PDF page comments, Needs you answers and contributo
     expect.arrayContaining([
       PDF_PAGE_FEATURE,
       NEEDS_YOU_FEATURE,
+      NEEDS_YOU_OPTIONS_FEATURE,
       CONTRIBUTOR_CONTEXT_FEATURE,
       CONTRIBUTOR_PICKS_FEATURE,
     ]),

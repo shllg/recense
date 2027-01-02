@@ -331,16 +331,25 @@ and after, plus a few sample rows.
 
 Write one line per item in `needsYou`, at most four:
 
-- Decide (`decide`): a choice only the reviewer can make, written as the option you propose.
+- Decide (`decide`): a choice only the reviewer can make.
 - Accept (`accept`): a risk or trade-off the reviewer takes on knowingly.
 - Confirm drift (`confirm-drift`): a departure from the request that needs a yes.
-- Answer (`answer`): a question the work waits on that accept or decline cannot settle.
+- Answer (`answer`): a question the reviewer needs to answer in writing.
 
-The reviewer answers in the row: Accept or Decline on the first three kinds, written text on an
-Answer. So make each of the three one proposal that stands alone, such as "Run it in the nightly
-window.", not "In the nightly window, or now?". Name the alternative in `decisions`.
-In a later revision, carry a row that is still open over word for word: an unsent answer stays
-only while the text is the same.
+Write a single proposal as a sentence the reviewer can Accept or Decline. For “this or that”,
+write a `decide` question and list its `options`. The reviewer picks one button. Give 2 to 6
+options, each with a unique `id` (1 to 64 lowercase letters, digits or hyphens, starting with
+a letter or digit) and a nonblank one-line plain text `label` of at most 120 characters.
+Never use `yes` or `no` as an id. They stand for Accept and Decline.
+Make each label a complete answer.
+Use `"recommended": true` for the outcome to use when the reviewer approves without
+answering. Mark at most one.
+
+If the reviewer needs to take a step, ask for the outcome. For “Did you run the check?”,
+offer “I ran it” and “Merge without it”. Recommend neither. Approval alone cannot tell you
+that someone ran a command.
+
+Keep each open row's text and options unchanged in the next revision so its unsent answer stays.
 
 Name the topic slug when the item belongs to one. Use `[]` when nothing needs the reviewer.
 Write it only with first-hand intent, alongside `decisions`; with `decisions: null`, leave it out.
@@ -401,7 +410,18 @@ These cases are synthetic. Each shows a topic, the brief's lines and its proof.
   summing to 48,113,902.17. After: the same rows, summing to 4,811,390,217 cents. Five sample
   rows match to the cent.
 - `notChecked`: the run time on the live table under load; a long lock could block new invoices.
-- `needsYou`: `[{ "kind": "decide", "text": "Run it in the nightly window, not now with a short lock." }]`
+- `needsYou` asks when to run the migration.
+
+  ```json
+  [{
+    "kind": "decide",
+    "text": "When should the migration run?",
+    "options": [
+      { "id": "nightly", "label": "In the nightly window", "recommended": true },
+      { "id": "now", "label": "Now, with a short lock" }
+    ]
+  }]
+  ```
 
 ## Intent reviews
 

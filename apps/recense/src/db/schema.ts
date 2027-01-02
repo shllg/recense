@@ -714,6 +714,7 @@ export const sends = sqliteTable(
     kind: text("kind", { enum: ["go", "approve"] }).notNull(),
     mode: text("mode", { enum: enumValues(GoMode.options) }),
     instruction: text("instruction"),
+    optionsShown: integer("options_shown", { mode: "boolean" }),
     deliveryId: text("delivery_id"),
     setAsideAt: integer("set_aside_at"),
     createdAt: createdAt(),

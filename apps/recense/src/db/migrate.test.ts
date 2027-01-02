@@ -151,6 +151,34 @@ test("the questions migration preserves existing threads and comments", async ()
   }
 });
 
+test("0046 leaves an existing approval without evidence that options were shown", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "recense-send-migration-"));
+  const db = openDb(join(dir, "state.db"));
+  try {
+    await db.transaction(async (q) => {
+      await q.exec(
+        "create table __recense_migrations (hash text primary key, tag text not null, applied_at integer not null)",
+      );
+      for (const migration of MIGRATIONS.filter((m) => m.tag < "0046")) {
+        for (const statement of migration.statements) await q.exec(statement);
+        await q.run(sql`insert into __recense_migrations values (${migration.hash},${migration.tag},1)`);
+      }
+      await q.exec(`insert into owners(id) values ('owner');
+        insert into instances(id,name) values ('origin','Synthetic');
+        insert into reviews(id,owner_id,origin_instance_id,review_key,title,created_at,updated_at) values ('review','owner','origin','key','Synthetic',1,1);
+        insert into revisions(id,owner_id,review_id,seq,content_key,created_at) values ('rev','owner','review',1,'key',1);
+        insert into sends(id,owner_id,review_id,revision_id,kind,created_at) values ('send','owner','review','rev','approve',1)`);
+    });
+    await migrate(db);
+    expect(await db.read((q) => q.values(sql`select id, options_shown from sends where owner_id='owner'`))).toEqual([
+      ["send", null],
+    ]);
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a migration failure rolls back DDL and ledger, allowing a clean retry", async () => {
   const dir = await mkdtemp(join(tmpdir(), "recense-migration-rollback-"));
   const db = openDb(join(dir, "recense.db"));

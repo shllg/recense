@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import {
   effectiveQuestionOptions,
   LIMITS,
-  NEEDS_YOU_OPTIONS,
   NEEDS_YOU_PATH,
   type NeedsYouItem,
+  needsYouOptions,
   needsYouQuestionType,
   type PublishRequest,
   parseQuestionSet,
@@ -26,7 +26,8 @@ export async function revisionQuestionRows(
   if (set) for (const row of set.rows) paths.set(row.questionId, set.path);
   let viewBytes = renderedBytes + (set?.viewBytes ?? 0);
   const rows = [];
-  for (const [position, { kind, text: prompt }] of items.entries()) {
+  for (const [position, item] of items.entries()) {
+    const { kind, text: prompt } = item;
     const questionId = `needs-you-${createHash("sha256").update(prompt).digest("hex").slice(0, 16)}`;
     if (paths.has(questionId))
       throw new ApiError("invalid_request", {
@@ -37,8 +38,8 @@ export async function revisionQuestionRows(
     paths.set(questionId, NEEDS_YOU_PATH);
     // The read adds this field to the stored rendering. A closed question needs one more byte.
     viewBytes += Buffer.byteLength(`,"question":${JSON.stringify({ id: questionId, open: false })}`);
-    const type = needsYouQuestionType(kind);
-    const options = type === "text" ? [] : [...NEEDS_YOU_OPTIONS];
+    const type = needsYouQuestionType(item);
+    const options = [...needsYouOptions(item)];
     const fingerprint = await questionFingerprint({ id: questionId, prompt, type }, options);
     rows.push({ questionId, position, prompt, type, options, fingerprint, needsYou: kind });
   }

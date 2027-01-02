@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PublishManifest } from "../packages/contract/src/manifest.ts";
+import type { NeedsYouItem, PublishManifest } from "../packages/contract/src/manifest.ts";
 import { NEEDS_YOU_PATH } from "../packages/contract/src/needs-you.ts";
 import type { RevisionView } from "../packages/contract/src/views.ts";
 import type { WaitResult } from "../packages/contract/src/wait.ts";
@@ -160,5 +160,67 @@ export async function seedNeedsYouAnswered(
   const removed = second.threads.find(({ id }) => id === nameThread);
   if (!removed?.needsYou || !removed.comments.some((comment) => !comment.sent && comment.answer))
     throw new Error("The removed ticket name is missing its draft");
+  return reviewId;
+}
+
+export async function seedNeedsYouOptions(
+  { sealed, sealedRoot, env, server }: Parameters<DemoRound>[0], reviewer: Reviewer,
+): Promise<string> {
+  const folder = join(sealedRoot, "bakery");
+  mkdirSync(folder, { mode: 0o700 });
+  sealed.git(folder, env, "init", "-q");
+  const needsYou: NeedsYouItem[] = [
+    {
+      kind: "decide", text: "Should we hold bread for one hour or two?",
+      options: [
+        { id: "one-hour", label: "One hour", recommended: true },
+        { id: "two-hours", label: "Two hours" },
+      ],
+    },
+    { kind: "decide", text: "Text customers when their bread is ready." },
+    {
+      kind: "decide", text: "What should we do with unclaimed loaves?",
+      options: [
+        {
+          id: "shelf",
+          label: "Put the loaves back on the shelf as soon as the hold ends so anyone in the shop can buy them.",
+        },
+        {
+          id: "waitlist",
+          label: "Offer each loaf to the next person on the waiting list and give them 30 minutes to pick it up.",
+        },
+        {
+          id: "call",
+          label: "Call the customer before releasing the order and hold it for another hour if they are on their way.",
+        },
+        {
+          id: "closing",
+          label: "Keep the bread behind the counter until closing time so late customers can still collect their orders.",
+        },
+        {
+          id: "discount",
+          label: "Sell the loaves at half price during the last hour of the day and mark them down on the chalkboard.",
+        },
+        {
+          id: "donate", recommended: true,
+          label: "Set the bread aside for the community kitchen and add it to the basket that volunteers collect each day at closing time.",
+        },
+      ],
+    },
+    { kind: "accept", text: "Limit reservations to two loaves per customer." },
+  ];
+  const manifest: PublishManifest = {
+    version: 1, title: "Reserve bread for pickup", main: "writeup", topics: [], files: [],
+    writeup: {
+      overview: "The bakery often sells out before customers can get there after work.",
+      tldr: "Customers can reserve a loaf online and pay at the counter.",
+      decisions: null, topics: {}, needsYou,
+    },
+  };
+  const file = join(sealedRoot, "bakery.json");
+  writeFileSync(file, JSON.stringify(manifest), { mode: 0o600 });
+  const reviewId = publishedId(await server.cli(["publish", "--manifest", file, "--key", "bakery"], folder));
+  const view = await reviewer("GET", `/api/v1/reviews/${reviewId}/revisions/1`) as RevisionView;
+  if (view.writeup.needsYou?.length !== 4) throw new Error("The bakery review is missing its four Needs you rows");
   return reviewId;
 }

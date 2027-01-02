@@ -138,6 +138,54 @@ test("a row rejects unavailable choices, empty answers and a file target with it
       expect((await result.current.write({ target: rowTarget }, { choices, body: "" })).error).toBeTruthy();
     }
     expect((await result.current.write({ target }, answer)).error).toBeTruthy();
+    const decision = rowView("decide");
+    const row = decision.writeup.needsYou?.[0];
+    if (!row) throw new Error("Missing row");
+    row.options = [
+      { id: "two", label: "Two" },
+      { id: "four", label: "Four" },
+    ];
+    client.setQueryData(key, decision);
+    for (const choices of [["yes"], ["two", "four"]]) {
+      expect((await result.current.write({ target: rowTarget }, { choices, body: "" })).error).toBeTruthy();
+    }
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  client.clear();
+});
+
+test("saving a row note cannot send a saved id under a different label", async () => {
+  const client = new QueryClient();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const view = rowView("decide");
+  const row = view.writeup.needsYou?.[0];
+  if (!row) throw new Error("Missing row");
+  row.options = [
+    { id: "tray", label: "Small tray" },
+    { id: "box", label: "Box" },
+  ];
+  const saved = { ...comment, answer: { choices: [{ id: "tray", label: "Large tray" }] } };
+  view.threads.push({
+    id: threadId,
+    target: rowTarget,
+    createdOn: 1,
+    state: "open",
+    placement: { status: "placed", location: rowTarget },
+    comments: [saved],
+  });
+  client.setQueryData(["revision", "review", 3], view);
+  const { result } = renderHook(() => useAnswerWrite("review", 3), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  const edit = { target: rowTarget, threadId, comment: saved };
+  const note = { choices: ["tray"], body: "Check." };
+  await act(async () => {
+    const resultOfWrite = await result.current.write(edit, note, {
+      key: draftKey("review", rowTarget),
+      text: note.body,
+    });
+    expect(resultOfWrite.error).toBe("This revision cannot save this answer.");
   });
   expect(fetch).not.toHaveBeenCalled();
   client.clear();
