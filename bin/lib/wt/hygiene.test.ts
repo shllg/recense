@@ -2,7 +2,18 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { test } from "node:test";
 import { reviewRoot } from "./setup.ts";
@@ -161,13 +172,31 @@ test("e-groom requires the owner to start it in the main checkout", () => {
   assert.match(skillStep("e-groom", 1), /git rev-parse --show-toplevel.*only in the main checkout and stop/);
 });
 
-test("e-groom excludes security and approved items from the file and only counts security items", () => {
-  const commands = skillStep("e-groom", 2).split("bin/findings list --state open --json | jq '").slice(1);
+test("e-groom keeps only eligible items and counts security, approved and unmerged findings", (t) => {
+  if (spawnSync("jq", ["--version"]).status !== 0) return t.skip("jq is not installed");
+  const commands = skillStep("e-groom", 2).split("bin/findings list --state open --json | jq ").slice(1);
   assert.equal(commands.length, 2);
-  const [items = "", counts = ""] = commands;
-  assert.ok(items.startsWith('map(select(.kind != "security" and .approval == null))'));
-  assert.ok(items.includes("> '<temp>/items.json'"));
-  assert.ok(counts.startsWith('{security: (map(select(.kind == "security")) | length),'));
+  assert.match(commands[0] ?? "", /> '<temp>\/items\.json'/);
+  const cwd = mkdtempSync(join(tmpdir(), "wt-groom-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "worktrees.json"), '["editing"]');
+  writeFileSync(join(cwd, "prs.json"), '["reviewing"]');
+  const open = (branch: string) => ({ state: "open", kind: "bug", source: { branch } });
+  const merged = open("merged");
+  const input = JSON.stringify([
+    merged,
+    open("editing"),
+    open("reviewing"),
+    { ...merged, approval: { priority: "P1" } },
+    { ...merged, kind: "security" },
+  ]);
+  const [items, counts] = commands.map((command) => {
+    const [flags, filter] = command.replaceAll(/'<temp>\/(\w+\.json)'/g, "$1").split("'");
+    assert.ok(flags && filter);
+    return JSON.parse(execFileSync("jq", [...flags.trim().split(" "), filter], { cwd, input, encoding: "utf8" }));
+  });
+  assert.deepEqual(items, [merged]);
+  assert.deepEqual(counts, { security: 1, approved: 1, unmerged: 2 });
 });
 
 test("e-groom settles only gone items before the owner answers", () => {
@@ -180,6 +209,20 @@ test("e-groom settles only gone items before the owner answers", () => {
   assert.deepEqual(stepsWith(/bin\/findings resolve [^`\n]*--dismissed\b/), [6]);
   assert.deepEqual(stepsWith(/bin\/findings postpone\b/), [6]);
   assert.deepEqual(stepsWith(/bin\/findings resolve [^`\n]*--filed\b/), [7]);
+  for (const [command] of skill.matchAll(/bin\/findings resolve\b[^`\n]*/g)) {
+    assert.match(command, /\s--if-open(?:\s|$)/);
+  }
+});
+
+test("e-groom offers only the owner's open issues and checks for workers again before editing", () => {
+  const group = skillStep("e-groom", 4);
+  assert.match(group, /gh issue list [^`]*--author '<owner>' [^`]*--state open\b/);
+  assert.match(group, /Never offer [^.]*`branch`[^.]*`untrusted`/);
+  assert.match(skillStep("e-groom", 7), /`branch`[^.]*`untrusted`[^.]*leave it alone/);
+});
+
+test("e-groom takes item ids for answers from the saved question map", () => {
+  assert.match(skillStep("e-groom", 6), /item ids only from `[^`]*groom-<time>-items\.json`/);
 });
 
 test("e-groom asks about at most 15 groups with four possible option ids", () => {
@@ -250,9 +293,17 @@ test("e-work records follow-ups in the ledger and checks duplicate adds before r
   assert.ok(show > add.indexOf("Exit 3") && show < add.indexOf("repeat"));
   assert.match(add, /it is the same one[^.]*run `repeat`/);
   assert.match(add, /it is a different one[^.]*add yours again/);
-  assert.match(add, /bug, defect or security problem[^.]*came back[^.]*`fixed` or `stale`[^.]*add yours again/);
+  assert.match(add, /bug, defect or security problem[^.]*came back[^.]*add yours again/);
+  assert.match(add, /came back [^.]*`fixed` or `stale`[^.]*`filed`[^.]*issue is closed/);
   assert.match(add, /follow-up[^.]*more specific title/);
   assert.match(add, /anything else[^.]*`rule`/);
+});
+
+test("the review manager checks the existing finding before repeating it on exit 3", () => {
+  const manager = readFileSync(join(root, ".claude/agents/recense-review-manager.md"), "utf8");
+  const exit3 = manager.match(/^- Exit 3\b[\s\S]*?(?=^- )/m)?.[0] ?? "";
+  const show = exit3.indexOf("bin/findings show <id>");
+  assert.ok(show >= 0 && show < exit3.indexOf("bin/findings repeat <id>"));
 });
 
 test("e-work lists exactly the severity and size choices accepted by the registry", () => {

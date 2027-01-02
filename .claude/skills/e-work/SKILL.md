@@ -270,9 +270,12 @@ For each follow-up:
    otherwise leave out both. Exit 0 prints the new id. Exit 3 stored nothing: it prints the id of an
    item with the same identity, which can be a different problem. Read it with
    `<main>/bin/findings show <id>` first. When it is the same one, run `repeat` with it, as in item 2.
-   When it is a different one, or a bug, defect or security problem that came back after its item was
-   `fixed` or `stale`, add yours again: give a follow-up a more specific title, and anything else a
-   `rule` that names the problem (lowercase letters, digits and `-`, at most 80 characters).
+   When it is a different one, or a bug, defect or security problem that came back, add yours again:
+   give a follow-up a more specific title, and anything else a `rule` that names the problem
+   (lowercase letters, digits and `-`, at most 80 characters). It came back when its item is `fixed`
+   or `stale`, or is `filed` and its issue is closed. For that, read only the issue's state, with
+   `gh issue view --repo github.com/<owner>/<name> <n> --json state`: take `<n>` from the item's
+   `resolution.issue` and `<owner>/<name>` from `<main>/bin/wt repo`.
 4. Keep the id for the PR body's "Follow-ups" line. On exit 2, fix the field it names and run it
    again. On exit 69, retry once. After any other failure, list the follow-up without an id and name
    the failure in your report. This never applies to a security problem: the `private` rule alone

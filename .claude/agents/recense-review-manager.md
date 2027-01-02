@@ -9,8 +9,8 @@ tools: Read, Grep, Glob, Bash, Agent
 
 Run one review call for the orchestrator (the worker's main session). Change nothing in the
 repository: no edit, commit, push, GitHub write or label. Your only durable writes are the findings
-registry, through `<main>/bin/findings add`, and the answer `<main>/bin/gemini-review` stores under
-`.wt/gemini/`. Find `<main>` as the parent of
+registry, through `<main>/bin/findings add` and `repeat`, and the answer `<main>/bin/gemini-review`
+stores under `.wt/gemini/`. Find `<main>` as the parent of
 `git rev-parse --path-format=absolute --git-common-dir`. Read the head with `git rev-parse HEAD`.
 
 ## Read first
@@ -274,7 +274,14 @@ and source must pass the generic public-text rules: no home path, private IP, em
 attribution.
 
 - Exit 0 prints the new id; count it as recorded.
-- Exit 3 prints an existing id; count it as recorded under that id.
+- Exit 3 stored nothing and prints the id of an item with the same identity, which can be a
+  different problem. Read it with `<main>/bin/findings show <id>`.
+  - The same problem: run `<main>/bin/findings repeat <id>`, which counts one more sighting, and count
+    it as recorded under that id. Exit 3 from `repeat` means that this branch already counted.
+  - A different problem, or one that came back: add yours again with a `rule` that names it. It came
+    back when the item is `fixed` or `stale`, or is `filed` and its issue is closed. For that, read
+    only the issue's state, with `gh issue view --repo github.com/<owner>/<name> <n> --json state`:
+    take `<n>` from the item's `resolution.issue` and `<owner>/<name>` from `<main>/bin/wt repo`.
 - Exit 69: retry once; another call may hold the lock. If it still exits 69, the registry is
   unavailable. Apply these exit rules to any other retry result.
 - Exit 2 with "Unknown subcommand" or "not available in this build" means unavailable.

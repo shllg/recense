@@ -36,7 +36,7 @@ It writes to GitHub only after the owner's OK in step 6, or on the owner's `read
   and name literally into every later command. Pin repository calls with `--repo github.com/<owner>/<name>`
   and API calls with `--hostname github.com`.
 - Touch only the issues this run creates, the one issue the owner named or picked in step 3.1, and
-  the open issues the owner picked in `/e-groom`'s Ask.
+  the open issues the repository owner opened and picked in `/e-groom`'s Ask.
   The one exception is a blocking link: it changes the other issue's blocked-by list, so step 6
   shows it and it needs the owner's OK. Never close, delete, transfer, lock or relabel any other
   issue.
