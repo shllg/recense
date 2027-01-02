@@ -48,11 +48,12 @@ each part and what writes it; it does not describe what the parts contain.
 | `perf/` | `pnpm perf`, which the work loop runs weekly. | Yes, but the history report then loses the earlier runs. |
 | `outside/<n>/` | `/e-outside`, for an outside contributor's pull request or issue. | Not while `/e-outside` may run again for it: after a merge, it still reads the saved approval there until it records it as handled. |
 | `issue-<slug>.md`, `spawn-<slug>.md`, their `-title.txt` files and image copies | `/e-issue` and `/e-spawn`, run in the main checkout. | Yes, once the skill run that wrote them has ended. Each skill deletes them itself when it finishes. |
-| `triage.md` | `bin/findings page`, for `/e-triage`. | Yes. The next `bin/findings page` writes it again. |
+| `groom-<time>.json`, `groom-<time>-items.json` | `/e-groom`: the questions of one grooming session's Ask, and the ledger items each question stands for. | Not while that session runs. The session deletes both at its end. |
 | Files for one run, such as a merge message, a pull request body, fetched pull request comments, the gate receipt `gate.json` and the `bundle-base` cache | A skill or script run in the main checkout, which writes them to its checkout's `.wt` as it does in a worktree: for example `/e-pr-merge`, `pnpm gate` and `pnpm bundle:diff`. | Yes, between runs: the next run writes them again. Without `gate.json`, the next gate cannot skip a head it already passed. |
 
 `bin/wt` and `bin/findings` keep the worktree and findings registries in `.git/recense-wt`.
-The findings registry also holds follow-ups and retro notes.
+The findings registry, called the ledger, also holds follow-ups and retro notes. An item that became
+a GitHub issue leaves the open list and keeps its record with the issue number.
 
 ## One machine
 

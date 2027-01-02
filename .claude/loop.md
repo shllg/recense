@@ -159,8 +159,9 @@ Use the survey's `items` for PR lookups. For each worker, and each journal issue
 - **Merge refused by a permission check:** the worker prints the merge command for the owner. Tell
   the owner the workspace to run it in; never compose the command yourself.
 
-A merged worker's PR body may list follow-ups. Tell the owner the PR number that holds them, as
-candidates for `/e-issue`. Never create issues from them yourself.
+A merged worker's follow-ups wait in the local ledger (`bin/findings`), where the worker recorded
+them. They become issues only in the owner's `/e-groom` session. This loop creates no issue, from a
+follow-up or from anything else, and never starts `/e-groom`.
 
 ## 3. Fill the free slots
 
@@ -258,7 +259,7 @@ delete nothing and tell the owner. Running workers go on; tell the owner which o
 ## Never
 
 - Never merge, approve, or run `/e-pr-merge` for a worker.
-- Never close, reopen, edit, comment on or relabel an issue. The merge closes it.
+- Never create, close, reopen, edit, comment on or relabel an issue. The merge closes it.
 - Never run more than three workers.
 - Never start an issue `bin/wt issues` does not list as `pickable`.
 - Never remove a worktree or close a workspace; workers clean up after their merge.

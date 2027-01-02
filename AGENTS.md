@@ -35,8 +35,8 @@ the plan; do not invent work.
 - `packages/core`: pure logic (Markdown to safe blocks, block ids, placing comments, topics). No
   Node-only and no browser-only API; WebCrypto is fine.
 - `bin/`: `bin/wt`, the worktree and pull-request lifecycle CLI (tests in `bin/lib/wt/`), and
-  `.claude/skills/e-*`, its skills. `bin/findings` keeps local findings and follow-ups, runs
-  the groom walk and spawns a fixer. `bin/gemini-review` runs a sandboxed Gemini review. `bin/` has
+  `.claude/skills/e-*`, its skills. `bin/findings` keeps the ledger of local findings and
+  follow-ups and spawns a fixer. `bin/gemini-review` runs a sandboxed Gemini review. `bin/` has
   no dependencies; tests may borrow packages/core's Markdown parser.
 - `plugin/`: the Claude Code plugin. `plugin/skills/` holds the review skills, their only copy;
   `plugin/` holds nothing else but `.claude-plugin/plugin.json`. `docs/api.md`: the v1 contract.
@@ -117,19 +117,17 @@ Each line prevents a real failure. "Before you touch" names the rule file with t
   happen only when the owner asks. The Release workflow publishes to npm from `main`; agents never
   start or re-run it.
 - The lifecycle skills: `/e-spawn`, `/e-work`, `/e-pr`, `/e-pr-finalize`, `/e-pr-merge`, `/e-rebase`,
-  `/e-merge-local`, `/e-outside` (an outside contributor's issue and fork PR), `/e-triage`
-  (the owner triages findings before `/e-fix`), `/e-fix`
-  (a findings bundle as one PR), `/e-groom` (the groomer, started by the owner in main).
+  `/e-merge-local`, `/e-outside` (an outside contributor's issue and fork PR), `/e-groom`
+  (the owner grooms the ledger), `/e-fix` (a findings bundle as one PR).
   Fork code never runs on this machine.
 - `/e-issue` turns an idea, an improvement or a bug into a GitHub issue. Issues are public. Only the
   owner's command sets the `ready` label.
-- `/e-groom`, started by the owner in the main checkout, walks a few files per pass (`bin/findings groom`).
-  Codex scans, the review manager confirms, and survivors enter the local findings registry. It fixes nothing.
-- `/e-triage`, started by the owner in the main checkout, shows the untriaged findings in recense and records the
-  owner's calls: fix with a priority, or skip. `bin/wt pr merge` records a fixer's findings as fixed.
-- The owner starts `/e-fix` in the main checkout. By default it takes up to five approved, small, non-security
-  findings from one area in the local registry, highest priority first. `bin/findings spawn` starts one worker for
-  them.
+- Follow-ups and findings wait in the ledger. Only the owner starts `/e-groom`, in the main checkout: it checks
+  the open items against the code, groups them and asks in one recense Ask what happens to each group (new
+  issue, add to an open issue, drop, later). It files the picks through `/e-issue`. It fixes nothing.
+- The owner starts `/e-fix` in the main checkout. By default it takes up to five small, non-security findings
+  from one area that the owner approved with `bin/findings approve`, highest priority first. `bin/findings spawn`
+  starts one worker for them. `bin/wt pr merge` records a fixer's findings as fixed.
 - A hook guards Bash and Monitor: issue and label writes ask in main and are refused in worktrees;
   secret reads and guard, settings or git metadata edits are denied. It runs from main, so
   fast-forward main to a hook change before rebasing worktrees onto it.

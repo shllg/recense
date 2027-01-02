@@ -16,7 +16,6 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { checkText } from "../../../scripts/check-public.ts";
-import { renderTriagePage } from "./findings-page.ts";
 import { findingAnchor, findingLines, sha256 } from "./findings-source.ts";
 import {
   type AnchoredInput,
@@ -32,20 +31,24 @@ import {
 import { run, runBytes } from "./proc.ts";
 import { isFindingId, readRegistry, stateDir, withStateLock } from "./registry.ts";
 import { GIT_BASE, type Repo } from "./repo.ts";
-import { branchName, commitSha, readFileBytes, readTextFile, WtError } from "./validate.ts";
+import { branchName, commitSha, issueNumber, readFileBytes, WtError } from "./validate.ts";
 
 export type { Finding, FindingInput } from "./findings-types.ts";
 
 const INPUT_KEYS = ["title", "detail", "kind", "severity", "size", "source"];
 const OPTIONAL_KEYS = ["path", "line", "rule"];
+const RESOLUTION_KEYS = {
+  fixed: ["at", "commit"],
+  filed: ["at", "issue"],
+  dismissed: ["at", "reason"],
+  stale: ["at"],
+};
 const HASH = /^[0-9a-f]{64}$/;
 const CONTROLS = /\p{Cc}/u;
-const BLOB = /^[0-9a-f]{40}$/;
-type Store = "findings" | "groom";
 
 export interface FindingFilters {
   state?: string;
-  triage?: string;
+  approved?: boolean;
   kind?: string;
   path?: string;
 }
@@ -54,16 +57,15 @@ type FixableFinding = CodeFinding & { kind: Exclude<CodeFinding["kind"], "securi
 export type BundleFinding = Pick<FixableFinding, Exclude<keyof FindingInput, "source"> | "id" | "commit" | "createdAt">;
 type ListedFinding = Finding & { orphaned: boolean; seen: number };
 
-export type FindingResolution = { fixed: string } | { dismissed: string } | { stale: true };
+export type FindingResolution = { fixed: string } | { filed: string } | { dismissed: string } | { stale: true };
 type ClaimOwner = { branch: string; worktree: string };
 
 function invalid(field: string): never {
   throw new WtError(2, `Invalid finding ${field}.`);
 }
 
-function storageError(store: Store = "findings"): never {
-  const label = store === "groom" ? "Groom" : "Finding";
-  throw new WtError(1, `${label} storage is unreadable, corrupt or symlinked. Nothing was changed.`);
+function storageError(): never {
+  throw new WtError(1, "Finding storage is unreadable, corrupt or symlinked. Nothing was changed.");
 }
 
 function object(value: unknown, required: string[], optional: string[] = []): Record<string, unknown> {
@@ -107,19 +109,10 @@ function inputPath(value: unknown): string {
   return value;
 }
 
-function validInputPath(value: unknown): value is string {
-  try {
-    inputPath(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function sourceTag(value: unknown, field: string): string {
-  const tag = checkedText(value, field, 40);
-  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(tag)) invalid(field);
-  return tag;
+function sourceRound(value: unknown): string {
+  const round = checkedText(value, "source round", 40);
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(round)) invalid("source round");
+  return round;
 }
 
 function checkedBranch(value: unknown): string {
@@ -128,27 +121,15 @@ function checkedBranch(value: unknown): string {
 
 function parseInput(value: unknown): FindingInput {
   const data = object(value, INPUT_KEYS, OPTIONAL_KEYS);
-  const source = object(data.source, ["kind"], ["branch", "round", "pass"]);
-  let parsedSource: FindingInput["source"];
-  if (source.kind === "review") {
-    object(source, ["kind", "branch", "round"]);
-    parsedSource = {
-      kind: "review",
-      branch: checkedBranch(source.branch),
-      round: sourceTag(source.round, "source round"),
-    };
-  } else if (source.kind === "groom") {
-    object(source, ["kind", "pass"]);
-    parsedSource = { kind: "groom", pass: sourceTag(source.pass, "source pass") };
-  } else invalid("source kind");
-  publicText(parsedSource.kind, "source kind");
+  const source = object(data.source, ["kind", "branch", "round"]);
+  if (source.kind !== "review") invalid("source kind");
   const result: Omit<FindingInput, "path" | "line"> = {
     title: checkedText(data.title, "title", 120),
     detail: checkedText(data.detail, "detail", 4000, true),
     kind: choice(data.kind, KINDS, "kind"),
     severity: choice(data.severity, ["high", "medium", "low"], "severity"),
     size: choice(data.size, ["small", "large"], "size"),
-    source: parsedSource,
+    source: { kind: source.kind, branch: checkedBranch(source.branch), round: sourceRound(source.round) },
   };
   if (Object.hasOwn(data, "rule")) {
     result.rule = checkedText(data.rule, "rule", 80);
@@ -206,7 +187,7 @@ function parseStored(value: unknown, id: string): Finding {
   const data = object(
     value,
     [...INPUT_KEYS, "version", "id", "fingerprint", "commit", "state", "createdAt"],
-    [...OPTIONAL_KEYS, "anchor", "approval", "claim", "resolution", "sightings"],
+    [...OPTIONAL_KEYS, "anchor", "approval", "claim", "resolution", "sightings", "postponedAt"],
   );
   const input = parseInput(
     Object.fromEntries(
@@ -223,6 +204,7 @@ function parseStored(value: unknown, id: string): Finding {
     invalid("fingerprint");
   commitSha(data.commit as string);
   timestamp(data.createdAt);
+  if (Object.hasOwn(data, "postponedAt")) timestamp(data.postponedAt);
   if (Object.hasOwn(data, "sightings")) {
     if (!Array.isArray(data.sightings) || !data.sightings.length) invalid("sightings");
     for (const value of data.sightings) {
@@ -242,13 +224,14 @@ function parseStored(value: unknown, id: string): Finding {
     claimTarget({ branch: claim.branch, worktree: claim.worktree });
     timestamp(claim.at);
   } else if (Object.hasOwn(data, "claim")) invalid("claim");
-  if (state === "fixed" || state === "dismissed" || state === "stale") {
-    const resolution = object(
-      data.resolution,
-      state === "fixed" ? ["at", "commit"] : state === "dismissed" ? ["at", "reason"] : ["at"],
-    );
+  if (state !== "open" && state !== "claimed") {
+    const resolution = object(data.resolution, RESOLUTION_KEYS[state]);
     timestamp(resolution.at);
     if (state === "fixed") commitSha(resolution.commit as string);
+    if (state === "filed") {
+      const { issue } = resolution;
+      if (typeof issue !== "number" || !Number.isSafeInteger(issue) || issue < 1) invalid("issue number");
+    }
     if (state === "dismissed") checkedText(resolution.reason, "dismissal reason", 200);
   } else if (Object.hasOwn(data, "resolution")) invalid("resolution");
   return data as unknown as Finding;
@@ -259,10 +242,10 @@ export function findingsDir(repo: Repo): string {
 }
 
 /** lstat each component before descending; reads never create a directory. */
-function storageDirectory(repo: Repo, create = false, store: Store = "findings"): boolean {
+function storageDirectory(repo: Repo, create = false): boolean {
   try {
-    if (!lstatSync(repo.commonDir).isDirectory()) storageError(store);
-    for (const path of [stateDir(repo), join(stateDir(repo), store)]) {
+    if (!lstatSync(repo.commonDir).isDirectory()) storageError();
+    for (const path of [stateDir(repo), findingsDir(repo)]) {
       let entry = lstatSync(path, { throwIfNoEntry: false });
       if (!entry) {
         if (!create) return false;
@@ -273,12 +256,12 @@ function storageDirectory(repo: Repo, create = false, store: Store = "findings")
         }
         entry = lstatSync(path);
       }
-      if (!entry.isDirectory()) storageError(store);
+      if (!entry.isDirectory()) storageError();
       if (create) chmodSync(path, 0o700);
     }
     return true;
   } catch {
-    return storageError(store);
+    return storageError();
   }
 }
 
@@ -303,6 +286,17 @@ function readFinding(repo: Repo, id: string, missingCode: 1 | 2 = 1): Finding {
   return finding;
 }
 
+function requireOpenFinding(finding: Finding): void {
+  if (finding.state !== "open")
+    throw new WtError(1, `Finding ${finding.id} is claimed or resolved. Nothing was changed.`);
+}
+
+function readOpenFinding(repo: Repo, id: string): Finding {
+  const finding = readFinding(repo, id);
+  requireOpenFinding(finding);
+  return finding;
+}
+
 function stageFile(directory: string, id: string, content: string | Buffer, temps: Set<string>): string {
   const temp = join(directory, `.${id}.${randomBytes(12).toString("hex")}.tmp`);
   const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
@@ -314,17 +308,6 @@ function stageFile(directory: string, id: string, content: string | Buffer, temp
     closeSync(fd);
   }
   return temp;
-}
-
-function replaceFile(directory: string, name: string, content: string): void {
-  const temps = new Set<string>();
-  try {
-    const temp = stageFile(directory, name, content, temps);
-    renameSync(temp, join(directory, name));
-    temps.delete(temp);
-  } finally {
-    for (const temp of temps) unlinkSync(temp);
-  }
 }
 
 function writeFindings(repo: Repo, findings: Finding[]): void {
@@ -381,14 +364,14 @@ function writeFindings(repo: Repo, findings: Finding[]): void {
   }
 }
 
-function mutate<T>(repo: Repo, fn: () => T, store: Store = "findings"): T {
+function mutate<T>(repo: Repo, fn: () => T): T {
   // Check the storage folder before even writing a lock in its parent.
-  storageDirectory(repo, false, store);
+  storageDirectory(repo);
   try {
-    return withStateLock(repo, store, fn);
+    return withStateLock(repo, fn);
   } catch (e) {
     if (e instanceof WtError) throw e;
-    return storageError(store);
+    return storageError();
   }
 }
 
@@ -478,12 +461,13 @@ export function repeatFinding(repo: Repo, id: string): { added: boolean; seen: n
       const sameRun = (name: string | undefined, at: string) =>
         name === branch && (!Number.isFinite(start) || Date.parse(at) >= start);
       if (
-        (finding.source.kind === "review" && sameRun(finding.source.branch, finding.createdAt)) ||
+        sameRun(finding.source.branch, finding.createdAt) ||
         finding.sightings?.some((sighting) => sameRun(sighting.branch, sighting.at))
       )
         return { added: false, seen: seenCount(finding) };
     }
     const at = new Date().toISOString();
+    delete finding.postponedAt;
     finding.sightings ??= [];
     finding.sightings.push(branch === undefined ? { at } : { at, branch });
     writeFindings(repo, [finding]);
@@ -536,28 +520,21 @@ function readStoredFindings(repo: Repo, onSkipped?: (message: string) => void): 
   return findings;
 }
 
-function triageStatus(finding: Finding): "approved" | "untriaged" | undefined {
-  if (!isCodeFinding(finding)) return undefined;
-  if (finding.approval) return "approved";
-  if (finding.state === "open") return "untriaged";
-}
-
 export function listFindings(
   repo: Repo,
   filters: FindingFilters = {},
   onSkipped?: (message: string) => void,
 ): ListedFinding[] {
   if (filters.state !== undefined) choice(filters.state, STATES, "state");
-  if (filters.triage !== undefined) choice(filters.triage, ["approved", "untriaged"], "triage");
   if (filters.kind !== undefined) choice(filters.kind, KINDS, "kind");
   if (filters.path !== undefined) inputPath(filters.path);
   if (!storageDirectory(repo)) return [];
-  const findings = withStateLock(repo, "findings", () => readStoredFindings(repo, onSkipped));
+  const findings = withStateLock(repo, () => readStoredFindings(repo, onSkipped));
   return findings
     .filter(
       (finding) =>
         (filters.state === undefined || finding.state === filters.state) &&
-        (filters.triage === undefined || filters.triage === triageStatus(finding)) &&
+        (!filters.approved || (isCodeFinding(finding) && finding.approval !== undefined)) &&
         (filters.kind === undefined || finding.kind === filters.kind) &&
         (filters.path === undefined || finding.path === filters.path || finding.path?.startsWith(`${filters.path}/`)),
     )
@@ -565,39 +542,9 @@ export function listFindings(
     .map(listedFinding);
 }
 
-export function writeTriagePage(repo: Repo): { page: string | null; key: string; findings: string[] } {
-  if (repo.callerTop !== repo.mainRoot)
-    throw new WtError(2, "Only the main checkout writes the triage page. Nothing was changed.");
-  const key = `e-triage-${sha256(realpathSync(repo.mainRoot)).slice(0, 12)}`;
-  const open = listFindings(repo, { state: "open" }, (message) => process.stderr.write(`${message}\n`));
-  const directory = join(repo.mainRoot, ".wt");
-  const folderError = "The main checkout's .wt must be a real folder. Nothing was changed.";
-  const rendered = renderTriagePage(repo, open);
-  if (rendered) {
-    try {
-      mkdirSync(directory, { mode: 0o700 });
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw new WtError(2, folderError);
-    }
-  }
-  const entry = lstatSync(directory, { throwIfNoEntry: false });
-  if (entry?.isDirectory() === false || (!entry && rendered)) throw new WtError(2, folderError);
-  if (!rendered) return { page: null, key, findings: [] };
-  replaceFile(directory, "triage.md", rendered.markdown);
-  return { page: join(directory, "triage.md"), key, findings: rendered.ids };
-}
-
 export function checkedFindingIds(ids: string[]): string[] {
   if (ids.length === 0) invalid("ids");
   return [...new Set(ids.map(findingId))];
-}
-
-function triageIds(repo: Repo, ids: string[], action: "approves" | "skips"): string[] {
-  if (repo.callerTop !== repo.mainRoot)
-    throw new WtError(2, `Only the main checkout ${action} findings. Nothing was changed.`);
-  const validIds = checkedFindingIds(ids);
-  if (validIds.length !== ids.length) invalid("ids: duplicates");
-  return validIds;
 }
 
 function isFixable(finding: Finding): finding is FixableFinding {
@@ -607,13 +554,15 @@ function isFixable(finding: Finding): finding is FixableFinding {
 const NOT_FIXABLE = "/e-fix does not take security or large findings, follow-ups or retro notes.";
 
 export function approveFindings(repo: Repo, ids: string[], priority: unknown): void {
-  const validIds = triageIds(repo, ids, "approves");
+  if (repo.callerTop !== repo.mainRoot)
+    throw new WtError(2, "Only the main checkout approves findings. Nothing was changed.");
+  const validIds = checkedFindingIds(ids);
+  if (validIds.length !== ids.length) invalid("ids: duplicates");
   const checkedPriority = choice(priority, PRIORITIES, "priority");
   mutate(repo, () => {
     const approval = { priority: checkedPriority, at: new Date().toISOString() };
     const findings = validIds.map((id) => {
-      const finding = readFinding(repo, id);
-      if (finding.state !== "open") throw new WtError(1, `Finding ${id} is claimed or resolved. Nothing was changed.`);
+      const finding = readOpenFinding(repo, id);
       if (!isFixable(finding)) throw new WtError(2, `${NOT_FIXABLE} Nothing was changed.`);
       return { ...finding, approval };
     });
@@ -621,17 +570,17 @@ export function approveFindings(repo: Repo, ids: string[], priority: unknown): v
   });
 }
 
-export function skipFindings(repo: Repo, ids: string[]): void {
-  const validIds = triageIds(repo, ids, "skips");
+export function postponeFindings(repo: Repo, ids: string[]): void {
+  if (repo.callerTop !== repo.mainRoot)
+    throw new WtError(2, "Only the main checkout postpones findings. Nothing was changed.");
+  const validIds = checkedFindingIds(ids);
   mutate(repo, () => {
-    const resolution = { at: new Date().toISOString(), reason: "skipped by the owner in triage" };
+    const postponedAt = new Date().toISOString();
     const findings = validIds.map((id) => {
-      const finding = readFinding(repo, id);
-      if (!isCodeFinding(finding))
-        throw new WtError(2, "Follow-ups and retro notes are outside triage. Nothing was changed.");
-      if (finding.state !== "open" || finding.approval)
-        throw new WtError(1, `Finding ${id} is claimed, resolved or approved. Nothing was changed.`);
-      return { ...finding, state: "dismissed" as const, resolution };
+      const finding = readOpenFinding(repo, id);
+      if (finding.kind === "security")
+        throw new WtError(2, "Security findings cannot be postponed. Nothing was changed.");
+      return { ...finding, postponedAt };
     });
     writeFindings(repo, findings);
   });
@@ -639,7 +588,10 @@ export function skipFindings(repo: Repo, ids: string[]): void {
 
 function requireFindingApproval(finding: Finding): void {
   if (!finding.approval)
-    throw new WtError(2, `Finding ${finding.id} is not approved for fixing. Run /e-triage first. Nothing was changed.`);
+    throw new WtError(
+      2,
+      `Finding ${finding.id} is not approved for fixing. The owner approves it with bin/findings approve. Nothing was changed.`,
+    );
 }
 
 export function readBundleFindings(repo: Repo, ids: string[]): BundleFinding[] {
@@ -750,11 +702,17 @@ export function resolveMergedFindings(repo: Repo, ids: string[], target: ClaimOw
   });
 }
 
-export function resolveFinding(repo: Repo, id: string, value: FindingResolution, owner?: ClaimOwner): void {
-  findingId(id);
-  const resolution = object(value, [], ["fixed", "dismissed", "stale"]);
+export function resolveFindings(
+  repo: Repo,
+  ids: string[],
+  value: FindingResolution,
+  owner?: ClaimOwner,
+  ifOpen = false,
+): void {
+  const validIds = checkedFindingIds(ids);
+  const resolution = object(value, [], Object.keys(RESOLUTION_KEYS));
   if (Object.keys(resolution).length !== 1) invalid("resolution");
-  let state: "fixed" | "dismissed" | "stale";
+  let state: keyof typeof RESOLUTION_KEYS;
   const detail: NonNullable<Finding["resolution"]> = { at: new Date().toISOString() };
   if (Object.hasOwn(resolution, "fixed")) {
     if (owner || repo.callerTop !== repo.mainRoot)
@@ -764,6 +722,11 @@ export function resolveFinding(repo: Repo, id: string, value: FindingResolution,
       );
     state = "fixed";
     detail.commit = commitSha(resolution.fixed as string);
+  } else if (Object.hasOwn(resolution, "filed")) {
+    if (owner || repo.callerTop !== repo.mainRoot)
+      throw new WtError(2, "Only the main checkout files findings as issues. Nothing was changed.");
+    state = "filed";
+    detail.issue = issueNumber(resolution.filed as string);
   } else if (Object.hasOwn(resolution, "dismissed")) {
     state = "dismissed";
     detail.reason = checkedText(resolution.dismissed, "dismissal reason", 200);
@@ -773,161 +736,26 @@ export function resolveFinding(repo: Repo, id: string, value: FindingResolution,
   }
   const caller = owner ?? callerOwner(repo);
   mutate(repo, () => {
-    const finding = findingToSettle(repo, id, caller);
-    if (finding.state !== "open" && finding.state !== "claimed")
+    const findings = validIds.map((id) => findingToSettle(repo, id, caller));
+    if (state === "filed" && findings.some((finding) => finding.kind === "security"))
+      throw new WtError(2, "Security findings never go into an issue. Nothing was changed.");
+    if (ifOpen) {
+      for (const finding of findings) {
+        requireOpenFinding(finding);
+        if (finding.approval) throw new WtError(1, `Finding ${finding.id} is approved. Nothing was changed.`);
+      }
+    } else if (findings.some((finding) => finding.state !== "open" && finding.state !== "claimed"))
       throw new WtError(1, "The finding is already resolved.");
     if (detail.commit) {
       const result = run("git", [...GIT_BASE, "cat-file", "-t", detail.commit], gitOptions(repo));
       gitResult(result.code, 2, "The fixed commit does not exist.");
       if (result.stdout.trim() !== "commit") invalid("fixed commit");
     }
-    delete finding.claim;
-    writeFindings(repo, [{ ...finding, state, resolution: detail }]);
+    for (const finding of findings) {
+      delete finding.claim;
+      finding.state = state;
+      finding.resolution = detail;
+    }
+    writeFindings(repo, findings);
   });
-}
-
-interface GroomVisit {
-  blob: string;
-  at: string;
-  findings: number;
-}
-
-function groomCandidates(repo: Repo): Map<string, string> {
-  const opts = { cwd: repo.mainRoot, gitNoLazyFetch: true };
-  const message = "Could not read HEAD of the main checkout.";
-  const head = run("git", [...GIT_BASE, "rev-parse", "HEAD"], opts);
-  gitResult(head.code, 1, message);
-  const commit = head.stdout.trim();
-  if (!BLOB.test(commit)) throw new WtError(1, message);
-  const tree = runBytes("git", [...GIT_BASE, "ls-tree", "-r", "-z", "--full-tree", commit], opts);
-  gitResult(tree.code, 1, message);
-  const candidates = new Map<string, string>();
-  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  for (let start = 0; start < tree.stdout.length; ) {
-    const end = tree.stdout.indexOf(0, start);
-    if (end === -1) throw new WtError(1, message);
-    const entry = tree.stdout.subarray(start, end);
-    start = end + 1;
-    const tab = entry.indexOf(9);
-    if (tab === -1) throw new WtError(1, message);
-    const header = /^(100644|100755) blob ([0-9a-f]{40})$/.exec(entry.subarray(0, tab).toString("ascii"));
-    if (!header) continue;
-    let path: string;
-    try {
-      path = decoder.decode(entry.subarray(tab + 1));
-    } catch {
-      continue;
-    }
-    if (!validInputPath(path) || path.startsWith("-") || path.includes("'")) continue;
-    const parts = path.split("/");
-    if (
-      parts.at(-1) === "pnpm-lock.yaml" ||
-      ["apps/recense/drizzle/", "docs/images/", "docs/vendor/"].some((prefix) => path.startsWith(prefix)) ||
-      parts.slice(0, -1).includes("fixtures") ||
-      /\.(png|jpg|jpeg|gif|webp|ico|svg|woff|woff2|ttf)$/i.test(path)
-    )
-      continue;
-    candidates.set(path, header[2] as string);
-  }
-  return candidates;
-}
-
-function groomFindingsCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 10000;
-}
-
-function readVisits(repo: Repo): Map<string, GroomVisit> {
-  const visits = new Map<string, GroomVisit>();
-  if (!storageDirectory(repo, false, "groom")) return visits;
-  try {
-    const path = join(stateDir(repo), "groom", "visits.json");
-    if (!lstatSync(path, { throwIfNoEntry: false })) return visits;
-    const data = object(JSON.parse(readTextFile(path)), ["version", "visits"]);
-    if (data.version !== 1 || typeof data.visits !== "object" || data.visits === null || Array.isArray(data.visits))
-      storageError("groom");
-    for (const [path, value] of Object.entries(data.visits)) {
-      const visit = object(value, ["blob", "at", "findings"]);
-      if (
-        !validInputPath(path) ||
-        typeof visit.blob !== "string" ||
-        visit.blob.length !== 40 ||
-        !BLOB.test(visit.blob) ||
-        !groomFindingsCount(visit.findings)
-      )
-        storageError("groom");
-      timestamp(visit.at);
-      visits.set(path, { blob: visit.blob, at: visit.at as string, findings: visit.findings });
-    }
-    return visits;
-  } catch {
-    return storageError("groom");
-  }
-}
-
-function writeVisits(repo: Repo, visits: Map<string, GroomVisit>): void {
-  const content = `${JSON.stringify({ version: 1, visits: Object.fromEntries(visits) }, null, 2)}\n`;
-  // Never write a file that the bounded reader would refuse on the next pass.
-  if (Buffer.byteLength(content) > 1024 * 1024) storageError("groom");
-  storageDirectory(repo, true, "groom");
-  try {
-    replaceFile(join(stateDir(repo), "groom"), "visits.json", content);
-  } catch {
-    storageError("groom");
-  }
-}
-
-function pruneVisits(visits: Map<string, GroomVisit>, candidates: Map<string, string>): boolean {
-  let dropped = false;
-  for (const path of visits.keys()) {
-    if (candidates.has(path)) continue;
-    visits.delete(path);
-    dropped = true;
-  }
-  return dropped;
-}
-
-export function groomNext(
-  repo: Repo,
-  count: number,
-): { path: string; blob: string; reason: "new" | "changed" | "oldest" }[] {
-  if (!Number.isSafeInteger(count) || count < 1 || count > 50) throw new WtError(2, "Invalid groom count.");
-  return mutate(
-    repo,
-    () => {
-      const candidates = groomCandidates(repo);
-      const visits = readVisits(repo);
-      if (pruneVisits(visits, candidates)) writeVisits(repo, visits);
-      const ranked = [...candidates].map(([path, blob]) => {
-        const visit = visits.get(path);
-        const reason = !visit ? "new" : visit.blob !== blob ? "changed" : "oldest";
-        return { path, blob, reason, at: visit ? Date.parse(visit.at) : 0 } as const;
-      });
-      const priority = { new: 0, changed: 1, oldest: 2 };
-      ranked.sort(
-        (a, b) =>
-          priority[a.reason] - priority[b.reason] || a.at - b.at || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
-      );
-      return ranked.slice(0, count).map(({ path, blob, reason }) => ({ path, blob, reason }));
-    },
-    "groom",
-  );
-}
-
-export function groomVisited(repo: Repo, path: string, blob: string, findings: number): void {
-  if (!validInputPath(path)) throw new WtError(2, "Invalid groom path.");
-  if (typeof blob !== "string" || blob.length !== 40 || !BLOB.test(blob)) throw new WtError(2, "Invalid groom blob.");
-  if (!groomFindingsCount(findings)) throw new WtError(2, "Invalid groom findings count.");
-  mutate(
-    repo,
-    () => {
-      const candidates = groomCandidates(repo);
-      if (!candidates.has(path)) throw new WtError(2, "The path is not a groom candidate at HEAD.");
-      if (candidates.get(path) !== blob) throw new WtError(2, "The blob does not match HEAD for that path.");
-      const visits = readVisits(repo);
-      pruneVisits(visits, candidates);
-      visits.set(path, { blob, at: new Date().toISOString(), findings });
-      writeVisits(repo, visits);
-    },
-    "groom",
-  );
 }

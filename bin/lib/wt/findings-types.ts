@@ -12,7 +12,7 @@ export const KINDS = [
   "follow-up",
   "retro",
 ] as const;
-export const STATES = ["open", "claimed", "fixed", "dismissed", "stale"] as const;
+export const STATES = ["open", "claimed", "fixed", "filed", "dismissed", "stale"] as const;
 export const PRIORITIES = ["P0", "P1", "P2"] as const;
 
 type NoteKind = "follow-up" | "retro";
@@ -26,7 +26,7 @@ interface Fields {
   rule?: string;
   severity: "high" | "medium" | "low";
   size: "small" | "large";
-  source: { kind: "review"; branch: string; round: string } | { kind: "groom"; pass: string };
+  source: { kind: "review"; branch: string; round: string };
 }
 
 export type FindingInput = Fields & (Place | UnplacedNote);
@@ -40,9 +40,10 @@ export type Finding = AnchoredInput & {
   commit: string;
   state: (typeof STATES)[number];
   createdAt: string;
+  postponedAt?: string;
   approval?: { priority: (typeof PRIORITIES)[number]; at: string };
   claim?: { branch: string; worktree: string; at: string };
-  resolution?: { at: string; commit?: string; reason?: string };
+  resolution?: { at: string; commit?: string; issue?: number; reason?: string };
   sightings?: { at: string; branch?: string }[];
 };
 

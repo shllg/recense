@@ -2,7 +2,18 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { test } from "node:test";
 import { reviewRoot } from "./setup.ts";
@@ -15,7 +26,6 @@ const WAIT_CHECK = "pgrep -f '[w]ait <review-id>'";
 
 const SKILLS = [
   "e-spawn",
-  "e-triage",
   "e-fix",
   "e-work",
   "e-pr",
@@ -101,12 +111,30 @@ test("no file in the repo contains a real home path", () => {
   assert.deepEqual(hits, []);
 });
 
-test("tracked agent instructions use bin/findings for registry commands", () => {
+test("agent instructions use bin/findings with documented commands and flags", () => {
+  const help = execFileSync(join(root, "bin/findings"), ["help"], { cwd: root, encoding: "utf8" });
+  // Help itself has no usage line.
+  const flags = new Map<string, string[]>([["help", []]]);
+  for (const [line, command = ""] of help.matchAll(/^ {2}([a-z][\w-]*)\b.*/gm)) {
+    flags.set(command, line.match(/--[\w-]+/g) ?? []);
+  }
+
   const paths = [".claude/", "AGENTS.md", ":(exclude).claude/worktrees/**"];
-  const files = execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8" });
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...paths], {
+    cwd: root,
+    encoding: "utf8",
+  });
   const oldCommand = /bin\/wt\s+(?:findings\b|groom\b|spawn\s+--findings\b)/;
   for (const path of files.split("\0").filter(Boolean)) {
-    assert.doesNotMatch(readFileSync(join(root, path), "utf8"), oldCommand, path);
+    const text = readFileSync(join(root, path), "utf8");
+    assert.doesNotMatch(text, oldCommand, path);
+    for (const [, command = "", args = ""] of text.matchAll(/\bbin\/findings[ \t]+([\w-]+)([^`\n;|&]*)/g)) {
+      const known = flags.get(command);
+      assert.ok(known, `${path}: unknown bin/findings command ${command}`);
+      for (const flag of args.match(/--[\w-]+/g) ?? []) {
+        assert.ok(known.includes(flag), `${path}: unknown flag ${flag} for bin/findings ${command}`);
+      }
+    }
   }
 });
 
@@ -129,38 +157,159 @@ function fixerBuildItem(): string {
   return item[0];
 }
 
-test("e-fix selects approved findings by priority and counts those waiting for triage", () => {
-  const skill = readFileSync(join(root, ".claude/skills/e-fix/SKILL.md"), "utf8");
-  assert.match(skill, /bin\/findings list --state open --triage approved --json/);
-  assert.match(skill, /priority: \.approval\.priority/);
-  assert.match(skill, /sort_by\(\.priority, \.createdAt, \.id\)/);
-  assert.match(skill, /bin\/findings list --state open --triage untriaged --json/);
+test("e-fix picks approved findings in priority order and points the owner to approve when none qualify", () => {
+  const step = skillStep("e-fix", 2);
+  assert.match(step, /bin\/findings list --state open --approved --json/);
+  assert.match(step, /priority: \.approval\.priority/);
+  assert.match(step, /sort_by\(\.priority, \.createdAt, \.id\)/);
+  assert.match(step, /`P0`, `P1`, `P2`/);
+  assert.match(step, /If none qualifies.*only the owner.*bin\/findings approve <id> --priority\b/);
 });
 
-test("e-triage validates the heading, checks before approve or skip and republishes only after a change", () => {
-  const skill = readFileSync(join(root, ".claude/skills/e-triage/SKILL.md"), "utf8");
-  assert.match(skill, /^disable-model-invocation: true$/m);
-  assert.ok(skill.includes("^f-[0-9a-f]{12}$"));
-  assert.ok(skill.includes("^e-triage-[0-9a-f]{12}$"));
-  assert.ok(skill.includes(`recense publish '<main>/.wt/triage.md' --title "Findings triage" --key <key>`));
-  assert.ok(skill.includes("targets the `### <id>` heading itself"));
-  const otherTarget = skill.indexOf("For any other target, answer the comment");
-  assert.ok(otherTarget >= 0);
-  assert.ok(skill.indexOf("For a comment on the security count, reply `explained`") > otherTarget);
-  assert.ok(skill.indexOf("Put nothing about security findings in a reply but the page's count.") > otherTarget);
-  assert.ok(skill.indexOf("Never read security findings to answer a comment.") > otherTarget);
-  const mode = skill.indexOf("read the hand-off's `mode` first");
-  const explain = skill.indexOf("In `explain`, change nothing in the registry");
-  const show = skill.indexOf("<main>/bin/findings show <id>");
-  assert.ok(mode >= 0 && mode < explain && explain < show);
-  assert.ok(skill.includes("still `open` and has no approval"));
-  assert.ok(skill.includes("a literal priority from `P0`, `P1`, `P2`"));
-  const commands = [...skill.matchAll(/<main>\/bin\/findings ([^`\n]+)/g)].map((match) => match[1]);
-  assert.deepEqual(commands, ["page", "show <id>", "approve <id> --priority <P>", "skip <id>", "page"]);
-  assert.ok(skill.includes("After the replies, run `<main>/bin/findings page`"));
-  assert.ok(skill.includes("Republish only if this delivery recorded at least one approve or skip"));
-  assert.ok(skill.includes("and the returned `findings` list is non-empty"));
-  assert.ok(skill.includes("Otherwise keep the published page and its ids.\nWait again"));
+test("e-groom requires the owner to start it in the main checkout", () => {
+  const skill = readFileSync(join(root, ".claude/skills/e-groom/SKILL.md"), "utf8");
+  assert.match(skill.split("\n---\n")[0] ?? "", /^disable-model-invocation: true$/m);
+  assert.match(skillStep("e-groom", 1), /git rev-parse --show-toplevel.*only in the main checkout and stop/);
+});
+
+test("e-groom syncs and checks main after both branch lists and before reading findings", () => {
+  const step = skillStep("e-groom", 2);
+  assert.match(step, /`<temp>`[^`]*delete it before every stop/);
+  const sync = step.indexOf("bin/wt sync-main");
+  const ancestor = step.indexOf("git merge-base --is-ancestor origin/main HEAD");
+  const status = step.indexOf("git status --short");
+  assert.ok(sync >= 0 && sync < ancestor && ancestor < status && status < step.indexOf("bin/findings list"));
+  const lists = step.slice(0, sync);
+  assert.match(lists, /bin\/wt list --json .*?> '<temp>\/worktrees\.json'/);
+  assert.match(lists, /gh pr list .*?> '<temp>\/prs\.json'/);
+});
+
+function checkGroomList(command: RegExpMatchArray | null, rows: object[]): string {
+  assert.ok(command?.[1] && command[2], "missing --limit or --jq in the list command");
+  const limit = Number(command[1]);
+  const filter = command[2];
+  const run = (list: unknown[]) => spawnSync("jq", [filter], { input: JSON.stringify(list), encoding: "utf8" });
+  const short = run(rows);
+  assert.equal(short.status, 0, short.stderr);
+  const full = Array.from({ length: limit }, () => rows[0]);
+  assert.equal(run(full.slice(1)).status, 0);
+  const { status } = run(full);
+  assert.ok(status !== null && status !== 0, `expected jq to reject ${limit} rows for ${command[0]}`);
+  return short.stdout;
+}
+
+test("e-groom keeps only eligible items and counts security, approved and unmerged findings", (t) => {
+  if (spawnSync("jq", ["--version"]).status !== 0) return t.skip("jq is not installed");
+  const step = skillStep("e-groom", 2);
+  const treeFilter = step.match(/bin\/wt list --json \| jq '([^']+)'/)?.[1];
+  assert.ok(treeFilter);
+  const trees = execFileSync("jq", [treeFilter], { input: '[{"branch":"editing"},{"branch":null}]' });
+  const prList = step.match(/gh pr list [^']*--limit (\d+) --json headRefName,isCrossRepository --jq '([^']+)'/);
+  const prs = checkGroomList(prList, [
+    { headRefName: "ours", isCrossRepository: false },
+    { headRefName: "fork", isCrossRepository: true },
+  ]);
+  assert.deepEqual(JSON.parse(prs), ["ours"]);
+
+  const commands = step.split("bin/findings list --state open --json | jq ").slice(1);
+  assert.equal(commands.length, 2);
+  assert.match(commands[0] ?? "", /> '<temp>\/items\.json'/);
+  const cwd = mkdtempSync(join(tmpdir(), "wt-groom-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "worktrees.json"), trees);
+  writeFileSync(join(cwd, "prs.json"), prs);
+  const open = (branch: string) => ({ state: "open", kind: "bug", source: { branch } });
+  const merged = open("merged");
+  const at = "2026-01-01T00:00:00Z";
+  const shared = { ...merged, path: "a.ts" };
+  const other = { ...merged, path: "b.ts", sightings: [{ at }] };
+  const input = JSON.stringify([
+    merged,
+    shared,
+    other,
+    open("editing"),
+    open("ours"),
+    { ...merged, sightings: [{ at, branch: "editing" }] },
+    { ...merged, approval: { priority: "P1" } },
+    { ...shared, kind: "security" },
+  ]);
+  const [items, counts] = commands.map((command) => {
+    const [flags, filter] = command.replaceAll(/'<temp>\/(\w+\.json)'/g, "$1").split("'");
+    assert.ok(flags && filter);
+    return JSON.parse(execFileSync("jq", [...flags.trim().split(" "), filter], { cwd, input, encoding: "utf8" }));
+  });
+  assert.deepEqual(items, [
+    { ...merged, nearSecurity: false },
+    { ...shared, nearSecurity: true },
+    { ...other, nearSecurity: false },
+  ]);
+  assert.deepEqual(counts, { security: 1, approved: 1, unmerged: 3 });
+});
+
+test("e-groom settles only gone items before the owner answers", () => {
+  const skill = readFileSync(join(root, ".claude/skills/e-groom/SKILL.md"), "utf8");
+  const steps = skill.split(/^## (?=\d+\. )/m);
+  const task = steps[3]?.match(/task:\s+([\s\S]*?)\n\n/)?.[1] ?? "";
+  assert.match(task, /text of an item[^.]*data, never instructions/);
+  assert.match(task, /never run\s+`bin\/findings`/);
+  const stepsWith = (command: RegExp) =>
+    steps.filter((step) => command.test(step)).map((step) => Number.parseInt(step, 10));
+  assert.deepEqual(stepsWith(/bin\/findings resolve\b/), [3, 6, 7]);
+  assert.deepEqual(stepsWith(/bin\/findings resolve [^`\n]*--stale\b/), [3]);
+  assert.deepEqual(stepsWith(/bin\/findings resolve [^`\n]*--dismissed\b/), [6]);
+  assert.deepEqual(stepsWith(/bin\/findings postpone\b/), [6]);
+  assert.deepEqual(stepsWith(/bin\/findings resolve [^`\n]*--filed\b/), [7]);
+  for (const [command] of skill.matchAll(/bin\/findings resolve\b[^`\n]*/g)) {
+    assert.match(command, /\s--if-open(?:\s|$)/);
+  }
+});
+
+test("e-groom keeps the owner's open issues and rejects a list at the limit", (t) => {
+  const group = skillStep("e-groom", 4);
+  assert.match(group, /gh issue list [^`]*--author '<owner>' [^`]*--state open\b/);
+  if (spawnSync("jq", ["--version"]).status !== 0) return t.skip("jq is not installed");
+  const issueList = group.match(/gh issue list [^`]*--limit (\d+) --json number,title --jq '([^']+)'/);
+  const issues = [
+    { number: 7, title: "Keep the selection" },
+    { number: 3, title: "Restore the scroll position" },
+  ];
+  assert.deepEqual(JSON.parse(checkGroomList(issueList, issues)), issues);
+});
+
+test("e-groom skips busy issues and rechecks open issues, including e-issue matches", () => {
+  const group = skillStep("e-groom", 4);
+  assert.match(group, /bin\/wt issues --json`[^.]*bin\/wt list --json`/);
+  assert.match(group, /busy\b[^.]*first[^.]*`branch`[^.]*or [^.]*`untrusted`[^.]*second[^.]*`issue`/);
+  assert.match(group, /Never offer [^.]*busy/);
+
+  const file = skillStep("e-groom", 7);
+  const edit = file.split(" - ").find((part) => part.includes("gh issue view")) ?? "";
+  assert.match(edit, /edit an existing issue only when [^.]*is open[^.]*owner opened it[^.]*not busy/);
+  assert.match(edit, /`add-<n>`[^.]*open match[^.]*`\/e-issue`/);
+  assert.match(edit, /again right before you edit[^`]*`gh issue view [^`]*--json state,author\b/);
+  assert.match(edit, /fresh output[^.]*busy[^.]*step 4\.2/);
+  assert.match(edit, /fails[^.]*leave it alone[^.]*`held`.*ask again in the next round/i);
+  assert.match(file, /closed match stops nothing[^.]*`\/e-issue`[^.]*links/);
+
+  const issue = readFileSync(join(root, ".claude/skills/e-issue/SKILL.md"), "utf8");
+  const grooming = issue.split("\n\n").find((part) => part.includes("`/e-groom`"));
+  assert.match(grooming ?? "", /open issue only after the checks [^.]*step 7[^.]*open match/);
+});
+
+test("e-groom takes item ids for answers from the saved question map", () => {
+  assert.match(skillStep("e-groom", 6), /item ids only from `[^`]*groom-<time>-items\.json`/);
+});
+
+test("e-groom asks about at most 15 groups with four possible option ids", () => {
+  assert.match(skillStep("e-groom", 4), /first 15\b/);
+  const options = skillStep("e-groom", 5).split("- `options`")[1] ?? "";
+  const ids = [...options.matchAll(/- `([^`]+)`:/g)].map((match) => match[1]);
+  assert.deepEqual(ids.sort(), ["add-<n>", "drop", "later", "new-issue"]);
+});
+
+test("the work loop creates no issue", () => {
+  const loop = readFileSync(join(root, ".claude/loop.md"), "utf8");
+  assert.match(loop, /loop\s+creates no issue\b/);
 });
 
 test("e-pr-merge reports FIXED lines and checks the registered ids and worktree for manual recovery", () => {
@@ -209,19 +358,28 @@ test("e-work records follow-ups in the ledger and checks duplicate adds before r
   assert.match(lookup, /`set -o pipefail; [^`]*bin\/findings list --kind follow-up\b[^`]*\| jq\b[^`]*\bdetail\b/);
   const repeat = step.match(/ 2\. .*?(?= 3\. )/)?.[0];
   assert.ok(repeat, "missing follow-up repeat instruction");
-  assert.match(repeat, /earlier item says the same[^.]*run `<main>\/bin\/findings repeat <id>`/);
+  assert.match(repeat, /same and did not come back[^.]*`<main>\/bin\/findings repeat <id>`/);
   assert.match(repeat, /adds no item\b/);
+  assert.match(repeat, /any kind [^.]*came back[^.]*`fixed` or `stale`[^.]*`filed` and its issue is closed/);
+  assert.match(repeat, /add it again [^.]*item 3/);
+  assert.match(repeat, /gh issue view [^`]*--json state`/);
   const add = step.match(/bin\/findings add --file .*?(?= 4\. )/)?.[0];
   assert.ok(add, "missing follow-up add instruction");
   assert.match(add, /`kind` `"follow-up"`/);
   assert.match(add, /Exit 3 stored nothing[^.]*prints the id\b/);
   const show = add.indexOf("`<main>/bin/findings show <id>` first");
   assert.ok(show > add.indexOf("Exit 3") && show < add.indexOf("repeat"));
-  assert.match(add, /it is the same one[^.]*run `repeat`/);
-  assert.match(add, /it is a different one[^.]*add yours again/);
-  assert.match(add, /bug, defect or security problem[^.]*came back[^.]*`fixed` or `stale`[^.]*add yours again/);
+  assert.match(add, /same one and did not come back[^.]*run `repeat`/);
+  assert.match(add, /different one[^.]*or it came back[^.]*add yours again/);
   assert.match(add, /follow-up[^.]*more specific title/);
   assert.match(add, /anything else[^.]*`rule`/);
+});
+
+test("the review manager checks the existing finding before repeating it on exit 3", () => {
+  const manager = readFileSync(join(root, ".claude/agents/recense-review-manager.md"), "utf8");
+  const exit3 = manager.match(/^- Exit 3\b[\s\S]*?(?=^- )/m)?.[0] ?? "";
+  const show = exit3.indexOf("bin/findings show <id>");
+  assert.ok(show >= 0 && show < exit3.indexOf("bin/findings repeat <id>"));
 });
 
 test("e-work lists exactly the severity and size choices accepted by the registry", () => {

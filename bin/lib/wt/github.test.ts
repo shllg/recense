@@ -1258,7 +1258,7 @@ function claimedFinding(repo: Repo, rule: string, branch = FIXER_BRANCH): string
     rule,
     severity: "medium",
     size: "small",
-    source: { kind: "groom", pass: "first" },
+    source: { kind: "review", branch: "recense-fixture", round: "1" },
   });
   approveFindings(repo, [id], "P1");
   claimFindings(repo, [id], { branch, worktree: join(repo.worktreesDir, branch) });
