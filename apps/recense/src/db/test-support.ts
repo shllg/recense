@@ -55,6 +55,7 @@ export const schemaBeforeQuestions = sql`(select name, tbl_name,
   case name when 'comments' then ${originalComments}
     when 'files' then replace(sql, ', \`removed_at\` integer, \`removed_blob\` text', '')
     when 'threads' then replace(sql, ', \`question_id\` text', '')
+    when 'sends' then replace(sql, ', \`options_shown\` integer', '')
     else sql end as sql
   from sqlite_master where tbl_name not in ('revision_questions', 'question_sets', 'grants', 'contributors', 'picks')
     and name not in ('threads_owner_review_question_unique', 'comments_owner_review_contributor_idx'))`;

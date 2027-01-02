@@ -205,9 +205,9 @@ a choice was dropped or an id and label disagree, confirm the answer next round 
 On `one`, `many` and file `yes-no`, a note alone means none of the options unless picks were set aside.
 `needsYou` marks a row. Its `prompt` is the row text. On `one`, the pick decides. On `yes-no` rows,
 `yes` accepts, `no` declines (follow the note) and a note alone is a comment. An `answer` row has only a note.
-`approve` may list `answers`. Send no reply. On approval, use the recommendation for an open
-row only if the reviewer saw the options. With no recommendation or with options left out
-by publish or attach, the row stays undecided. Ask again. Neither `yes` nor `no` picks an omitted option.
+`approve` may list `answers`. Send no reply. Its `openRecommendations` name the open rows whose
+recommended option the reviewer saw. Act on each `choice`. Every other open row stays undecided. Ask
+again. Neither `yes` nor `no` picks an option that publish or attach left out.
 Next revision, drop settled rows from `needsYou` and put each outcome in `decisions`.
 Keep open rows' text and options unchanged to preserve drafts.
 

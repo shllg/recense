@@ -129,6 +129,7 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
       kind: request.kind,
       mode: request.kind === "go" ? (kind === "ask" ? DEFAULT_MODE : (request.mode ?? DEFAULT_MODE)) : null,
       instruction: request.kind === "go" && request.instruction?.trim() ? request.instruction : null,
+      optionsShown: request.optionsShown ?? null,
       createdAt: now,
     });
     if (request.kind === "go" && ids.length)

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { LIMITS } from "./limits.ts";
 import { NeedsYouKind } from "./manifest.ts";
 import { Placement } from "./placement.ts";
-import { ANSWER_LINE_CHARS, AnswerView, PickChoices, Question, QuestionSlug } from "./questions.ts";
+import { ANSWER_LINE_CHARS, AnswerChoice, AnswerView, PickChoices, Question, QuestionSlug } from "./questions.ts";
 import { Contributor } from "./second-opinion.ts";
 import { GoMode, MODE_LABELS } from "./send.ts";
 import { Target } from "./target.ts";
@@ -163,6 +163,13 @@ export const WaitResult = z.discriminatedUnion("kind", [
     deliveryId: z.uuid(),
     revision: z.int().positive(),
     answers: z.array(HandoffAnswer).max(LIMITS.needsYouItems).optional(),
+    openRecommendations: z
+      .array(z.object({ questionId: QuestionSlug, prompt: Question.shape.prompt, choice: AnswerChoice }))
+      .max(LIMITS.needsYouItems)
+      .optional()
+      .describe(
+        "Open rows whose recommended option the reviewer saw on approval. The prompt and label are the agent's own words.",
+      ),
   }),
   // Keep pending third: callers read its shape through WaitResult.options[2].
   z.object({ kind: z.literal("pending"), reviewId: z.uuid(), waitedSeconds: z.number().nonnegative() }),

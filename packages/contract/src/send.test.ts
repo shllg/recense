@@ -17,11 +17,15 @@ test("accepts go with optional mode and instruction, and approve without either"
     SendRequest.safeParse({ kind: "go", revision: 1, mode: "explain", instruction: "x".repeat(4000) }).success,
   ).toBe(true);
   expect(SendRequest.parse({ kind: "approve", revision: 2, extra: true })).toEqual({ kind: "approve", revision: 2 });
+  const shown = { kind: "approve", revision: 2, optionsShown: true };
+  expect(SendRequest.parse(shown)).toEqual(shown);
 });
 
 test.each([
   { kind: "go", revision: 1, instruction: "x".repeat(4001) },
   { kind: "approve", revision: 1, mode: "fix-all" },
+  { kind: "approve", revision: 1, optionsShown: false },
+  { kind: "go", revision: 1, optionsShown: true },
   { kind: "approve", revision: 1, instruction: "Do this." },
   { kind: "go", revision: 0 },
   { kind: "go", revision: 1.5 },

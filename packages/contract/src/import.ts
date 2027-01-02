@@ -167,11 +167,14 @@ const ImportRows = z.object({
         kind: z.enum(["go", "approve"]),
         mode: GoMode.nullable(),
         instruction: SendRequest.options[0].shape.instruction.unwrap().nullable(),
+        optionsShown: z.boolean().nullable().optional(),
         deliveryId: id.nullable(),
         setAsideAt: time.nullable(),
         createdAt: time,
       })
-      .refine((s) => (s.kind === "go" ? s.mode !== null : s.mode === null && s.instruction === null)),
+      .refine((s) =>
+        s.kind === "go" ? s.mode !== null && s.optionsShown == null : s.mode === null && s.instruction === null,
+      ),
   ),
   deliveries: z.array(z.object({ ...reviewRow, leaseUntil: time, confirmedAt: time.nullable(), createdAt: time })),
 });

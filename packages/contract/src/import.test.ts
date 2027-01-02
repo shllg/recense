@@ -174,6 +174,14 @@ test("an approval requires one choice without a note or dropped choices on a fla
     sends: [approval],
   };
   expect(ImportBundle.parse(row).comments).toEqual([comment]);
+  const shown = { ...approval, optionsShown: true };
+  expect(ImportBundle.parse({ ...row, sends: [shown] }).sends).toEqual([shown]);
+  const go = { ...approval, kind: "go", mode: "fix-clear" };
+  for (const send of [approval, go])
+    expect(ImportBundle.shape.sends.parse([{ ...send, optionsShown: null }])).toEqual([
+      { ...send, optionsShown: null },
+    ]);
+  expect(ImportBundle.shape.sends.safeParse([{ ...go, optionsShown: true }]).success).toBe(false);
   const option = { ...comment, answer: { ...answer, choices: [{ id: "two", label: "Two" }] } };
   expect(ImportBundle.parse({ ...row, comments: [option] }).comments).toEqual([option]);
   const file = {

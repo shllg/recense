@@ -115,6 +115,25 @@ test("Go and Approve keep the row kind and approvals carry at most one writeup's
   expect(WaitResult.options[2].shape.kind.value).toBe("pending");
 });
 
+test("Approve lists at most four open recommendations with the prompt and a single choice", () => {
+  const approve = { kind: "approve", reviewId: go.reviewId, deliveryId: go.deliveryId, revision: 1 };
+  const entry = { questionId: "size", prompt: "Which tray?", choice: { id: "small", label: "Small tray" } };
+  const openRecommendations = Array.from({ length: LIMITS.needsYouItems }, (_, i) => ({
+    ...entry,
+    questionId: `row-${i}`,
+  }));
+  const shown = { ...approve, openRecommendations };
+  expect(WaitResult.parse(shown)).toEqual(shown);
+  for (const invalid of [
+    [...openRecommendations, entry],
+    [{ ...entry, questionId: "-invalid" }],
+    [{ ...entry, prompt: "" }],
+    [{ ...entry, choice: { id: "small", label: " " } }],
+    [{ ...entry, choice: [entry.choice] }],
+  ])
+    expect(WaitResult.safeParse({ ...approve, openRecommendations: invalid }).success).toBe(false);
+});
+
 test("Go bounds contributor context and accepts only true for its trim flag", () => {
   const entry = {
     id: "33333333-3333-4333-8333-333333333333",

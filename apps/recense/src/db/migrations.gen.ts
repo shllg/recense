@@ -547,5 +547,13 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
     "statements": [
       "ALTER TABLE `revision_questions` ADD `needs_you` text;"
     ]
+  },
+  {
+    "tag": "0046_send_options_shown",
+    "when": 1798851103734,
+    "hash": "0812f5f3c201c01b54b75d774243047ca8dd1d1784d0925dfb8323f49dece367",
+    "statements": [
+      "ALTER TABLE `sends` ADD `options_shown` integer;"
+    ]
   }
 ];

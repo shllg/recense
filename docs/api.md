@@ -2859,7 +2859,7 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | `contributors` | `id, reviewId, name, label, createdAt` (at most `itemContributorComments` rows) |
 | `picks` | Optional `{ commentId, questionId, choices: { id, label }[], fingerprint, sendId: uuid or null }[]`, at most `itemContributorComments` rows. |
 | `comments` | `id, reviewId, threadId, author: CommentAuthor, contributorId?, body, answer?, outcome, sendId, createdAt, updatedAt`. Only agent replies have a non-null outcome. Only user comments can carry an answer or a non-null sendId. |
-| `sends` | `id, reviewId, revisionId, kind, mode, instruction, deliveryId, setAsideAt, createdAt`; Go requires mode; Approve has null mode/instruction |
+| `sends` | `id, reviewId, revisionId, kind, mode, instruction, optionsShown?, deliveryId, setAsideAt, createdAt`. Go requires mode. Approve has null mode and instruction. Only Approve accepts a non-null `optionsShown` boolean. |
 | `deliveries` | `id, reviewId, leaseUntil, confirmedAt, createdAt` |
 
 A contributor comment requires a `contributorId` naming a contributor of this review in the
@@ -2913,6 +2913,10 @@ requires a marked approval revision with the same row and fingerprint. It checks
 choice against that revision's options with `isPlainAccept`. Only Accept or the recommended
 option qualifies. A mismatch gives `400 invalid_request`. Other sent user comments
 must name a Go. File questions and their feature requirements stay independent of row questions.
+
+Attach preserves `optionsShown` on a waiting approval. A missing or null value carries
+no evidence that the reviewer saw the options. Older installations omit the field and
+older hubs ignore it.
 
 Without `needs-you-answers`, attach converts every row thread in the copy to a whole-review
 thread. With `needs-you-answers` but without `needs-you-options`, it converts only threads
@@ -4630,7 +4634,9 @@ Other sessions remain open. The session is also rechecked when a stream starts a
 | `explain` | Explain only, change nothing |
 | `fix-all` | Fix everything |
 
-`SendRequest = { revision, kind: "go" | "approve", mode?, instruction?, followPicks?: uuid[] }`.
+`SendRequest = { revision, kind: "go" | "approve", mode?, instruction?, followPicks?: uuid[], optionsShown?: true }`.
+Only Approve accepts `optionsShown: true`. The app sends it exactly when the approval dialog
+explains that the agent will use recommended options on open rows. A Go with this field is rejected.
 Only a Go accepts mode, instruction and followPicks. An Approve supplying any is rejected. An omitted mode
 stays omitted during parsing; the Send handler applies `DEFAULT_MODE = "fix-clear"`. A Go may have
 an empty instruction when comments supply the feedback. The handler refuses a Go with no unsent
@@ -4648,9 +4654,9 @@ the newest revision with a matching fingerprint. Approve binds
 these comments to its Send and marks their threads `sent` in one transaction. Any other
 unsent comment, including a Decline, a note, a written answer or a stale pick, gives
 `409 unsent_comments` and leaves all drafts untouched. Unanswered rows allow approval.
-Approval creates no answer for an open row. The agent uses a recommendation only if
-the reviewer saw the options. If the options were omitted or none was recommended,
-the decision stays open and the agent asks again.
+Approval creates no answer for an open row. The agent acts on the choices listed in
+`openRecommendations`. Every other open row stays undecided and the agent asks again.
+If the client omits `optionsShown`, the approval yields no list and all open rows stay undecided.
 
 `followPicks` names up to 600 distinct pick comment ids. For each included question the ids
 must name all and only its current picks. They must agree on the same set of choices and
@@ -4684,7 +4690,8 @@ where `state` is the thread's state after the reply. It creates neither a Send n
 - Go: `{ kind: "go", reviewId, deliveryId, revision, sentOn, mode, modeLabel, instructions: string[],
   approvalSetAside: boolean, comments: HandoffComment[], contributorContext?: HandoffContributorComment[],
   contributorContextTrimmed?: true, picks?: HandoffPick[], picksTrimmed?: true }`.
-- Approve: `{ kind: "approve", reviewId, deliveryId, revision, answers?: HandoffAnswer[] }`.
+- Approve: `{ kind: "approve", reviewId, deliveryId, revision, answers?: HandoffAnswer[],
+  openRecommendations?: { questionId, prompt, choice: { id, label } }[] }`.
 - Pending: `{ kind: "pending", reviewId, waitedSeconds }`.
 - Closed: `{ kind: "closed", reviewId, deliveryId, revision, reason: "retired" | "snoozed", until: string | null }`.
   Sent only to a client that lists `"closed"` in `accepts`. `until` is the snooze's wake time, null
@@ -4706,6 +4713,14 @@ answer per question appears in row order, up to `needsYouItems` (4). With no ans
 field is absent. When a Go sets an approval aside in the same delivery, the Go carries
 the approval's answers in `comments`. Both omit an approval's answer if the reviewer
 has sent a later comment in the same thread.
+
+Only the last claimed approval determines `openRecommendations`. With `optionsShown: true`,
+the server lists the open Needs you rows whose recommended option the reviewer saw,
+in row order, up to `needsYouItems` (4). It takes each recommendation from the options
+stored for that approval's revision. The prompt and label are the agent's own words.
+An answer sent on that revision, including one sent with the approval, closes the row.
+An unsent draft does not. Rows without a stored recommended option cannot appear.
+An empty list is omitted. A Go that sets an approval aside carries no list.
 
 `HandoffComment = { id, threadId, target: Target, placement: Placement, body, answer?: HandoffAnswer, history, historyTrimmed? }`.
 An answered comment includes `HandoffAnswer = { questionId, prompt, type, needsYou?: NeedsYouKind, choices, note, dropped?, questionChanged?: true, line? }`.

@@ -9677,10 +9677,16 @@ test.each([true, false])(
     const options = recommended
       ? platformDecision.options
       : platformDecision.options.map(({ id, label }) => ({ id, label }));
-    await openRows([{ kind: "decide", options }]);
+    const { writes } = await openRows([{ kind: "decide", options }]);
     fireEvent.click(await screen.findByRole("button", { name: "Approve revision 1" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent?.includes(openRecommendation)).toBe(recommended);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(writes.at(-1)?.payload).toEqual(
+        recommended ? { revision: 1, kind: "approve", optionsShown: true } : { revision: 1, kind: "approve" },
+      ),
+    );
   },
 );
 

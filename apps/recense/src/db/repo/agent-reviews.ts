@@ -48,7 +48,14 @@ const answer = sql`t.question_id=revision_questions.question_id and c.author='us
 // set-aside choice only if the viewed revision still offers its id and label.
 const offersDroppedChoice = sql`exists(select 1 from json_each(c.answer, '$.dropped') dropped, json_each(revision_questions.options) offered where json_extract(dropped.value, '$.id') = json_extract(offered.value, '$.id') and json_extract(dropped.value, '$.label') = json_extract(offered.value, '$.label'))`;
 const answersRow = sql`revision_questions.needs_you is null or c.body <> '' or (revision_questions.type <> 'text' and (json_array_length(c.answer, '$.choices') > 0 or (c.send_id is null and json_extract(c.answer, '$.fingerprint') = revision_questions.fingerprint and json_array_length(c.answer, '$.dropped') > 0 and ${offersDroppedChoice})))`;
-export const isQuestionOpen = sql<number>`not exists(select 1 from ${threadComments} ${commentSend} where ${sameReview} and ${answer} and (${answersRow}))`;
+function questionOpen(sentOnly: boolean) {
+  const sent = sentOnly ? sql`and c.send_id is not null` : sql``;
+  return sql<number>`not exists(select 1 from ${threadComments} ${commentSend} where ${sameReview} and ${answer} ${sent} and (${answersRow}))`;
+}
+
+export const isQuestionOpen = questionOpen(false);
+// A draft made after approval is private and cannot change the hand-off.
+export const isQuestionOpenForHandoff = questionOpen(true);
 
 export async function overriddenPicks(ownerId: string, q: Queries, reviewId: string) {
   const original = alias(sends, "original_send");

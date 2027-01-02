@@ -474,6 +474,46 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     });
   });
 
+  test("attach keeps the options shown on a waiting approval for the hub's wait result", async () => {
+    const f = await fixture();
+    const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+    const prompt = "How many trays?";
+    const choice = { id: "two", label: "Two trays" };
+    const options = [
+      { ...choice, recommended: true },
+      { id: "four", label: "Four trays" },
+    ];
+    manifest.writeup.needsYou = [{ kind: "decide", text: prompt, options }];
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    const { reviewId } = (await f.publish()).result;
+    const local = await f.reviewer();
+    const view = RevisionView.parse(await (await local.request(`/reviews/${reviewId}/revisions/1`)).json());
+    const questionId = view.writeup.needsYou?.[0]?.question?.id;
+    const approval = await local.request(`/reviews/${reviewId}/sends`, {
+      revision: 1,
+      kind: "approve",
+      optionsShown: true,
+    });
+    expect(approval.status).toBe(201);
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    const hub = await initializeServerState(f.hubDir);
+    f.cleanup.push(() => hub.db.close());
+    const copied = await hub.db.read((q) =>
+      q
+        .select()
+        .from(sends)
+        .where(and(eq(sends.ownerId, hub.ownerId), eq(sends.reviewId, reviewId))),
+    );
+    expect(copied).toMatchObject([{ kind: "approve", optionsShown: true }]);
+    const wait = await f.command(["wait", reviewId, "--timeout", "1"]);
+    expect(wait.code, wait.text).toBe(0);
+    expect(WaitResult.parse(JSON.parse(wait.stdout.join("")))).toMatchObject({
+      kind: "approve",
+      openRecommendations: [{ questionId, prompt, choice }],
+    });
+  });
+
   test("attach counts unanswered option reviews once when an answers-only hub loses a reply", async () => {
     const f = await fixture();
     const manifest = JSON.parse(await readFile(f.manifest, "utf8"));

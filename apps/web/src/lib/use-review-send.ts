@@ -80,6 +80,9 @@ export function useReviewSend({
     : undefined;
   const retiredReason = retired ? "This review is retired. Reopen it to send or approve." : undefined;
   const shown = view?.seq === revision ? view : undefined;
+  const openRecommendation =
+    shown?.seq === newestRevision &&
+    shown.writeup.needsYou?.some((row) => row.question?.open && row.options?.some((option) => option.recommended));
   const { accepts, acceptedRows, rowBlockers, otherBlockers } = splitApprovalFeedback(shown, newestRevision);
   const pendingApprovalReason = followPicks.length
     ? "Send the picks you follow first, or leave them open."
@@ -127,7 +130,7 @@ export function useReviewSend({
         path: `/api/v1/reviews/${encodeURIComponent(reviewId)}/sends`,
         body:
           kind === "approve"
-            ? { revision, kind }
+            ? { revision, kind, ...(openRecommendation && { optionsShown: true }) }
             : {
                 revision,
                 kind,
@@ -175,9 +178,7 @@ export function useReviewSend({
     needsYou: {
       ...needsYouCounts(shown?.writeup.needsYou),
       acceptedRows,
-      openRecommendation:
-        shown?.seq === newestRevision &&
-        shown.writeup.needsYou?.some((row) => row.question?.open && row.options?.some((option) => option.recommended)),
+      openRecommendation,
     },
     pendingApprovalReason,
     sendReason,

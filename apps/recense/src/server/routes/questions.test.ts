@@ -148,6 +148,103 @@ const small = { id: "small", label: "Small trays" };
 const large = { id: "yes-large", label: "Large trays" };
 const bySize = { ...decide, options: [{ ...small, recommended: true as const }, large] };
 
+const approveShowingOptions = (id: string, revision = 1) =>
+  f.request(`/reviews/${id}/sends`, "POST", { kind: "approve", revision, optionsShown: true });
+const trayRecommendation = { questionId: rowId(bySize), prompt: bySize.text, choice: small };
+
+test("approval lists only shown recommendations on open rows and keeps later drafts private", async () => {
+  const unmarked = { ...decide, text: "Which shelf?", options: [small, large] };
+  const id = await publishRows([unmarked, bySize, accept, written]);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  await answerRow(id, bySize, [large.id]);
+  await error(await f.request(`/reviews/${id}/take`, "POST", {}, "stranger"), 404, "unknown_review");
+  const result = await takeClosed(f, id);
+  expect(result.kind).toBe("approve");
+  expect(result).not.toHaveProperty("answers");
+  expect(result).toHaveProperty("openRecommendations", [trayRecommendation]);
+});
+
+test("approval from an older tab leaves an open recommendation undecided", async () => {
+  const id = await publishRows([bySize]);
+  expect((await approve(id)).status).toBe(201);
+  const result = await takeClosed(f, id);
+  expect(result.kind).toBe("approve");
+  expect(result).not.toHaveProperty("openRecommendations");
+});
+
+test("an answer sent with approval appears only in answers", async () => {
+  const id = await publishRows([bySize]);
+  await answerRow(id, bySize, [small.id]);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  const result = await takeClosed(f, id);
+  expect(result).toMatchObject({ kind: "approve", answers: [{ questionId: rowId(bySize), choices: [small] }] });
+  expect(result).not.toHaveProperty("openRecommendations");
+});
+
+test("an earlier Go closes the row only on the revision it answered", async () => {
+  const id = await publishRows([bySize]);
+  await answerRow(id, bySize, [large.id]);
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
+  const go = await takeClosed(f, id);
+  if (go.kind !== "go") throw new Error("Missing Go");
+  expect((await f.request(`/deliveries/${go.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  const first = await takeClosed(f, id);
+  if (first.kind !== "approve") throw new Error("Missing approval");
+  expect(first).not.toHaveProperty("openRecommendations");
+  expect((await f.request(`/deliveries/${first.deliveryId}/confirm`, "POST", undefined, "agent")).status).toBe(204);
+  await publishRows([bySize]);
+  expect((await approveShowingOptions(id, 2)).status).toBe(201);
+  expect(await takeClosed(f, id)).toMatchObject({
+    kind: "approve",
+    revision: 2,
+    openRecommendations: [trayRecommendation],
+  });
+});
+
+test("only the last approval in a delivery can attest to shown options", async () => {
+  const id = await publishRows([bySize]);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  expect((await approve(id)).status).toBe(201);
+  const result = await takeClosed(f, id);
+  expect(result.kind).toBe("approve");
+  expect(result).not.toHaveProperty("openRecommendations");
+  expect((await takeClosed(f, id)).kind).toBe("pending");
+});
+
+test("a Go setting an approval aside carries no recommendations", async () => {
+  const id = await publishRows([bySize]);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  const go = { kind: "go", revision: 1, instruction: "Count the trays first." };
+  expect((await f.request(`/reviews/${id}/sends`, "POST", go)).status).toBe(201);
+  const result = await takeAs(f, id, ["closed"]);
+  expect(result.status).toBe(200);
+  const body = await result.json();
+  expect(body).toMatchObject({ kind: "go", approvalSetAside: true });
+  expect(body).not.toHaveProperty("openRecommendations");
+});
+
+test.each([true, false])("a copied approval uses only options stored on the hub (options kept: %s)", async (kept) => {
+  const id = await publishRows([bySize]);
+  expect((await approveShowingOptions(id)).status).toBe(201);
+  const { hub, data } = await bundleForHub(id);
+  expect(data.sends).toMatchObject([{ kind: "approve", optionsShown: true }]);
+  if (!kept) {
+    // An older hub retained the prompt but dropped the options from the writeup.
+    const source = { overview: "Tray layout", tldr: "", decisions: null, topics: {}, needsYou: [decide] };
+    required(data.writeups[0]).sourceBlob = await hub.deps.blobs.put(
+      hub.ownerId,
+      Buffer.from(JSON.stringify(source)),
+      "application/json",
+    );
+  }
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+  const result = await (await hub.importRequest(`/reviews/${id}/take`, {})).json();
+  expect(result).toMatchObject({ kind: "approve" });
+  if (kept) expect(result).toHaveProperty("openRecommendations", [trayRecommendation]);
+  else expect(result).not.toHaveProperty("openRecommendations");
+});
+
 test("a decision stores and renders its options and sends the chosen id and label", async () => {
   const id = await publishRows([bySize, accept]);
   const stored = await f.db.read((q) =>
