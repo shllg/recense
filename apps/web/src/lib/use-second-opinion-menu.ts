@@ -59,7 +59,11 @@ export function useSecondOpinionMenu(
         .then(({ code }) => secondOpinionCommand(link, code))
         .finally(issue.reset);
       if (await copyPromisedText(command)) {
-        toast.show({ tone: "success", title: "Command copied", description: "The code works for 24 hours." });
+        toast.show({
+          tone: "success",
+          title: "Prompt copied",
+          description: "Paste it into another agent. The code works for 24 hours.",
+        });
         return;
       }
     } catch {

@@ -94,6 +94,22 @@ test("a comment card's change link fills a touch-min target inside its header on
 test("a thread card's header controls have a touch-min width and height on coarse pointers", () => {
   const threads = readFileSync(new URL("./threads.css", import.meta.url), "utf8");
   expect(threads).toMatch(
-    /@media \(any-pointer: coarse\)\s*\{\s*\.em-thread__head :is\(button, a\[aria-label\]\)\s*\{\s*min-width: var\(--touch-min\);\s*min-height: var\(--touch-min\);/,
+    /@media \(any-pointer: coarse\)\s*\{\s*\.em-thread__head :is\(button, a\[aria-label\]\),\s*\.em-comment__head :is\(button, a\[aria-label\]\)\s*\{\s*min-width: var\(--touch-min\);\s*min-height: var\(--touch-min\);/,
+  );
+});
+
+// Guarantees the class text only: Edit and Delete take the comment head rule above, and the
+// Unsaved comments Resume and Discard buttons set --touch-min on coarse pointers themselves.
+test("comment card buttons meet touch-min on coarse pointers", () => {
+  const threads = readFileSync(new URL("./threads.css", import.meta.url), "utf8");
+  expect(threads).toMatch(
+    /@media \(any-pointer: coarse\)\s*\{\s*\.em-thread__head :is\(button, a\[aria-label\]\),\s*\.em-comment__head :is\(button, a\[aria-label\]\)\s*\{\s*min-width: var\(--touch-min\);\s*min-height: var\(--touch-min\);/,
+  );
+  const drafts = readFileSync(new URL("../components/threads/DraftList.tsx", import.meta.url), "utf8");
+  expect(drafts).toMatch(
+    /cn\("any-pointer-coarse:min-h-\(--touch-min\) any-pointer-coarse:min-w-\(--touch-min\)", className\)/,
+  );
+  expect(drafts).toMatch(
+    /className="any-pointer-coarse:min-h-\(--touch-min\) any-pointer-coarse:min-w-\(--touch-min\)"\s*onClick=\{\(\) => onResume\(draft\)\}/,
   );
 });
